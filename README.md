@@ -64,6 +64,39 @@ Primary testing is done on **Windows, with a 6 GB RTX card** (an RTX 3060 laptop
 | **Voice (TTS)** | The Mya voice bridge ships inside the release and starts with no setup (it downloads ffmpeg on first run if it needs it). A voice job to your own node voices on the local bridge directly — no mailbox, no poller. Chat voice works with the poller down. |
 | **Memory** | A node view of vector memory, with provenance on every reply: which memories were used, and what drew on them. |
 
+## The Hub — your node, on a laptop
+
+The Hub is the node's program interface — the old CETI look, the one that has been there since the early betas. These are laptop-size screenshots, taken live, showing it in real use. Nothing here is a mockup.
+
+Chat — a real session, a real answer, with the model named at the top and the memory trace under it:
+
+![Hub — Chat, on a laptop](docs/images/hub-chat-laptop.png)
+
+Node — the Lobby, the peer list, and the Community menu. Two nodes are listed and present right now. Your node announces itself here and lists immediately — no approval, no verified flag:
+
+![Hub — Node and Lobby, on a laptop](docs/images/hub-node-laptop.png)
+
+System — the servers, the voice, and the machine. Chat, embeddings, and TTS are all running on this box; the node poller is down. The right column is the honest state of the machine: no GPU detected, so this box runs in RAM/CPU mode, and vector memory holds 153 entries:
+
+![Hub — System and servers, on a laptop](docs/images/hub-system-laptop.png)
+
+**Runs on Linux, Mac, and PC.** The Hub and the agent are Python, standard library only — no heavy framework, no build step, no vendor lock-in. Download the zip, run the autorun, and it starts on whatever you have. It is open source under the MIT license, and the code is the release.
+
+**Voice is built in.** The TTS server (PocketTTS) runs on the node, with the Mya-03 voice as the default. Chat answers carry a voice waveform and a GENERATE VOICE button — the voice is generated on your own machine, from the local bridge, not from a cloud voice service.
+
+**Peer to peer is built in.** The Node tab is the network: Lobby, Peers, Private chat, Files, Jobs, Transfers, Serving, Poller, and Community. Nodes announce, list, and talk node to node — signed by their own keys, over Tor onion routing, with no centre.
+
+## Memory — CETI chat runs on vector memory
+
+CETI chat does not guess from a model alone. It answers from vector memory — your own store of what the node has learned, embedded with EmbeddingGemma (768 dimensions) and searched on every question. The laptop node is the demo: everything below is running on one machine, and the memory is the machine's own.
+
+![Memories are nodes — animated diagram](docs/images/gif-memory.gif)
+
+- **Memories are nodes.** Each memory is a node in a graph: a fact, an answer, a file, a session. A question gathers the memories it touches, and the answer is built from them — not retrieved as a single block, but composed from the pieces that match.
+- **Every tier answers at once.** Facts, AIML cassettes, vector memory, your library, signed datasets — the ladder asks every local store at once and hands all the hits to the local model, which constructs the answer from them. That is all-layers-reason: the model is the composer, the stores are the score.
+- **Provenance on every reply.** Each answer shows its trace — how many memories were used, and which ones. The System tab counts them live (153 entries in the screenshot above), and the chat shows the trace under every answer. Nothing is an uncited guess.
+- **The ledger is the filesystem.** Every write is a signed, hash-chained ledger event, so what the node learned and when is checkable. Memory that is not signed does not ship.
+
 ## Meet Mya — the agent
 
 Mya is the agent that lives on your node. She is not a chatbot window: she is a small operating system in your browser (JERO.OS.001), a terminal that answers with tools. Ask her a question and she works it out — shell, files, fetch, browse, memory, build, calc, time, node — and shows her work. She can write a file, build a small program, look something up, and remember what she learned, all on your machine.
@@ -176,6 +209,14 @@ We are **actively looking for sponsors and beta testers**. CETI is built in the 
 We are building this in the open, and we want you in it. If you want to help — code, testing, docs, design, running a node, spreading the word — email **admin@darknet.ca** and tell us what you want to do. **If you are accepted to the team, you get a free darknet.ca email address** — yourname@darknet.ca, yours to keep while you are on the team.
 
 No resume needed. Show us something you made, a node you run, a bug you found, or just tell us why you care about sovereign AI. We answer every email.
+
+## Why hardware inference matters
+
+The local model is the honest bottleneck. On this box there is no GPU — the System screenshot above reads "no GPU detected — RAM/CPU mode" — so the chat model runs on the CPU, and a single answer can take tens of seconds. The 1.7B local model takes about 26–28 seconds a question on CPU, and a bigger model on CPU is slower still. That is usable, and it is how the node stays sovereign, but it is not fast.
+
+A GPU changes that completely. Chat moves to VRAM, embeddings stay on CPU/RAM so they do not steal VRAM, and answers come back in seconds instead of tens of seconds. The node stays local — the model still never leaves your building — but it becomes fast enough to feel like a real assistant instead of a batch job.
+
+That is the hardware the project needs most: a working desktop GPU (8 GB VRAM minimum, 12–16 GB ideal) in a machine that can run a node around the clock. One card turns a slow-but-sovereign node into a fast-and-sovereign one. The full wishlist is in the next section.
 
 ## Hardware & cloud contributors wanted
 
