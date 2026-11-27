@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="118" viewBox="0 0 640 118" role="img" aria-label="Download CETI Uncensored Node beta15">
+  <rect x="2" y="2" width="636" height="114" rx="10" fill="#04140a" stroke="#33ff66" stroke-width="3"/>
+  <rect x="8" y="8" width="624" height="102" rx="7" fill="none" stroke="#1a7a33" stroke-width="1"/>
+  <!-- download arrow -->
+  <g fill="none" stroke="#33ff66" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M52 26 v34"/>
+    <path d="M38 44 l14 16 14-16"/>
+    <path d="M32 70 h40"/>
+  </g>
+  <text x="96" y="52" font-family="Courier New, Courier, monospace" font-size="30" font-weight="bold" fill="#33ff66" letter-spacing="2">DOWNLOAD beta15</text>
+  <text x="96" y="84" font-family="Courier New, Courier, monospace" font-size="16" fill="#9fe8a8">CETI Uncensored Node &#183; 81 MB &#183; Windows &amp; Linux</text>
+  <text x="96" y="104" font-family="Courier New, Courier, monospace" font-size="13" fill="#6fae7d">no account &#183; no install &#183; your keys stay yours</text>
+</svg>
