@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS ATTENTION IS ALL YOU NEED</pattern>
+<template>The 2017 Google paper by Vaswani and colleagues that introduced the transformer. Its claim was blunt: attention alone, no recurrence, is all you need for sequence models.</template>
+</category>
+<category>
+<pattern>WHO WROTE ATTENTION IS ALL YOU NEED</pattern>
+<template>Ashish Vaswani and seven Google colleagues wrote it in 2017. It is the most cited AI paper of the decade, and every modern language model descends from it.</template>
+</category>
+</aiml>

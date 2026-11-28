@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WILL AI TAKE JOBS</pattern>
+<template>AI takes tasks, not whole jobs at first: drafting, sorting, summarising. History says new jobs appear, but the transition is real, and it is fastest for routine desk work.</template>
+</category>
+<category>
+<pattern>WHAT JOBS WILL AI CHANGE FIRST</pattern>
+<template>Customer support, drafting, data entry and junior coding are changing first — tasks with clear patterns and lots of examples. Work that needs trust, judgement and hands changes slowest.</template>
+</category>
+</aiml>

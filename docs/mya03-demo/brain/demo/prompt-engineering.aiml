@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS PROMPT ENGINEERING</pattern>
+<template>Prompt engineering is the craft of asking a model well: clear instructions, examples, and step-by-step thinking. A good prompt can be the difference between a wrong answer and a right one.</template>
+</category>
+<category>
+<pattern>WHAT IS CHAIN OF THOUGHT</pattern>
+<template>Chain of thought is asking a model to reason step by step before answering. It sharply improves maths and logic, and it is why CETI computes maths in Python instead.</template>
+</category>
+</aiml>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT ARE VIRTUAL CURRENCIES IN GAMES</pattern>
+<template>Game currencies are money that only works inside one world: WoW gold, Linden Dollars, ISK, V-Bucks, Robux. Players earn them, trade them, and sometimes cash them out for real money.</template>
+</category>
+<category>
+<pattern>WHAT IS GOLD FARMING</pattern>
+<template>Gold farming is playing a game to earn currency and sell it for real money. In the 2000s, WoW gold farming became an industry, and studios spent years fighting it.</template>
+</category>
+<category>
+<pattern>WHAT HAPPENED TO DIABLO 3 REAL MONEY AUCTION HOUSE</pattern>
+<template>Diablo 3 let players sell loot for real money from 2012. Blizzard shut it in 2014 — it made the game about the market instead of the adventure, and the best gear came from a wallet, not play.</template>
+</category>
+<category>
+<pattern>HOW DOES ROBLOX PAY CREATORS</pattern>
+<template>Roblox lets creators exchange earned Robux for real dollars through its Developer Exchange. In some years it has paid creators hundreds of millions — a game that is also a job.</template>
+</category>
+</aiml>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS RLHF</pattern>
+<template>RLHF is learning from human feedback: people rank a model's answers, a reward model learns those preferences, and the model is tuned toward them. It is what made ChatGPT polite and helpful.</template>
+</category>
+<category>
+<pattern>WHAT IS INSTRUCTGPT</pattern>
+<template>InstructGPT was OpenAI's 2022 model tuned with human feedback to follow instructions. It was the direct prototype for ChatGPT.</template>
+</category>
+</aiml>

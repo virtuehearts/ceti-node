@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS A CONVOLUTIONAL NETWORK</pattern>
+<template>A convolutional network scans an image with small filters that learn edges, then shapes, then objects. Fukushima's neocognitron in 1980 and LeCun's LeNet in 1989 built the idea.</template>
+</category>
+<category>
+<pattern>WHAT IS LENET</pattern>
+<template>LeNet was Yann LeCun's 1989 network for reading handwritten digits on cheques. It is the direct ancestor of every image recogniser in your phone.</template>
+</category>
+</aiml>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS WORD2VEC</pattern>
+<template>Word2vec, from Google in 2013, turned words into numbers where similar words sit near each other. King minus man plus woman lands near queen — meaning became geometry.</template>
+</category>
+<category>
+<pattern>WHAT ARE WORD EMBEDDINGS</pattern>
+<template>Word embeddings give every word a position in a high-dimensional space, so words with similar meaning sit close together. They were the first step from symbols to vectors.</template>
+</category>
+</aiml>

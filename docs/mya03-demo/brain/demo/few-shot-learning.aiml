@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS FEW SHOT LEARNING</pattern>
+<template>Few-shot learning is doing a new task from a handful of examples in the prompt, with no retraining. GPT-3 showed it worked at scale in 2020.</template>
+</category>
+<category>
+<pattern>WHAT IS IN CONTEXT LEARNING</pattern>
+<template>In-context learning is when a model picks up a task from examples in its prompt alone. Nobody trained it to do this — it emerged from scale.</template>
+</category>
+</aiml>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS CHATGPT</pattern>
+<template>ChatGPT launched on 30 November 2022 and reached 100 million users in two months — the fastest adoption in history. It put a fluent language model in front of everyone.</template>
+</category>
+<category>
+<pattern>WHEN DID CHATGPT LAUNCH</pattern>
+<template>ChatGPT launched on 30 November 2022. Within weeks, students, writers and programmers were using it, and the world started arguing about AI in earnest.</template>
+</category>
+</aiml>

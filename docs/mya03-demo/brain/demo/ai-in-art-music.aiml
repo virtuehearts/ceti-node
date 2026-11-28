@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>CAN AI MAKE ART</pattern>
+<template>AI can paint, compose and write in any style it has seen — Midjourney for images, Suno for songs. The argument now is about authorship: who owns a picture no human drew?</template>
+</category>
+<category>
+<pattern>WHAT IS GENERATIVE ART</pattern>
+<template>Generative art is made by models trained on millions of images, guided by a text prompt. The model is the brush; the prompt is the hand — and the training data is the argument.</template>
+</category>
+</aiml>

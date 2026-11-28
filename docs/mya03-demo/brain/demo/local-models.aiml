@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHY RUN MODELS LOCALLY</pattern>
+<template>A local model never sends your words to a company. It works offline, it cannot be taken away, and nobody can retrain your assistant's personality overnight. That is the whole point of CETI.</template>
+</category>
+<category>
+<pattern>WHAT IS GGUF</pattern>
+<template>GGUF is the file format for running language models locally with llama.cpp. This demo loads Qwen as a GGUF in your browser; the CETI node runs them the same way on your own machine.</template>
+</category>
+<category>
+<pattern>WHAT IS EMBEDDING SEARCH</pattern>
+<template>Embedding search turns your question into numbers and finds stored texts with nearby numbers — meaning, not keywords. It is how CETI's vector memory retrieves past answers.</template>
+</category>
+</aiml>

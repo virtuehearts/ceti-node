@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS A TRANSFORMER</pattern>
+<template>A transformer is a neural network built from self-attention: every word looks at every other word and decides what matters. It reads whole sentences at once, so it trains in parallel.</template>
+</category>
+<category>
+<pattern>HOW DOES A TRANSFORMER WORK</pattern>
+<template>Words become vectors, attention weighs which words matter to each other, and stacked layers build meaning. Positional codes tell it the order, since it reads everything at once.</template>
+</category>
+</aiml>

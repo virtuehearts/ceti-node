@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>HOW DID BITCOIN CHANGE ECONOMICS</pattern>
+<template>Bitcoin proved money can exist with no central issuer, no bank and a fixed supply. Central banks now study it, economists argue about it, and several countries built digital currencies in response.</template>
+</category>
+<category>
+<pattern>IS BITCOIN A CURRENCY OR A STORE OF VALUE</pattern>
+<template>The argument never settled: Bitcoin is too volatile to price groceries in, but its fixed supply makes people treat it like digital gold. It behaves like both, badly, at different times.</template>
+</category>
+<category>
+<pattern>WHY IS BITCOIN SO VOLATILE</pattern>
+<template>Bitcoin has no central bank to steady it, and its price is set by whoever is buying and selling today. It has crashed 80 percent more than once — and recovered every time so far.</template>
+</category>
+<category>
+<pattern>WHICH COUNTRY ADOPTED BITCOIN</pattern>
+<template>El Salvador made Bitcoin legal tender in 2021, the first country to do so. The United States approved spot Bitcoin ETFs in January 2024, letting ordinary investors buy it through the stock market.</template>
+</category>
+</aiml>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>HOW IS AI USED IN MEDICINE</pattern>
+<template>AI reads scans, flags tumours, predicts protein shapes and helps discover drugs. It does not replace doctors — it reads faster than any human can, and doctors decide.</template>
+</category>
+<category>
+<pattern>CAN AI DIAGNOSE DISEASE</pattern>
+<template>AI can match or beat specialists on narrow tasks like spotting eye disease or skin cancer in images. The hard part is proving it works in a real clinic, not a lab.</template>
+</category>
+</aiml>

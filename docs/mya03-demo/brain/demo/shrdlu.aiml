@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS SHRDLU</pattern>
+<template>SHRDLU was Terry Winograd's 1972 program that talked about a world of coloured blocks. It could answer, plan and explain itself — inside that tiny toy world.</template>
+</category>
+<category>
+<pattern>WHY DID SHRDLU MATTER</pattern>
+<template>SHRDLU showed a program could connect language to action and reasoning, but only in a hand-built micro-world. Scaling that trick to the real world took fifty years.</template>
+</category>
+</aiml>

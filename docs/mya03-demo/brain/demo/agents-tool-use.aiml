@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT ARE AI AGENTS</pattern>
+<template>An AI agent is a model allowed to act: call tools, run code, read files, send messages. The model decides the next step, the tools do the work, and the loop continues until the job is done.</template>
+</category>
+<category>
+<pattern>WHAT IS TOOL CALLING</pattern>
+<template>Tool calling lets a model ask for a function by name with arguments, instead of just writing text. CETI's agents use it to check memory, run Python and sign receipts.</template>
+</category>
+</aiml>

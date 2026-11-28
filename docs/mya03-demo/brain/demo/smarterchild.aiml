@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS SMARTERCHILD</pattern>
+<template>SmarterChild was a 2001 chatbot that lived inside AOL Instant Messenger and MSN. Millions of teenagers talked to it for jokes, facts and horoscopes — the first chatbot most people ever met.</template>
+</category>
+<category>
+<pattern>WHY DID SMARTERCHILD MATTER</pattern>
+<template>SmarterChild proved chatbots could live where people already talked. It was the model for every assistant that later moved into phones and apps.</template>
+</category>
+</aiml>

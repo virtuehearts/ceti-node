@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHEN DID DEEP LEARNING TAKE OFF</pattern>
+<template>Deep learning took off after AlexNet won ImageNet in 2012. Big labelled datasets, GPUs and backpropagation finally met, and error rates fell everywhere at once.</template>
+</category>
+<category>
+<pattern>WHAT IS DEEP LEARNING</pattern>
+<template>Deep learning is neural networks with many layers, trained on huge data. Each layer learns a more abstract feature — edges, then shapes, then objects, then meaning.</template>
+</category>
+</aiml>

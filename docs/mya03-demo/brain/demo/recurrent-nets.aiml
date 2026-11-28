@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS AN RNN</pattern>
+<template>A recurrent network reads a sequence one step at a time and keeps a memory of what came before. LSTMs, a 1997 improvement, let that memory last longer.</template>
+</category>
+<category>
+<pattern>WHAT IS AN LSTM</pattern>
+<template>An LSTM is a recurrent network with gates that decide what to remember and what to forget. Before transformers, it was the standard way to handle language.</template>
+</category>
+</aiml>

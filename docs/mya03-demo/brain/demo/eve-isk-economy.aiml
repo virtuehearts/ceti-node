@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS ISK</pattern>
+<template>ISK is Eve Online's currency. Almost everything in the game — ships, modules, stations — is built and sold by players, so ISK flows through a real market with supply, demand and inflation.</template>
+</category>
+<category>
+<pattern>WHAT IS PLEX</pattern>
+<template>PLEX is Eve's game-time token: buy it with real money, sell it in-game for ISK, or use it to play for free. It ties the virtual economy to real dollars without letting the company print money.</template>
+</category>
+<category>
+<pattern>WHY DID EVE HIRE AN ECONOMIST</pattern>
+<template>CCP hired economist Eyjolfur Gudmundsson in 2007 — the first game studio to do so. He tracked ISK like a central bank tracks a currency, and published real economic reports on a virtual world.</template>
+</category>
+</aiml>

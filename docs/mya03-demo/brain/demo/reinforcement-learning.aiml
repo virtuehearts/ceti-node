@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS REINFORCEMENT LEARNING</pattern>
+<template>Reinforcement learning trains an agent by reward: try things, keep what scores, drop what fails. It learned Atari games, Go and robot control from scratch.</template>
+</category>
+<category>
+<pattern>WHAT IS ALPHAZERO</pattern>
+<template>AlphaZero, from DeepMind in 2017, learned chess, shogi and Go from nothing but the rules and self-play. It beat the best programs in the world within a day of training.</template>
+</category>
+</aiml>

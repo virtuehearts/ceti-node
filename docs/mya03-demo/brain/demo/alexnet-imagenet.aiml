@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT WAS ALEXNET</pattern>
+<template>AlexNet was the 2012 network by Krizhevsky, Sutskever and Hinton that won ImageNet by a huge margin using GPUs. It is the moment deep learning took over computer vision.</template>
+</category>
+<category>
+<pattern>WHY DID ALEXNET MATTER</pattern>
+<template>AlexNet halved the error rate of the best vision systems overnight, and it did it on two gaming GPUs. After 2012, almost every vision lab switched to deep learning.</template>
+</category>
+<category>
+<pattern>WHAT IS IMAGENET</pattern>
+<template>ImageNet is Fei-Fei Li's dataset of 14 million labelled images, built from 2009. It gave deep learning a fair test, and AlexNet's 2012 win on it changed the field.</template>
+</category>
+</aiml>

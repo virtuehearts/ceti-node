@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHY GPUS FOR AI</pattern>
+<template>GPUs do thousands of small calculations at once, which is exactly what training a neural network needs. Gaming hardware became AI hardware, and Nvidia's CUDA made it programmable.</template>
+</category>
+<category>
+<pattern>WHAT IS CUDA</pattern>
+<template>CUDA is Nvidia's platform for running general programs on a GPU. It turned graphics cards into the engines of the deep learning boom.</template>
+</category>
+</aiml>

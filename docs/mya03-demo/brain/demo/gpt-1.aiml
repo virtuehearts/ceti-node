@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS GPT 1</pattern>
+<template>GPT-1 was OpenAI's 2018 model: 117 million parameters, pre-trained on books, then fine-tuned per task. It proved generative pre-training worked for language.</template>
+</category>
+<category>
+<pattern>WHEN WAS GPT 1 RELEASED</pattern>
+<template>OpenAI released GPT-1 in June 2018. Small by today's standards, it was the first step on the road to GPT-3 and ChatGPT.</template>
+</category>
+</aiml>

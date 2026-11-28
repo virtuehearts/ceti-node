@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS A GAN</pattern>
+<template>A GAN pits two networks against each other: a generator fakes images and a discriminator tries to catch it. Goodfellow proposed it in 2014, and the fakes got good fast.</template>
+</category>
+<category>
+<pattern>WHO INVENTED GANS</pattern>
+<template>Ian Goodfellow invented generative adversarial networks in 2014, reportedly over drinks with friends. They made the first AI images that could fool people.</template>
+</category>
+</aiml>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS SECOND LIFE</pattern>
+<template>Second Life is Linden Lab's virtual world, launched in 2003. Residents build the world themselves — land, clothes, houses — and trade them for Linden Dollars that convert to real dollars.</template>
+</category>
+<category>
+<pattern>WHAT IS THE LINDEN DOLLAR</pattern>
+<template>The Linden Dollar is Second Life's currency, traded on the LindeX exchange for real US dollars. It made virtual work pay real rent — and taught economists that game money is real money.</template>
+</category>
+<category>
+<pattern>WHO MADE A MILLION IN SECOND LIFE</pattern>
+<template>In 2006, Anshe Chung became the first person to make a real million dollars inside Second Life, buying and selling virtual land. BusinessWeek put her on its cover.</template>
+</category>
+</aiml>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS ELIZA</pattern>
+<template>ELIZA was a 1966 chatbot by Joseph Weizenbaum at MIT. Its DOCTOR script rephrased the user's own words as questions, and people still confided in it — the ELIZA effect.</template>
+</category>
+<category>
+<pattern>WHO CREATED ELIZA</pattern>
+<template>Joseph Weizenbaum built ELIZA at MIT in 1966. He later wrote Computer Power and Human Reason, warning against treating machines as if they understood.</template>
+</category>
+<category>
+<pattern>HOW DID ELIZA WORK</pattern>
+<template>ELIZA matched keywords in your sentence and reflected them back with canned rules. It had no model of meaning — just pattern matching, the same idea AIML still uses.</template>
+</category>
+</aiml>

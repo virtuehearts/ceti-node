@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS BERT</pattern>
+<template>BERT was Google's 2018 model that read sentences in both directions at once. Pre-trained on books and Wikipedia, it set records on almost every language test of its day.</template>
+</category>
+<category>
+<pattern>WHY WAS BERT IMPORTANT</pattern>
+<template>BERT showed that pre-training one big model, then fine-tuning it for each task, beat building a specialist for every job. It made transfer learning the default.</template>
+</category>
+</aiml>

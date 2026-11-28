@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS THE CHINESE ROOM</pattern>
+<template>John Searle's 1980 argument: a person following a rulebook to answer Chinese messages would pass as understanding Chinese without understanding a word. Syntax, he said, is not semantics.</template>
+</category>
+<category>
+<pattern>DOES A CHATBOT UNDERSTAND</pattern>
+<template>Searle's Chinese room says no: shuffling symbols by rules is not understanding. It is still the sharpest objection to claiming a chatbot thinks.</template>
+</category>
+</aiml>

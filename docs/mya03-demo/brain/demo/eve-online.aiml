@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS EVE ONLINE</pattern>
+<template>Eve Online is CCP Games' space game, launched in 2003. Everyone plays in one shared universe — no separate servers — so wars, markets and betrayals all happen in the same world.</template>
+</category>
+<category>
+<pattern>WHY IS EVE ONLINE FAMOUS</pattern>
+<template>Eve is famous for player-run wars and heists: thousands of players, months of planning, and battles that destroy ships worth hundreds of thousands of real dollars.</template>
+</category>
+<category>
+<pattern>WHAT WAS THE BLOODBATH OF B-R5RB</pattern>
+<template>The Bloodbath of B-R5RB was a 2014 Eve battle over an unpaid bill that drew thousands of players and destroyed ships worth around 300,000 dollars in real money. It made the news worldwide.</template>
+</category>
+</aiml>

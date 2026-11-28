@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS ALPHAFOLD</pattern>
+<template>AlphaFold is DeepMind's system that predicts a protein's 3D shape from its sequence. In 2020 it solved a fifty-year-old biology problem, and its database now covers nearly every known protein.</template>
+</category>
+<category>
+<pattern>WHY DOES ALPHAFOLD MATTER</pattern>
+<template>A protein's shape decides what it does, and experiments took years per protein. AlphaFold predicted 200 million structures, and biologists now start from its answers.</template>
+</category>
+</aiml>

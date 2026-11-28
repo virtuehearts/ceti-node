@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS IBM WATSON</pattern>
+<template>Watson was IBM's question-answering system. In 2011 it beat the two best Jeopardy champions on television, answering natural questions from a huge store of text.</template>
+</category>
+<category>
+<pattern>HOW DID WATSON WIN JEOPARDY</pattern>
+<template>Watson searched hundreds of sources, ranked candidate answers by confidence, and buzzed only when sure. It was retrieval plus ranking — the ancestor of today's retrieval-augmented answers.</template>
+</category>
+</aiml>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS THE PERCEPTRON</pattern>
+<template>The perceptron, built by Frank Rosenblatt in 1957, was a machine that learned to classify patterns from examples. It is the ancestor of every neural network running today.</template>
+</category>
+<category>
+<pattern>WHO BUILT THE PERCEPTRON</pattern>
+<template>Frank Rosenblatt built the perceptron at Cornell in 1957. It could learn to tell shapes apart, and the press claimed it would soon walk, talk and be conscious.</template>
+</category>
+<category>
+<pattern>WHY DID NEURAL NETWORKS STALL</pattern>
+<template>Minsky and Papert showed in 1969 that a single-layer perceptron could not learn simple functions like XOR. Funding dried up, and the first AI winter followed.</template>
+</category>
+</aiml>

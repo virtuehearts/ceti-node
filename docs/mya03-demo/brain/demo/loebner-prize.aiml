@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS THE LOEBNER PRIZE</pattern>
+<template>The Loebner Prize, run from 1991, was the first yearly Turing-test contest: chatbots competed to fool judges. ALICE won three times; Mitsuku won five.</template>
+</category>
+<category>
+<pattern>WHO WON THE LOEBNER PRIZE</pattern>
+<template>ALICE won in 2000, 2001 and 2004. Mitsuku, by Steve Worswick, won in 2013, 2016, 2017, 2018 and 2019 — the most wins of any chatbot.</template>
+</category>
+</aiml>

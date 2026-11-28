@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT WAS THE DARTMOUTH WORKSHOP</pattern>
+<template>The 1956 Dartmouth workshop, organised by John McCarthy, is where the field got its name: artificial intelligence. Ten researchers met for a summer to argue machines could simulate any aspect of learning.</template>
+</category>
+<category>
+<pattern>WHO COINED ARTIFICIAL INTELLIGENCE</pattern>
+<template>John McCarthy coined the term artificial intelligence for the 1956 Dartmouth proposal. He also invented Lisp, the language early AI was written in.</template>
+</category>
+<category>
+<pattern>WHEN DID AI BEGIN</pattern>
+<template>AI began as a named field in 1956 at Dartmouth, though its roots go back to Turing's 1936 paper on computable numbers and the 1943 McCulloch-Pitts neuron.</template>
+</category>
+</aiml>

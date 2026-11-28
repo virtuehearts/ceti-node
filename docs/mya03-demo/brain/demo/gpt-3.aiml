@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS GPT 3</pattern>
+<template>GPT-3 was OpenAI's 2020 model with 175 billion parameters — a hundred times GPT-2. Given a few examples in the prompt, it could do new tasks without any retraining.</template>
+</category>
+<category>
+<pattern>HOW BIG IS GPT 3</pattern>
+<template>GPT-3 has 175 billion parameters and was trained on hundreds of billions of words. At the time it was the largest language model ever built.</template>
+</category>
+<category>
+<pattern>WHEN WAS GPT 3 RELEASED</pattern>
+<template>OpenAI announced GPT-3 in June 2020. Its few-shot ability — learning a task from examples in the prompt — surprised even its builders.</template>
+</category>
+</aiml>

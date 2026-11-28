@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS THE EU AI ACT</pattern>
+<template>The EU AI Act, in force from 2024, is the first broad AI law: it bans some uses outright, demands checks on high-risk systems, and fines companies that break the rules.</template>
+</category>
+<category>
+<pattern>SHOULD AI BE REGULATED</pattern>
+<template>The argument splits: regulation could slow harm, or slow useful work and hand the field to the biggest labs. The one point of agreement is that the rules are being written now.</template>
+</category>
+</aiml>

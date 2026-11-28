@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS A DEEPFAKE</pattern>
+<template>A deepfake is synthetic media that puts a real person's face or voice on words they never said. The same models that dub films can now forge a president's speech.</template>
+</category>
+<category>
+<pattern>HOW DOES AI SPREAD MISINFORMATION</pattern>
+<template>Models can write convincing falsehoods at industrial scale, and fakes can be aimed at anyone. The defence is provenance: signed, timestamped records of what is real — the idea behind CETI's ledger.</template>
+</category>
+</aiml>

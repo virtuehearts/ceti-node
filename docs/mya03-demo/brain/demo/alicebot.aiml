@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS ALICE</pattern>
+<template>A.L.I.C.E. was Richard Wallace's chatbot, first released in 1995. It won the Loebner Prize in 2000, 2001 and 2004, and its brain was written in AIML.</template>
+</category>
+<category>
+<pattern>WHO CREATED ALICE</pattern>
+<template>Richard Wallace created ALICE in 1995 and the AIML language to drive it. The AliceBot project made chatbot brains something anyone could write and share.</template>
+</category>
+<category>
+<pattern>WHAT IS ALICEBOT</pattern>
+<template>AliceBot is the program that runs an ALICE brain: it matches your words against AIML patterns and returns the matching template. CETI's demo uses the same idea — AIML first, model second.</template>
+</category>
+</aiml>

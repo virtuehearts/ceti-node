@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS RAG</pattern>
+<template>Retrieval-augmented generation means looking up facts before answering, instead of trusting the model's memory. CETI's ladder does this by design: facts and AIML answer first, the model only fills the gaps.</template>
+</category>
+<category>
+<pattern>WHY RETRIEVE BEFORE GENERATING</pattern>
+<template>Models invent facts when they guess from memory. Looking the fact up first keeps answers grounded — retrieval is the cheapest cure for hallucination.</template>
+</category>
+</aiml>

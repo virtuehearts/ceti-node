@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT ARE EXPERT SYSTEMS</pattern>
+<template>Expert systems were 1970s and 1980s programs that encoded human rules — if this symptom, then that diagnosis. MYCIN diagnosed infections; DENDRAL identified molecules.</template>
+</category>
+<category>
+<pattern>WHAT WAS MYCIN</pattern>
+<template>MYCIN was a 1970s Stanford system that diagnosed blood infections and recommended antibiotics. It performed well, but doctors rarely used it — it could not explain itself in a way they trusted.</template>
+</category>
+<category>
+<pattern>WHY DID EXPERT SYSTEMS FADE</pattern>
+<template>Expert systems were brittle: every rule had to be hand-written, and they broke outside their narrow domain. Machine learning replaced hand-written rules with patterns learned from data.</template>
+</category>
+</aiml>

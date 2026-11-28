@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS AN AI WINTER</pattern>
+<template>An AI winter is a period when hype collapses, funding dries up and the field goes quiet. There were two: the mid-1970s and the late 1980s.</template>
+</category>
+<category>
+<pattern>WHAT CAUSED THE FIRST AI WINTER</pattern>
+<template>The 1973 Lighthill report in Britain said AI had failed to deliver on its promises. Funding was cut, and neural network research nearly stopped for a decade.</template>
+</category>
+<category>
+<pattern>WHAT CAUSED THE SECOND AI WINTER</pattern>
+<template>Expert systems were expensive and brittle, and the Lisp machines they ran on were undercut by cheap workstations. By the early 1990s, AI funding had collapsed again.</template>
+</category>
+</aiml>

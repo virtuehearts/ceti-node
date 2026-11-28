@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS MITSUKU</pattern>
+<template>Mitsuku, now called Kuki, is Steve Worswick's AIML chatbot. It won the Loebner Prize five times — more than any other bot — by combining a huge AIML brain with careful conversation design.</template>
+</category>
+<category>
+<pattern>WHAT IS KUKI</pattern>
+<template>Kuki is the renamed Mitsuku, an AIML chatbot that has talked to millions of people. It shows how far hand-written patterns can go when the brain is big enough.</template>
+</category>
+</aiml>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS JABBERWACKY</pattern>
+<template>Jabberwacky was Rollo Carpenter's chatbot, begun in 1981 and online from 1997. It learned by remembering what people said to it, instead of following hand-written rules.</template>
+</category>
+<category>
+<pattern>HOW DID JABBERWACKY LEARN</pattern>
+<template>Jabberwacky stored real conversations and answered new questions with lines people had used before. It was an early taste of learning from data rather than from rules.</template>
+</category>
+</aiml>

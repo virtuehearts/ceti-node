@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT ARE SCALING LAWS</pattern>
+<template>Scaling laws, from Kaplan and colleagues in 2020, say model quality improves predictably with more parameters, data and compute. Bigger, it turned out, really was better.</template>
+</category>
+<category>
+<pattern>WHY DID MODELS GET SO BIG</pattern>
+<template>Scaling laws showed that loss falls smoothly as models grow, so labs kept building bigger. GPT-3's 175 billion parameters were a bet on that curve — and it paid off.</template>
+</category>
+</aiml>

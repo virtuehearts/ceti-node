@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS THE ELIZA EFFECT</pattern>
+<template>The ELIZA effect is our habit of treating a machine's words as understanding. Weizenbaum was disturbed when people confided in ELIZA — he had built a mirror, and they saw a mind.</template>
+</category>
+<category>
+<pattern>WHY DO WE TRUST CHATBOTS</pattern>
+<template>We trust chatbots because fluent language feels like a mind behind it. The ELIZA effect says the feeling arrives long before any real understanding does.</template>
+</category>
+</aiml>

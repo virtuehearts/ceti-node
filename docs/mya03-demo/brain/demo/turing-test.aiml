@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS THE TURING TEST</pattern>
+<template>Alan Turing proposed it in 1950: if a judge cannot tell a machine from a person in conversation, the machine can be said to think. It is a test of imitation, not understanding.</template>
+</category>
+<category>
+<pattern>WHO WAS ALAN TURING</pattern>
+<template>Alan Turing was the British mathematician who formalised computation in 1936, helped break Enigma at Bletchley Park, and proposed the imitation game in 1950.</template>
+</category>
+<category>
+<pattern>WHAT IS THE IMITATION GAME</pattern>
+<template>The imitation game is Turing's 1950 setup: a judge chats with a person and a machine through text, and guesses which is which. Passing means being indistinguishable, not being conscious.</template>
+</category>
+</aiml>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>HOW DID CHATBOTS EVOLVE</pattern>
+<template>ELIZA in 1966, ALICE in 1995, SmarterChild in 2001, Siri in 2011, and ChatGPT in 2022: from reflected sentences, to AIML patterns, to assistants, to models that write their own replies.</template>
+</category>
+<category>
+<pattern>WHAT IS THE HISTORY OF CHATBOTS</pattern>
+<template>Sixty years of chatbots: ELIZA's reflections, PARRY's paranoia, ALICE's AIML patterns, SmarterChild in your messenger, Siri in your pocket, and ChatGPT everywhere.</template>
+</category>
+<category>
+<pattern>WHAT CAME BEFORE CHATGPT ASSISTANTS</pattern>
+<template>Siri in 2011, Google Now in 2012 and Alexa in 2014: assistants that did narrow tasks on command. ChatGPT in 2022 was the first that could hold an open conversation.</template>
+</category>
+</aiml>

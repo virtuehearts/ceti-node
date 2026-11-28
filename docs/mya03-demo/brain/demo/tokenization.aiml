@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS TOKENIZATION</pattern>
+<template>Tokenization splits text into tokens — pieces of words the model actually reads. A word like unhappiness might be three tokens, and models are priced and limited by the token.</template>
+</category>
+<category>
+<pattern>WHAT IS BPE</pattern>
+<template>Byte-pair encoding is the tokeniser most models use: it merges the most common character pairs into tokens, so frequent words get short codes and rare words stay splittable.</template>
+</category>
+<category>
+<pattern>WHAT IS A CONTEXT WINDOW</pattern>
+<template>A context window is how much text a model can hold in mind at once. GPT-3 handled 2,048 tokens; modern models hold hundreds of thousands — whole books.</template>
+</category>
+</aiml>

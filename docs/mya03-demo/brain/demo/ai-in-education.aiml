@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>HOW IS AI USED IN EDUCATION</pattern>
+<template>AI tutors give every student a patient teacher that never tires, and teachers use it to draft lessons and mark work. The risk is students outsourcing the thinking itself.</template>
+</category>
+<category>
+<pattern>CAN AI TEACH</pattern>
+<template>A good tutor adapts to each student, and models can now do that at scale. The open question is whether instant answers help learning or quietly replace it.</template>
+</category>
+</aiml>

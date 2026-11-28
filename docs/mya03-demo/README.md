@@ -11,14 +11,26 @@ choose the cloud.
 
 Open `index.html` and type. That is the whole install.
 
-Booting loads the local model (Qwen3.5-0.8B, ~545 MB on first use) and opens
-the node memory — the AIML archive — first. Every archive entry has a
-**Try in chat** button that asks it in the terminal. Once the model loads, the
-MYA // ROUTING panel updates too: KNOWLEDGE reads "35 AIML files +
+Booting loads the local model (Qwen3.5-0.8B, ~545 MB on first use) in the
+background and opens Chat first, with Mya's introduction. The AIML tab holds
+the node memory — the AIML archive. Every archive entry has a
+**Try in chat** button that asks it in the terminal, and a **Graph** button
+that opens the memory graph centred on it. Once the model loads, the
+MYA // ROUTING panel updates too: KNOWLEDGE reads "100 AIML files +
 Qwen3.5-0.8B". If the model cannot load (WebGPU/WASM unavailable, or offline),
 the demo keeps working on AIML alone and says so.
 
-![The node memory interface: the AIML cassette archive, open on boot](demo-memory.png)
+![The node memory interface: the AIML cassette archive](demo-memory.png)
+
+## Memory graph
+
+Every AIML pattern and fact is a node. Lines join memories that share words,
+a file, or a subject — including the exchanges you just had in Chat, which
+join the graph as session nodes. Click any node to walk the graph, or open it
+from a chat answer's **Graph** button and from any archive entry. The focus
+line names the memory, its cassette, and how many memories it links to.
+
+![The memory graph, centred on HELLO](demo-graph.png)
 
 ![Mya Terminal answering "Capital of Canada" from the AIML fact layer](demo-answer.png)
 
@@ -75,8 +87,15 @@ for the full picture, including the layers that only run in the Hub.
   2 observers), 1,695 facts. 30 entries individually verified; the rest
   dataset-derived with population omitted rather than invented.
 
-Totals, counted from the files: **35 files, 308 patterns, 1,695 facts.**
-Archive snapshot `770bc618` (CETI beta15).
+- `brain/demo/` — 65 AI-history demo cassettes: early AI and chatbots
+  (ELIZA, ALICE and AIML, the Loebner Prize), neural nets and deep learning,
+  transformers and the GPT era, how AI is shaping the world, and virtual
+  worlds and Bitcoin economics (Second Life, Eve Online, virtual currencies,
+  Bitcoin).
+
+Totals, counted from the files: **100 files, 464 patterns, 1,695 facts.**
+Archive snapshot `770bc618` (CETI beta15) for the 35 original files, plus
+the 65 demo cassettes in `brain/demo/`.
 
 ## Voice and peers
 

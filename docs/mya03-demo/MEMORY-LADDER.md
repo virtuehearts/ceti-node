@@ -12,7 +12,7 @@ These are the layers in the code of this demo (`routeChat` /
 
 | # | Layer | How it works | Cost |
 |---|---|---|---|
-| 1 | AIML exact pattern | Question normalised, exact lookup in 308 patterns across 35 files | 0 model tokens, instant |
+| 1 | AIML exact pattern | Question normalised, exact lookup in 464 patterns across 100 files | 0 model tokens, instant |
 | 2 | AIML fact | "capital of X" phrasing → 195-country fact module (1,695 facts) | 0 model tokens, instant |
 | 3 | AIML near match | Token-overlap Dice score ≥ 0.88, with ≥ 0.09 margin over second-best; below that, a miss | 0 model tokens |
 | 4 | Project guide | Questions about CETI itself → short guide reply + README link | 0 model tokens |
@@ -24,6 +24,12 @@ Every archive answer names the cassette file it came from. Open
 `brain/cassettes/<file>.aiml` and you are reading the memory that answered —
 plain XML, git-versionable, human-editable. Nothing about the answer is
 hidden in weights.
+
+**Memory graph.** The AIML tab draws all 464 patterns and 1,695 facts as
+nodes, linked by shared words, shared files, and shared subjects, with the
+last two chat exchanges joined in as session nodes. It is a picture of the
+same ladder: the memories are not a flat list, they are a web, and a click
+walks it.
 
 ## The full CETI ladder (runs in the Hub)
 

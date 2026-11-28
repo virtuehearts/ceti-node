@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS ATTENTION IN AI</pattern>
+<template>Attention lets a model weigh which words matter for each other word, instead of compressing a whole sentence into one fixed vector. Bahdanau introduced it for translation in 2014.</template>
+</category>
+<category>
+<pattern>WHY DID ATTENTION MATTER</pattern>
+<template>Attention fixed the bottleneck of sequence models: long sentences no longer had to squeeze through one memory slot. Three years later it became the transformer.</template>
+</category>
+</aiml>

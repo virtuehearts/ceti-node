@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS GPT 2</pattern>
+<template>GPT-2 was OpenAI's 2019 model with 1.5 billion parameters. It could write eerily fluent paragraphs, and OpenAI first withheld it, calling it too dangerous to release.</template>
+</category>
+<category>
+<pattern>WHY WAS GPT 2 WITHHELD</pattern>
+<template>OpenAI feared GPT-2 would flood the internet with fake text, so it released the model in stages through 2019. The staged release became the template for handling powerful models.</template>
+</category>
+</aiml>

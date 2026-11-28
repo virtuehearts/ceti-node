@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>HOW IS AI CHANGING PROGRAMMING</pattern>
+<template>Copilots and agents now write boilerplate, tests and whole functions. Programmers spend less time typing and more time deciding what should exist — and checking the machine's work.</template>
+</category>
+<category>
+<pattern>WILL AI REPLACE PROGRAMMERS</pattern>
+<template>AI writes code, but someone still has to say what the code should do and whether it is right. The job is shifting from typing to specifying and verifying.</template>
+</category>
+<category>
+<pattern>WHAT IS GITHUB COPILOT</pattern>
+<template>Copilot, launched in 2021 on OpenAI's Codex, suggests whole lines and functions as you code. It turned language models into a pair programmer.</template>
+</category>
+</aiml>

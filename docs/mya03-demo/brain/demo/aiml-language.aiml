@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS AIML</pattern>
+<template>AIML is the Artificial Intelligence Markup Language: a chatbot brain is a list of categories, each with a pattern to match and a template to answer with. This demo's archive is 100 AIML files.</template>
+</category>
+<category>
+<pattern>HOW DOES AIML WORK</pattern>
+<template>AIML matches your normalised words against patterns. An exact match answers instantly with no model at all. That is why this demo answers capitals in milliseconds.</template>
+</category>
+<category>
+<pattern>WHAT IS SRAI</pattern>
+<template>SRAI is AIML's way of saying the same thing another way: one pattern can redirect to another, so THANKS can reuse the THANK YOU answer.</template>
+</category>
+</aiml>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS A BLOCKCHAIN</pattern>
+<template>A blockchain is a chain of records where each block holds the hash of the one before it. Change an old record and every hash after it breaks — the same idea CETI's REGULA_CORE uses for signed receipts.</template>
+</category>
+<category>
+<pattern>WHAT IS PROOF OF WORK</pattern>
+<template>Proof of work is Bitcoin's way of agreeing on the ledger: computers race to solve a puzzle, and the winner adds the next block. It is secure because rewriting history would cost more than the reward.</template>
+</category>
+<category>
+<pattern>WHAT ARE SMART CONTRACTS</pattern>
+<template>Smart contracts are programs that live on a blockchain and run themselves when conditions are met. Ethereum, launched in 2015, made them the backbone of decentralised finance.</template>
+</category>
+</aiml>

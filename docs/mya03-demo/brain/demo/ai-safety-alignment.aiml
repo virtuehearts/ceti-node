@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS AI ALIGNMENT</pattern>
+<template>Alignment is making sure a powerful model wants what we want, even when we cannot check its work. A model that misunderstands its goal can be obedient, capable and wrong all at once.</template>
+</category>
+<category>
+<pattern>WHY IS AI SAFETY HARD</pattern>
+<template>We cannot fully test a system smarter than us in every situation it will meet. Safety work is about making models honest, checkable and corrigible — able to be corrected.</template>
+</category>
+</aiml>

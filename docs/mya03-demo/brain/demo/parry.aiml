@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS PARRY</pattern>
+<template>PARRY was Kenneth Colby's 1972 chatbot that simulated a paranoid patient. Psychiatrists shown its transcripts could not reliably tell it from a real patient.</template>
+</category>
+<category>
+<pattern>PARRY VERSUS ELIZA</pattern>
+<template>ELIZA played a therapist who listened; PARRY played a paranoid patient who accused. In 1973 the two programs were connected and talked to each other.</template>
+</category>
+</aiml>

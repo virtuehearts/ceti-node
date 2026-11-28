@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS THE METAVERSE</pattern>
+<template>The metaverse is the idea of persistent shared virtual worlds where people work, play and trade — a term from Neal Stephenson's 1992 novel Snow Crash. Second Life was the first real attempt.</template>
+</category>
+<category>
+<pattern>WHO INVENTED THE METAVERSE</pattern>
+<template>Neal Stephenson coined metaverse in Snow Crash in 1992. Thirty years later Meta renamed itself for the idea in 2021, and the word now covers everything from games to virtual offices.</template>
+</category>
+<category>
+<pattern>IS THE METAVERSE REAL</pattern>
+<template>Pieces of it are: Second Life's economy, Eve's single universe, Fortnite concerts, Roblox jobs. The full vision — one world you live in — is still mostly a promise.</template>
+</category>
+</aiml>

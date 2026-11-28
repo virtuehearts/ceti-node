@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS GPT 4</pattern>
+<template>GPT-4, released in March 2023, was OpenAI's first multimodal flagship: it could take images as well as text, and it was far stronger at reasoning than GPT-3.5.</template>
+</category>
+<category>
+<pattern>WHEN WAS GPT 4 RELEASED</pattern>
+<template>GPT-4 was released in March 2023. It passed bar exams and solved problems its predecessors could not, and it reset what people expected from a model.</template>
+</category>
+</aiml>

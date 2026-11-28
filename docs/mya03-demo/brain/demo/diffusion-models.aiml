@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT ARE DIFFUSION MODELS</pattern>
+<template>Diffusion models learn to remove noise from an image, step by step, until a picture emerges from static. The 2020 DDPM paper made them practical, and Stable Diffusion put them on laptops.</template>
+</category>
+<category>
+<pattern>HOW DOES STABLE DIFFUSION WORK</pattern>
+<template>Stable Diffusion starts from random noise and denoises it, guided by your words. It runs locally on a GPU — the same local-first idea CETI uses for its own models.</template>
+</category>
+</aiml>

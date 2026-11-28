@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHO CREATED BITCOIN</pattern>
+<template>Satoshi Nakamoto published the Bitcoin white paper in 2008 and mined the first block in January 2009. Nobody knows who Satoshi is — the name may be one person or several.</template>
+</category>
+<category>
+<pattern>WHAT IS THE GENESIS BLOCK</pattern>
+<template>The genesis block is Bitcoin's first block, mined on 3 January 2009. Its hidden message quotes a newspaper headline: Chancellor on brink of second bailout for banks.</template>
+</category>
+<category>
+<pattern>WHAT WERE THE BITCOIN PIZZAS</pattern>
+<template>On 22 May 2010, Laszlo Hanyecz paid 10,000 bitcoins for two pizzas — the first real purchase with Bitcoin. At later prices those pizzas cost hundreds of millions of dollars.</template>
+</category>
+<category>
+<pattern>EXPLAIN BITCOIN</pattern>
+<template>Bitcoin is digital money with no issuer: a white paper by Satoshi Nakamoto in October 2008, a network live from January 2009, and a hard cap of 21 million coins. Its ledger is a blockchain — each block hashed to the one before it.</template>
+</category>
+<category>
+<pattern>TELL ME ABOUT BITCOIN</pattern>
+<template>Bitcoin is digital money with no issuer: a white paper by Satoshi Nakamoto in October 2008, a network live from January 2009, and a hard cap of 21 million coins. Its ledger is a blockchain — each block hashed to the one before it.</template>
+</category>
+</aiml>

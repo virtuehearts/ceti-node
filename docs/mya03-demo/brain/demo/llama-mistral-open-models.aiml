@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS LLAMA</pattern>
+<template>Llama is Meta's open-weight model family, starting in 2023. Llama 2's release gave everyone a strong model to download, fine-tune and run locally.</template>
+</category>
+<category>
+<pattern>WHAT IS MISTRAL</pattern>
+<template>Mistral is the French lab whose small open models punched far above their size from 2023. Its 7-billion-parameter model ran well on a laptop — the size CETI targets.</template>
+</category>
+</aiml>

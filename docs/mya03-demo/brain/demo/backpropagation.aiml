@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS BACKPROPAGATION</pattern>
+<template>Backpropagation, published by Rumelhart, Hinton and Williams in 1986, is how neural networks learn: errors flow backwards through the layers, nudging each weight a little toward the right answer.</template>
+</category>
+<category>
+<pattern>WHO INVENTED BACKPROPAGATION</pattern>
+<template>Backpropagation was described by Rumelhart, Hinton and Williams in 1986, though the idea is older. It turned neural networks from a curiosity into something trainable.</template>
+</category>
+</aiml>

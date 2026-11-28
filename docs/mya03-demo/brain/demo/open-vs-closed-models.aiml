@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>OPEN OR CLOSED MODELS</pattern>
+<template>Closed models like GPT-4 run behind an API you rent; open-weight models like Llama can be downloaded and run on your own hardware. CETI bets on the second: your mind should run on your iron.</template>
+</category>
+<category>
+<pattern>WHY OPEN MODELS MATTER</pattern>
+<template>Open models can be inspected, fine-tuned and run offline, with no company in the loop. Closed models are stronger today, but you rent the mind instead of owning it.</template>
+</category>
+</aiml>

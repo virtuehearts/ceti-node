@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- demo cassette — AI history. Written for the Mya-03 demonstration. -->
+<aiml version="1.0">
+<category>
+<pattern>WHAT IS ALPHAGO</pattern>
+<template>AlphaGo was DeepMind's Go program. In 2016 it beat Lee Sedol, one of the best players alive, four games to one — a game with more positions than atoms in the observable universe.</template>
+</category>
+<category>
+<pattern>WHAT WAS MOVE 37</pattern>
+<template>In game two against Lee Sedol, AlphaGo played move 37 on the fifth line — a move no human professional would make. It turned out to be brilliant, and commentators called it creative.</template>
+</category>
+</aiml>
