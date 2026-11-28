@@ -3220,7 +3220,7 @@ $("aiml-more").onclick = () => { entryLimit += entriesPerPage; showCassette(fals
 filterCassettes();
 
 const property = {
-  "capital":"capital", "capital city":"capital", "currency":"currency", "currency code":"currency_code",
+  "capital":"capital", "capital city":"capital", "capitol":"capital", "capitol city":"capital", "currency":"currency", "currency code":"currency_code",
   "language":"languages", "languages":"languages", "official language":"languages", "official languages":"languages",
   "region":"region", "continent":"region", "population":"population",
   "iso code":"iso_alpha2", "iso alpha 2":"iso_alpha2", "iso alpha 3":"iso_alpha3"
@@ -3228,21 +3228,22 @@ const property = {
 const propertyWords = Object.keys(property).sort((a,b) => b.length - a.length).join("|");
 const phraseOf = new RegExp("^(?:(?:tell me|what are|what is|whats|what s|give me) )?(?:the )?(" + propertyWords + ") (?:of|in|for) (?:the )?(.+)$");
 const phraseSubject = new RegExp("^(?:(?:what are|what is|whats|what s) )?(?:the )?(.+?) s (" + propertyWords + ")$");
-const aliases = new Map([["us","united states"],["usa","united states"],["uk","united kingdom"]]);
+const aliases = new Map([["us","united states"],["usa","united states"],["america","united states"],["uk","united kingdom"]]);
 
 function retrieveCassette(text) {
   const key = normalize(text);
   const direct = expandPattern(key);
-  if (direct) return {text:direct, path:patterns.get(key).path, route:"AIML pattern", key};
+  if (direct) return {text:direct, path:patterns.get(key).path, route:"AIML pattern", key, confidence:1};
   const byPredicate = key.match(phraseOf);
   const bySubject = key.match(phraseSubject);
   const subject = byPredicate?.[2] ?? bySubject?.[1];
   const requested = byPredicate?.[1] ?? bySubject?.[2];
   if (subject && requested) {
     const record = facts.get(aliases.get(subject) ?? subject)?.find(item => item.predicate === property[requested]);
-    if (record) return {text:record.subject + " · " + requested + " — " + record.object, path:record.path, route:"AIML fact", record};
+    if (record) return {text:record.subject + " · " + requested + " — " + record.object, path:record.path, route:"AIML fact", record, confidence:1};
   }
-  const tokens = list => list.split(" ").filter(word => word && !genericWords.has(word));
+  const synonyms = new Map([["capitol","capital"]]);
+  const tokens = list => list.split(" ").filter(word => word && !genericWords.has(word)).map(word => synonyms.get(word) ?? word);
   const words = new Set(tokens(key));
   if (words.size >= 2) {
     let bestKey, bestScore = 0, second = 0;
@@ -3257,7 +3258,7 @@ function retrieveCassette(text) {
     }
     if (bestScore >= .88 && bestScore - second >= .09) {
       const reply = expandPattern(bestKey);
-      if (reply) return {text:reply, path:patterns.get(bestKey).path, route:"AIML near match", key:bestKey};
+      if (reply) return {text:reply, path:patterns.get(bestKey).path, route:"AIML near match", key:bestKey, confidence:bestScore};
     }
   }
   return null;
@@ -3284,9 +3285,10 @@ function addReply(text, note, href, onGraph) {
 function replyFromArchive(hit,prompt) {
   const onGraph = hit.record ? () => openMemoryGraph(hit.record)
     : hit.key ? () => openMemoryGraph(patterns.get(hit.key)) : null;
-  addReply(hit.text,hit.route + " · " + hit.path.split("/").at(-1),sourceUrl(hit.path),onGraph);
+  const confidence = hit.confidence ?? 1;
+  addReply(hit.text,hit.route + " · " + hit.path.split("/").at(-1) + " · confidence " + confidence.toFixed(2),sourceUrl(hit.path),onGraph);
   remember(prompt,hit.text);
-  void receipt("retrieval",hit.route + " · " + hit.path);
+  void receipt("retrieval",hit.route + " · " + hit.path + " · confidence " + confidence.toFixed(2));
 }
 function routeChat(prompt) {
   const hit = retrieveCassette(prompt);

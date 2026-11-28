@@ -42,12 +42,17 @@ line names the memory, its cassette, and how many memories it links to.
 | `What is Usenet` | From the archive, with its source cassette named | AIML pattern |
 | `Hello` / `What can you do` | Hand-written seed replies | AIML pattern |
 | `Who is Khan` | The persona, in Khan's own register | AIML pattern |
-| `What is a 300 baud modem` | BBS / modem history cassettes | AIML near match |
+| `Tell me about the Loebner Prize` | Loebner Prize history, matched on shared words | AIML near match |
+| `Capitol of USA?` | Washington, D.C. — "capitol" reads as "capital", USA as United States | AIML fact |
 | Anything with no match | "No AIML match. Select Load 0.8B…" | Falls through to the local model |
 
 Every archive answer names the cassette file it came from, so you can open
 `brain/cassettes/` and read the exact XML that produced it. There is no hidden
-prompt and no hidden retrieval — the memory is the file.
+prompt and no hidden retrieval — the memory is the file. It also shows a
+confidence factor: 1.00 for an exact pattern or a fact, the word-overlap score
+for a near match. Answers from the local model carry no score — they are
+labelled with the model instead, so you can tell at a glance what came from
+memory and what the model made up.
 
 ## The ladder, in order
 
