@@ -32,6 +32,14 @@ line names the memory, its cassette, and how many memories it links to.
 
 ![The memory graph, centred on HELLO](demo-graph.png)
 
+**3D view.** The graph has a 3D toggle: the same memories in depth, drag to
+spin, scroll to zoom, click a node to centre it. Purple nodes are simulated
+remote peers — PEER-7 and PEER-12 — holding copies of the three shareable
+blocks (usenet, countries, seed). Clicking a remote copy centres the graph on
+the local memory it mirrors.
+
+![The memory graph in 3D, with simulated remote peers](demo-graph-3d.png)
+
 ![Mya Terminal answering "Capital of Canada" from the AIML fact layer](demo-answer.png)
 
 ## Try it

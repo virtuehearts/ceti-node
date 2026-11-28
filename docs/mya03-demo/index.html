@@ -327,7 +327,13 @@ body:has(.boot-console[open]){overflow:hidden}
       <section id="memory-graph" aria-label="Memory graph">
         <h3>Memory graph — how memories connect</h3>
         <p>Every pattern and fact is a node. Lines join memories that share words, a file, or a subject — including what you just asked. Click any node to walk the graph.</p>
+        <div class="stack" aria-label="Graph view">
+          <button type="button" id="graph-2d" aria-pressed="true">2D</button>
+          <button type="button" id="graph-3d" aria-pressed="false">3D</button>
+        </div>
         <svg id="memory-graph-svg" viewBox="0 0 640 360" width="100%" height="360" role="img" aria-label="Memory graph"></svg>
+        <canvas id="memory-graph-3d" width="640" height="360" style="width:100%;height:auto;touch-action:none" role="img" aria-label="Memory graph in 3D" hidden></canvas>
+        <p id="graph-3d-legend" hidden>Drag to spin · scroll to zoom · click a node to centre it. Purple nodes are simulated remote peers holding copies of the shared blocks.</p>
         <p id="graph-focus" role="status">Pick a memory to centre the graph.</p>
         <div class="stack"><button type="button" id="graph-try" class="primary" hidden>Try in chat</button></div>
       </section>
@@ -3927,7 +3933,7 @@ $("node-share").onclick = async () => {
     const linked = route !== "offline" && advertised;
     const allowed = route === "trusted";
     const sendDetail = route === "offline" ? "Simulated link is offline — block held, not sent."
-      : !advertised ? "Serving peer has not been announced."
+      : !advertised ? "Serving peer has not been announced. Announce the serving peer above, then share again."
       : !allowed ? "Unknown peer — not in the allow-list, block refused."
       : "Sent " + size.toLocaleString() + " bytes to MYA / ADVERTISED · " + blockHash.slice(0, 12) + "…";
     if (!await shareStage(3, "SEND", sendDetail, linked && allowed)) { stopShare(share + " · " + sendDetail); return; }
@@ -4043,7 +4049,8 @@ function renderMemoryGraph() {
   const kindName = focus.kind === "pattern" ? "Pattern" : focus.kind === "fact" ? "Fact" : "Session";
   $("graph-focus").textContent = kindName + " · " + focus.title + " — " + graphFocusText(focus)
     + (focus.path ? " · " + focus.path.split("/").at(-1) : "")
-    + " · " + neighbors.length + " linked memories.";
+    + " · " + neighbors.length + " linked memories."
+    + (typeof graphRemoteNote !== "undefined" && graphRemoteNote ? " " + graphRemoteNote : "");
   const tryButton = $("graph-try");
   if (focus.record) {
     tryButton.hidden = false;
@@ -4064,10 +4071,158 @@ function openMemoryGraph(record) {
   if (!record) return;
   const id = record.kind === "pattern" ? "p:" + record.pattern : "f:" + record.subject + "|" + record.predicate + "|" + record.object;
   const node = graphById.get(id);
-  if (node) { graphFocus = node; renderMemoryGraph(); }
+  if (node) { graphFocus = node; graphRemoteNote = ""; renderMemoryGraph(); if (graph3D) renderMemoryGraph3D(); }
   showTab("aiml", true);
   $("memory-graph").scrollIntoView({block:"start"});
 }
+/* 3D memory view: the same graph in depth, plus simulated remote peers.
+   No dependency — plain canvas with a perspective projection. Drag to spin,
+   scroll to zoom, click a node to centre on it. Remote peers hold copies of
+   the three shareable blocks (see shareBlocks in the Node tab). */
+const REMOTE_PEERS = [
+  {name:"PEER-7", dir:[-0.9, 0.45, -0.6]},
+  {name:"PEER-12", dir:[0.85, -0.4, -0.7]},
+];
+let graph3D = false;
+let graphRotY = 0.6, graphRotX = 0.35, graphZoom = 1;
+let graphRemoteNote = "";
+let graph3DPoints = [];
+function graph3DLayout() {
+  const focus = graphFocus;
+  const neighbors = graphNeighbors(focus);
+  const pts = [{node:focus, x:0, y:0, z:0, remote:null, hub:false, path:focus.path}];
+  const edges = [];
+  neighbors.forEach(({node}, i) => {
+    const n = neighbors.length;
+    const y = n > 1 ? 1 - (i / (n - 1)) * 2 : 0;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = i * 2.399963;
+    pts.push({node, x:Math.cos(th) * r, y, z:Math.sin(th) * r, remote:null, hub:false, path:node.path});
+    edges.push([0, pts.length - 1]);
+  });
+  for (const peer of REMOTE_PEERS) {
+    const [dx, dy, dz] = peer.dir;
+    const hubIndex = pts.length;
+    pts.push({node:null, x:dx * 2.3, y:dy * 2.3, z:dz * 2.3, remote:peer.name, hub:true, path:null});
+    shareBlocks.forEach((path, j) => {
+      const off = [(j - 1) * 0.45, (j % 2 ? 0.35 : -0.3), 0.25];
+      const fileIndex = pts.length;
+      pts.push({node:null, x:dx * 2.3 + off[0], y:dy * 2.3 + off[1], z:dz * 2.3 + off[2], remote:peer.name, hub:false, path});
+      edges.push([hubIndex, fileIndex]);
+      const localIndex = pts.findIndex(q => q.node && q.path === path);
+      if (localIndex >= 0) edges.push([localIndex, fileIndex]);
+    });
+  }
+  return {pts, edges};
+}
+function renderMemoryGraph3D() {
+  const canvas = $("memory-graph-3d");
+  if (!canvas || !graphFocus) return;
+  const ctx = canvas.getContext("2d");
+  const W = 640, H = 360, cx = W / 2, cy = H / 2;
+  const {pts, edges} = graph3DLayout();
+  const cosY = Math.cos(graphRotY), sinY = Math.sin(graphRotY);
+  const cosX = Math.cos(graphRotX), sinX = Math.sin(graphRotX);
+  const projected = pts.map(pt => {
+    const x1 = pt.x * cosY + pt.z * sinY, z1 = -pt.x * sinY + pt.z * cosY;
+    const y1 = pt.y * cosX - z1 * sinX, z2 = pt.y * sinX + z1 * cosX;
+    const f = 3.4, s = f / (f - z2);
+    return {...pt, sx:cx + x1 * s * 150 * graphZoom, sy:cy + y1 * s * 150 * graphZoom, s, z:z2};
+  });
+  ctx.clearRect(0, 0, W, H);
+  const edgeList = edges.map(([a, b]) => ({a:projected[a], b:projected[b], d:(projected[a].z + projected[b].z) / 2}))
+    .sort((m, n) => n.d - m.d);
+  for (const e of edgeList) {
+    ctx.strokeStyle = "rgba(100,116,139,0.55)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(e.a.sx, e.a.sy); ctx.lineTo(e.b.sx, e.b.sy); ctx.stroke();
+  }
+  const colors = {pattern:"#38bdf8", fact:"#4ade80", session:"#fbbf24"};
+  const order = projected.map((pt, i) => [pt, i]).sort((a, b) => b[0].z - a[0].z);
+  for (const [pt] of order) {
+    const r = Math.max(3, Math.min(13, 9 * pt.s));
+    ctx.fillStyle = pt.hub ? "#e2e8f0" : pt.remote ? "#c084fc" : (colors[pt.node?.kind] || "#38bdf8");
+    ctx.globalAlpha = 0.55 + 0.45 * Math.min(1, Math.max(0, (pt.s - 0.6) / 0.8));
+    ctx.beginPath(); ctx.arc(pt.sx, pt.sy, pt.hub ? r + 3 : r, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+  for (const pt of projected) {
+    if (pt.z > 0.45 || pt === projected[0] || pt.hub) {
+      ctx.fillStyle = pt.remote ? "#d8b4fe" : "#94a3b8";
+      const label = pt.hub ? pt.remote
+        : pt.remote ? (pt.path?.split("/").at(-1) ?? "") + " · " + pt.remote
+        : (pt.node?.title ?? "").slice(0, 18);
+      if (label) ctx.fillText(label, pt.sx, pt.sy + (pt.hub ? 24 : 18));
+    }
+  }
+  graph3DPoints = projected;
+}
+function setGraphView(is3D) {
+  graph3D = is3D;
+  $("graph-2d").setAttribute("aria-pressed", String(!is3D));
+  $("graph-3d").setAttribute("aria-pressed", String(is3D));
+  $("memory-graph-svg").hidden = is3D;
+  $("memory-graph-3d").hidden = !is3D;
+  $("graph-3d-legend").hidden = !is3D;
+  if (is3D) renderMemoryGraph3D();
+}
+$("graph-2d").onclick = () => setGraphView(false);
+$("graph-3d").onclick = () => setGraphView(true);
+(function bindGraph3D() {
+  const canvas = $("memory-graph-3d");
+  let dragging = false, moved = 0, lastX = 0, lastY = 0;
+  canvas.addEventListener("pointerdown", event => {
+    dragging = true; moved = 0; lastX = event.clientX; lastY = event.clientY;
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener("pointermove", event => {
+    if (!dragging) return;
+    const dx = event.clientX - lastX, dy = event.clientY - lastY;
+    moved += Math.abs(dx) + Math.abs(dy);
+    lastX = event.clientX; lastY = event.clientY;
+    graphRotY += dx * 0.008;
+    graphRotX = Math.max(-1.2, Math.min(1.2, graphRotX + dy * 0.008));
+    renderMemoryGraph3D();
+  });
+  canvas.addEventListener("pointerup", event => {
+    dragging = false;
+    if (moved > 6) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * (640 / rect.width);
+    const y = (event.clientY - rect.top) * (360 / rect.height);
+    let best = null, bestD = 24;
+    for (const pt of graph3DPoints) {
+      const d = Math.hypot(pt.sx - x, pt.sy - y);
+      if (d < bestD) { bestD = d; best = pt; }
+    }
+    if (!best) return;
+    if (best.hub) {
+      graphRemoteNote = "· " + best.remote + " holds copies of the 3 shared blocks.";
+      renderMemoryGraph(); renderMemoryGraph3D();
+      return;
+    }
+    if (best.remote) {
+      const local = graphNodes.find(n => n.path === best.path);
+      if (local) {
+        graphFocus = local;
+        graphRemoteNote = "· remote copy on " + best.remote + ".";
+        renderMemoryGraph(); renderMemoryGraph3D();
+      }
+      return;
+    }
+    if (best.node) {
+      graphFocus = best.node; graphRemoteNote = "";
+      renderMemoryGraph(); renderMemoryGraph3D();
+    }
+  });
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    graphZoom = Math.max(0.5, Math.min(2.5, graphZoom * Math.exp(-event.deltaY * 0.001)));
+    renderMemoryGraph3D();
+  }, {passive:false});
+})();
+
 renderMemoryGraph();
 
 void bootNode();
