@@ -265,6 +265,36 @@ CETI is the front end to sovereign knowledge: own the machine, own the data, own
 
 The full CETI BIOS for general intelligence is still ahead. This release does not use CETI AIML technology yet. CETI technology was used in developing this release, and the node network is the platform the new CETI is built on. The Brain pane shows CETI components as a read-only view; the packaged release runs the node network, the ledger, and the model serving described above.
 
+## CETI code console — Phase A (branch only, not released)
+
+Phase A evolves CETI-node from sovereign AI terminal to sovereign
+autonomous workstation: CETI's own autonomous runtime (no Hermes or
+OpenClaw dependency), SQLite-durable jobs, a policy-gated tool registry,
+local-first provider routing, REGULA_CORE signed receipts, and the CETI
+code console UI. **This work lives on the `feat/ceti-code-console`
+branch. It is not merged and not part of the beta15 release above.**
+
+Design principle: spend inference tokens on reasoning, not on operations
+ordinary software can already perform — code indexing, targeted
+retrieval, vector memory, deterministic tools, and structured compaction,
+measured as tokens per *verified* completion.
+
+- [Autonomy architecture](docs/AUTONOMY.md) — execution cycle, SQLite
+  schema, job/task states, provider profiles, approvals, receipts,
+  recovery, Phase A limitations.
+- [Security model](docs/SECURITY.md) — threat model, controls, what is
+  not a sandbox, and the disabled-by-default physical disk/firmware
+  policy.
+- [Autonomy benchmark protocol](docs/AUTONOMY-BENCHMARK.md) — matched
+  comparison protocol vs. pinned OpenClaw/Hermes baselines. Protocol
+  only: no results and no superiority claim exist yet.
+- [Phase A progress log](docs/engineering/PROGRESS.md) — baseline
+  (333 tests, 1 pre-existing failure, 1 Windows skip) and gates A–D.
+- [First mission: Hipstreet Titan](engineering/tablet/README.md) —
+  read-only hardware audit, sunxi research plan, and build plan that
+  stops at a checksummed image artifact. The original Android is
+  preserved; nothing writes to the device.
+
 ## Find us
 
 CETI is built by **darknet.ca labs** — the lab behind darknet.ca, running since 2002. The lab's home is **[darknet.ca](https://darknet.ca)** (and **[labs.darknet.ca](https://labs.darknet.ca)**), and CETI lives at **[ceti.darknet.ca](https://ceti.darknet.ca)** — the CETI page, the [donate page](https://ceti.darknet.ca/donate.html), and the [infrastructure page](https://ceti.darknet.ca/infrastructure).

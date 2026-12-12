@@ -159,6 +159,33 @@ shows 1 message; mailbox send 200. The TTL and 429 paths are
 proven by the mock tests above (waiting 15 min / sending 600
 requests against the live Worker is not a useful test).
 
+## Phase A — CETI code console (branch only)
+
+The autonomous-runtime work on `feat/ceti-code-console` has its own
+test surfaces, separate from the two-node plan above:
+
+- **Baseline before Phase A:** 333 tests, 1 pre-existing failure
+  (`test_tts_bundle.test_no_model_cache_or_output_shipped`), 1 Windows
+  skip. Phase A milestones record counts against this baseline in
+  [docs/engineering/PROGRESS.md](docs/engineering/PROGRESS.md); a new
+  failure is a regression until proven otherwise.
+- **Tablet groundwork tests** (read-only audit + image manifest;
+  mocked subprocess, no device needed):
+  `python -m unittest discover -s engineering/tablet/tests -v`
+- **Benchmark bookkeeping tests** (record validation + metric math;
+  runs no harness and no model):
+  `python -m unittest discover -s docs/engineering -p 'test_*.py' -v`
+- **Autonomy benchmark comparisons** (CETI vs. pinned OpenClaw/Hermes)
+  follow [docs/AUTONOMY-BENCHMARK.md](docs/AUTONOMY-BENCHMARK.md):
+  hidden acceptance checks, all trials reported, tokens/cost per
+  verified completion as the headline metric. No comparison runs have
+  been performed yet, and no superiority is claimed.
+- **Physical tablet tests** (real ADB audit, FEL identification, SD
+  boot test) are listed in
+  [engineering/tablet/README.md](engineering/tablet/README.md) and
+  remain undone until run on the actual hardware with the operator
+  present. Phase A tooling never writes to the device or to a card.
+
 ## What this does NOT test
 
 - The real Cloudflare Worker / KV (the mock mirrors its routes, but
