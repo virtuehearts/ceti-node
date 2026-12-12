@@ -1,0 +1,550 @@
+"""CETI code console bridge: kit reference behaviour plus Phase A
+extensions (leases, pause/cancel/steer, events, approvals,
+artifacts, verify, telemetry). Providers/processes mocked; no
+network, no spend.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+
+from hub.console_bridge import ConsoleBridge, Profile  # noqa: E402
+
+
+class FakeStore:
+    """Minimal engineering-store stand-in exercising the bridge's
+    store adapter paths (tasks, approvals, artifacts, receipts)."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.jobs = {}
+        self.approvals = []
+        self.artifacts = []
+        self.decided = []
+        self.leases = {}
+
+    def get_job(self, jid):
+        return self.jobs.get(jid)
+
+    def update_job(self, jid, fields):
+        self.jobs.setdefault(jid, {"id": jid}).update(fields)
+        return True
+
+    def list_tasks(self, jid):
+        return [{"id": "t1", "title": "inspect", "status": "done"}]
+
+    def list_approvals(self, jid=None):
+        return [a for a in self.approvals
+                if jid is None or a.get("job_id") == jid]
+
+    def decide_approval(self, aid, decision):
+        self.decided.append((aid, decision))
+        for entry in self.approvals:
+            if entry["id"] == aid:
+                entry["status"] = decision
+                return dict(entry)
+        raise FileNotFoundError("unknown approval")
+
+    def list_artifacts(self, jid):
+        return list(self.artifacts)
+
+    def artifact_path(self, jid, aid):
+        for entry in self.artifacts:
+            if entry["id"] == aid:
+                return entry["_path"]
+        return None
+
+    def artifact_dir(self, jid):
+        return str(self.root / jid)
+
+    def verify_receipts(self, jid):
+        return {"ok": True, "count": 3, "error": ""}
+
+    def receipt_summary(self, jid):
+        return {"count": 3, "ok": True, "error": ""}
+
+    def get_lease(self, jid):
+        return self.leases.get(jid)
+
+
+class ConsoleBridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "jobs"
+        self.bridge = ConsoleBridge(
+            self.root,
+            {"local": Profile("http://localhost:8080/v1", "mock")},
+            self.tmp.name)
+
+    # ---- kit reference behaviour -------------------------------------
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_start(self, popen):
+        popen.return_value.poll.return_value = None
+        j = self.bridge.start("audit", "local")
+        self.assertTrue(j["worker_active"])
+        self.assertEqual(j["status"], "queued")
+        self.assertFalse(popen.call_args.kwargs["shell"])
+        self.assertNotIn("key_env", j)
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv[1:4], ["-m", "hub.autonomy", "--root"])
+        # worker when the core store is present, resume otherwise
+        self.assertIn(argv[-2], ("resume", "worker"))
+        self.assertEqual(popen.call_args.kwargs["cwd"], self.tmp.name)
+        self.assertIs(popen.call_args.kwargs["stdin"], subprocess.DEVNULL)
+
+    def test_unknown_profile(self):
+        with self.assertRaises(ValueError):
+            self.bridge.start("audit", "https://unknown")
+
+    def test_invalid_id(self):
+        with self.assertRaises(ValueError):
+            self.bridge.status("../secret")
+        with self.assertRaises(FileNotFoundError):
+            self.bridge.status("a" * 32)
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_worker_exit(self, popen):
+        popen.return_value.poll.return_value = 1
+        j = self.bridge.start("audit", "local")
+        self.assertEqual(j["status"], "worker_exited")
+        self.assertFalse(j["worker_active"])
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_active_job_guard(self, popen):
+        popen.return_value.poll.return_value = None
+        self.bridge.start("audit", "local")
+        with self.assertRaises(RuntimeError):
+            self.bridge.start("second", "local")
+        # The rejected start still left a durable queued job.
+        jobs = self.bridge.list_jobs()
+        self.assertEqual(len(jobs), 2)
+        queued = [j for j in jobs if not j["worker_active"]]
+        self.assertEqual(len(queued), 1)
+        status = self.bridge.status(queued[0]["id"])
+        self.assertEqual(status["status"], "queued")
+        self.assertTrue(status["launch_error"])
+
+    # ---- launch failure / leases ---------------------------------------
+
+    @patch("hub.console_bridge.subprocess.Popen",
+           side_effect=OSError("no python"))
+    def test_launch_failure_leaves_queued_with_error(self, popen):
+        j = self.bridge.start("audit", "local")
+        self.assertEqual(j["status"], "queued")
+        self.assertFalse(j["worker_active"])
+        self.assertIn("launch failed", j["launch_error"])
+
+    def _set_status(self, jid, status, **fields):
+        store = self.bridge._store
+        if store is not None and hasattr(store, "set_status"):
+            store.set_status(jid, status)
+            if fields:
+                store.update_job(jid, **fields)
+            return
+        job_file = self.root / jid / "job.json"
+        job = json.loads(job_file.read_text(encoding="utf-8"))
+        job["status"] = status
+        job.update(fields)
+        job_file.write_text(json.dumps(job), encoding="utf-8")
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_stale_lock_reconciled_on_resume(self, popen):
+        popen.return_value.poll.return_value = 1
+        j = self.bridge.start("audit", "local")
+        jid = j["id"]
+        # Simulate a crashed worker: status running, lock with dead pid.
+        self._set_status(jid, "running")
+        (self.root / jid / "run.lock").write_text(
+            "4194303", encoding="utf-8")
+        self.assertEqual(self.bridge.status(jid)["status"], "worker_exited")
+        # exited worker through derive/launch, live again for status
+        popen.return_value.poll.side_effect = [1, 1, 1, 1, None]
+        resumed = self.bridge.resume(jid)
+        self.assertTrue(resumed["worker_active"])
+        self.assertFalse((self.root / jid / "run.lock").exists())
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_live_lock_blocks_resume(self, popen):
+        popen.return_value.poll.return_value = 1
+        j = self.bridge.start("audit", "local")
+        jid = j["id"]
+        self._set_status(jid, "running")
+        (self.root / jid / "run.lock").write_text(
+            str(os.getpid()), encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            self.bridge.resume(jid)
+
+    # ---- control operations ---------------------------------------------
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_pause_then_resume(self, popen):
+        proc = popen.return_value
+        proc.poll.return_value = None
+        proc.pid = 424242
+        j = self.bridge.start("audit", "local")
+        # derive poll, terminate poll, wait poll, final status poll
+        proc.poll.side_effect = [None, None, -15, -15]
+        paused = self.bridge.pause(j["id"])
+        self.assertEqual(paused["status"], "paused")
+        proc.terminate.assert_called()
+        # dead worker through derive/launch, live again for status
+        proc.poll.side_effect = [-15, -15, -15, -15, None, None]
+        resumed = self.bridge.resume(j["id"])
+        self.assertTrue(resumed["worker_active"])
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_cancel_sets_flag_and_terminates(self, popen):
+        proc = popen.return_value
+        proc.poll.return_value = None
+        proc.pid = 424243
+        j = self.bridge.start("audit", "local")
+        proc.poll.side_effect = [None, None, -15, -15, -15, -15]
+        cancelled = self.bridge.cancel(j["id"])
+        self.assertEqual(cancelled["status"], "cancelled")
+        proc.terminate.assert_called()
+        self.assertTrue((self.root / j["id"] / "cancel.flag").exists())
+        again = self.bridge.cancel(j["id"])
+        self.assertEqual(again["status"], "cancelled")
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_cancel_terminal_job_conflicts(self, popen):
+        popen.return_value.poll.return_value = 0
+        j = self.bridge.start("audit", "local")
+        self._set_status(j["id"], "reported", report="done")
+        with self.assertRaises(RuntimeError):
+            self.bridge.cancel(j["id"])
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_steer_records_instruction(self, popen):
+        popen.return_value.poll.return_value = 1
+        j = self.bridge.start("audit", "local")
+        out = self.bridge.steer(j["id"], "check the partitions next")
+        self.assertFalse(out["steer_queued"])
+        events = self.bridge.events(j["id"], after_seq=0)
+        tools = [e["tool"] for e in events["events"]]
+        self.assertTrue(
+            any("steer" in t for t in tools),
+            "expected a steering event, got %r" % tools)
+        store = self.bridge._store
+        if store is not None and hasattr(store, "pop_steering"):
+            self.assertEqual(store.pop_steering(j["id"]),
+                             ["check the partitions next"])
+
+    def test_steer_validation(self):
+        with self.assertRaises(ValueError):
+            self.bridge.steer("a" * 32, "  ")
+
+    # ---- events -----------------------------------------------------------
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_events_after_seq_paging(self, popen):
+        popen.return_value.poll.return_value = 1
+        j = self.bridge.start("audit", "local")
+        store = self.bridge._store
+        if store is not None and hasattr(store, "add_event"):
+            for kind, detail in (("diagnose", "ok"),
+                                 ("write_file", "wrote"),
+                                 ("diagnose", "ok2")):
+                store.add_event(j["id"], kind, detail)
+        else:
+            job_file = self.root / j["id"] / "job.json"
+            job = json.loads(job_file.read_text(encoding="utf-8"))
+            job["events"] = [
+                {"time": 1.0, "tool": "diagnose", "result": "ok"},
+                {"time": 2.0, "tool": "write_file", "result": "wrote"},
+                {"time": 3.0, "tool": "diagnose", "result": "ok2"},
+            ]
+            job_file.write_text(json.dumps(job), encoding="utf-8")
+        all_events = self.bridge.events(j["id"], after_seq=0,
+                                        limit=500)["events"]
+        seqs = [e["seq"] for e in all_events]
+        self.assertGreaterEqual(len(seqs), 3)
+        page = self.bridge.events(j["id"], after_seq=seqs[0], limit=1)
+        self.assertEqual([e["seq"] for e in page["events"]], [seqs[1]])
+        self.assertEqual(page["next_seq"], seqs[1])
+        self.assertTrue(page["has_more"])
+        rest = self.bridge.events(j["id"], after_seq=page["next_seq"])
+        self.assertEqual(rest["events"][0]["seq"], seqs[2])
+        with self.assertRaises(ValueError):
+            self.bridge.events(j["id"], after_seq=-1)
+
+    # ---- artifacts -----------------------------------------------------------
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_artifacts_and_traversal_denial(self, popen):
+        popen.return_value.poll.return_value = 1
+        j = self.bridge.start("audit", "local")
+        report = self.bridge._workspace_dir(j["id"]) / "artifacts" \
+            / "out.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("# findings\n", encoding="utf-8")
+        artifacts = self.bridge.artifacts(j["id"])
+        self.assertEqual(len(artifacts), 1)
+        self.assertEqual(artifacts[0]["name"], "out.md")
+        path = self.bridge.artifact_path(j["id"], artifacts[0]["id"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "# findings\n")
+        with self.assertRaises(ValueError):
+            self.bridge.artifact_path(j["id"], "../job.json")
+        with self.assertRaises(ValueError):
+            self.bridge.artifact_path(j["id"], "..%2fjob.json")
+        with self.assertRaises(FileNotFoundError):
+            self.bridge.artifact_path(j["id"], "0" * 16)
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_workspace_file_save_read_and_confinement(self, popen):
+        popen.return_value.poll.return_value = None
+        j = self.bridge.start("edit", "local")
+        saved = self.bridge.save_workspace_file(
+            j["id"], "notes/operator.md", "operator note\n")
+        self.assertEqual(saved["size"], len("operator note\n"))
+        loaded = self.bridge.workspace_file(j["id"], "notes/operator.md")
+        self.assertEqual(loaded["content"], "operator note\n")
+        status = self.bridge.status(j["id"])
+        self.assertTrue(any(
+            event.get("kind") == "operator_edit"
+            for event in status.get("events") or []))
+        with self.assertRaises(ValueError):
+            self.bridge.save_workspace_file(j["id"], "../escape.txt", "x")
+        with self.assertRaises(ValueError):
+            self.bridge.save_workspace_file(
+                j["id"], "big.txt", "x" * 262145)
+
+    # ---- profiles / status hygiene -------------------------------------------
+
+    def test_profiles_public_hides_secrets(self):
+        os.environ["CETI_TEST_KEY"] = "sk-secret-value"
+        self.addCleanup(os.environ.pop, "CETI_TEST_KEY", None)
+        bridge = ConsoleBridge(
+            self.root,
+            {"cloud": Profile("https://api.example.test/v1", "m",
+                              key_env="CETI_TEST_KEY",
+                              provider="openrouter",
+                              allow_external=True,
+                              capabilities=("code", "tools"),
+                              context_limit=32000)},
+            self.tmp.name)
+        public = bridge.profiles_public()
+        self.assertEqual(len(public), 1)
+        self.assertNotIn("key_env", public[0])
+        self.assertNotIn("sk-secret-value", json.dumps(public))
+        self.assertTrue(public[0]["key_configured"])
+        self.assertEqual(public[0]["capabilities"], ["code", "tools"])
+
+    def test_profile_rejects_credentialed_base(self):
+        with self.assertRaises(ValueError):
+            Profile("https://user:pass@example.test/v1", "m")
+        with self.assertRaises(ValueError):
+            Profile("http://example.test/v1", "m")
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_status_has_no_secrets_and_acceptance_criteria(self, popen):
+        popen.return_value.poll.return_value = None
+        j = self.bridge.start(
+            "audit", "local",
+            acceptance_criteria=["report lists partitions", "no claims"])
+        self.assertEqual(j["acceptance_criteria"], [
+            {"type": "text_contains", "text": "report lists partitions"},
+            {"type": "text_contains", "text": "no claims"},
+        ])
+        self.assertNotIn("key_env", json.dumps(j))
+        store = self.bridge._store
+        if store is not None and hasattr(store, "get_job"):
+            raw = store.get_job(j["id"])
+            self.assertEqual(raw["criteria"], [
+                {"type": "text_contains", "text": "report lists partitions"},
+                {"type": "text_contains", "text": "no claims"},
+            ])
+            self.assertNotIn("sk-", json.dumps(raw.get("config") or {}))
+        else:
+            job = json.loads((self.root / j["id"] / "job.json")
+                             .read_text(encoding="utf-8"))
+            self.assertIn("Acceptance criteria:", job["goal"])
+
+    # ---- verify / telemetry -----------------------------------------------------
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_verify_empty_ledger_is_unknown(self, popen):
+        popen.return_value.poll.return_value = 1
+        j = self.bridge.start("audit", "local")
+        out = self.bridge.verify(j["id"])
+        self.assertEqual(out["status"], "unknown")
+        self.assertFalse(out["verified"])
+        self.assertTrue(out["regula"]["ok"])
+        self.assertEqual(out["regula"]["height"], 0)
+
+    @patch("hub.console_bridge.shutil.which", return_value=None)
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_telemetry_unknown_gpu_and_cost(self, popen, _which):
+        popen.return_value.poll.return_value = None
+        j = self.bridge.start("audit", "local")
+        tele = self.bridge.telemetry(j["id"])
+        self.assertFalse(tele["gpu"]["available"])
+        self.assertIsNone(tele["gpu"]["util_pct"])
+        self.assertIsNone(tele["gpu"]["vram_total_mb"])
+        self.assertIsNone(tele["cost"]["amount"])
+        self.assertFalse(tele["cost"]["priced"])
+        self.assertEqual(tele["engine"]["route"], "LOCAL")
+        self.assertIsNone(
+            tele["context"]["tokens_per_verified_completion"])
+        self.assertTrue(tele["heartbeat"]["worker_active"])
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_context_efficiency_from_job_telemetry(self, popen):
+        popen.return_value.poll.return_value = 1
+        j = self.bridge.start("audit", "local")
+        store = self.bridge._store
+        if store is not None and hasattr(store, "record_usage"):
+            store.record_usage(
+                j["id"], provider="local", model="mock",
+                prompt_tokens=800, completion_tokens=200,
+                total_tokens=1000, context_tokens_est=8000,
+                context_utilization=0.25, retrieved_bytes=4096,
+                retrieved_files=5, compaction_count=2, cost=0.5)
+            for task in store.list_tasks(j["id"]):
+                store.update_task(task["id"],
+                                  status="verified_complete")
+            if not store.list_tasks(j["id"]):
+                tid = store.create_task(j["id"], "only task")
+                store.update_task(tid, status="verified_complete")
+            tele = self.bridge.telemetry(j["id"])
+            self.assertEqual(tele["context"]["used"], 8000)
+            self.assertEqual(tele["context"]["util_pct"], 25.0)
+            self.assertEqual(tele["context"]["retrieved_bytes"], 4096)
+            self.assertEqual(tele["context"]["compactions"], 2)
+            self.assertEqual(tele["cost"]["amount"], 0.5)
+            verified = tele["context"]["verified_completions"]
+            self.assertGreaterEqual(verified, 1)
+            self.assertEqual(
+                tele["context"]["tokens_per_verified_completion"],
+                round(1000 / verified, 1))
+        else:
+            job_file = self.root / j["id"] / "job.json"
+            job = json.loads(job_file.read_text(encoding="utf-8"))
+            job["usage"] = {"total_tokens": 1000}
+            job["telemetry"] = {
+                "context_used": 8000, "context_limit": 32000,
+                "retrieved_excerpts": 5, "retrieved_bytes": 4096,
+                "compactions": 2, "verified_completions": 4,
+            }
+            job_file.write_text(json.dumps(job), encoding="utf-8")
+            tele = self.bridge.telemetry(j["id"])
+            self.assertEqual(tele["context"]["used"], 8000)
+            self.assertEqual(tele["context"]["util_pct"], 25.0)
+            self.assertEqual(tele["context"]["retrieved_excerpts"], 5)
+            self.assertEqual(tele["context"]["compactions"], 2)
+            self.assertEqual(
+                tele["context"]["tokens_per_verified_completion"],
+                250.0)
+
+    # ---- store-backed paths -------------------------------------------------------
+
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_store_backed_status_approvals_artifacts_verify(self, popen):
+        popen.return_value.poll.return_value = None
+        store = FakeStore(self.root)
+        bridge = ConsoleBridge(
+            self.root,
+            {"local": Profile("http://localhost:8080/v1", "mock")},
+            self.tmp.name, store=store)
+        j = bridge.start("audit", "local")
+        jid = j["id"]
+        store.jobs[jid].update({
+            "status": "running", "model": "mock",
+            "calls": 2, "max_calls": 12,
+            "usage": {"total_tokens": 300},
+        })
+        store.approvals.append({
+            "id": "appr1", "job_id": jid, "status": "pending",
+            "action": "run build command: make all",
+            "created_at": time.time(),
+        })
+        artifact_file = self.root / jid / "build.log"
+        artifact_file.parent.mkdir(parents=True, exist_ok=True)
+        artifact_file.write_text("build ok\n", encoding="utf-8")
+        store.artifacts.append({
+            "id": "art1", "name": "build.log", "size": 9,
+            "_path": str(artifact_file),
+        })
+        status = bridge.status(jid)
+        self.assertEqual(status["tasks"][0]["title"], "inspect")
+        self.assertEqual(status["approvals_pending"], 1)
+        self.assertEqual(status["receipts"]["count"], 3)
+        decided = bridge.decide_approval("appr1", "approve")
+        self.assertEqual(decided["status"], "approved")
+        # Core decide APIs take a boolean; the bridge must not pass
+        # a truthy string that would approve a denial.
+        self.assertEqual(store.decided, [("appr1", True)])
+        self.assertEqual(
+            bridge.artifact_path(jid, "art1").read_text(
+                encoding="utf-8"), "build ok\n")
+        verified = bridge.verify(jid)
+        self.assertEqual(verified["status"], "verified")
+        self.assertTrue(verified["verified"])
+        with self.assertRaises(ValueError):
+            bridge.decide_approval("appr1", "maybe")
+
+    def test_approvals_roundtrip(self):
+        with patch("hub.console_bridge.subprocess.Popen") as popen:
+            popen.return_value.poll.return_value = 1
+            j = self.bridge.start("audit", "local")
+        store = self.bridge._store
+        if store is not None and hasattr(store, "create_approval"):
+            approval = store.create_approval(
+                j["id"], "digest-1", tool="adb",
+                category="host_privileged", target="flash device")
+            aid = approval["id"]
+        else:
+            aid = "appr9"
+            approvals_file = self.root / j["id"] / "approvals.json"
+            approvals_file.write_text(json.dumps([{
+                "id": aid, "status": "pending",
+                "action": "flash device via adb",
+            }]), encoding="utf-8")
+        pending = self.bridge.approvals(j["id"])
+        self.assertEqual(len(pending), 1)
+        self.assertIn("flash device", pending[0]["action"])
+        decided = self.bridge.decide_approval(aid, "deny",
+                                              note="not yet")
+        self.assertEqual(decided["status"], "denied")
+        with self.assertRaises(RuntimeError):
+            self.bridge.decide_approval(aid, "approve")
+        with self.assertRaises(FileNotFoundError):
+            self.bridge.decide_approval("nope1", "approve")
+
+    def test_legacy_mode_without_core(self):
+        # store=False + no autonomy module: pure kit-preview layout.
+        bridge = ConsoleBridge(
+            Path(self.tmp.name) / "legacy-jobs",
+            {"local": Profile("http://localhost:8080/v1", "mock")},
+            self.tmp.name, store=False, autonomy_module=False)
+        with patch("hub.console_bridge.subprocess.Popen") as popen:
+            popen.return_value.poll.return_value = None
+            j = bridge.start("audit", "local")
+            self.assertTrue(j["worker_active"])
+            self.assertEqual(j["status"], "queued")
+            argv = popen.call_args.args[0]
+            self.assertEqual(argv[-2], "resume")
+        approvals_file = Path(self.tmp.name) / "legacy-jobs" \
+            / j["id"] / "approvals.json"
+        approvals_file.write_text(json.dumps([{
+            "id": "appr7", "status": "pending",
+            "action": "write report file",
+        }]), encoding="utf-8")
+        decided = bridge.decide_approval("appr7", "approve")
+        self.assertEqual(decided["status"], "approved")
+        verified = bridge.verify(j["id"])
+        self.assertEqual(verified["status"], "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()

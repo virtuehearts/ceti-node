@@ -370,6 +370,57 @@ button.chan .label{color:var(--dim)}
 .ok{color:var(--green);font-weight:700}
 
 /* ---------- Other tabs (panels) ---------- */
+/* ---------- CETI code console ---------- */
+#view-console{overflow:hidden}
+.eng-shell{display:flex;flex-direction:column;height:100%;min-height:0}
+.eng-strip{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line-bright);background:var(--panel-2);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.eng-strip b{color:var(--phos);font-weight:600}
+.eng-brand{color:var(--ink-bright);font-weight:700}
+.eng-mobile-tabs{display:none;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.eng-grid{flex:1 1 auto;min-height:0;display:grid;gap:0;grid-template-columns:260px minmax(0,1fr) 300px;grid-template-rows:minmax(0,1fr) 240px;grid-template-areas:"left centre right" "bottom bottom right"}
+.eng-panel{min-height:0;overflow-y:auto;padding:10px 12px;border-right:1px solid var(--line);background:var(--panel)}
+.eng-left{grid-area:left}
+.eng-centre{grid-area:centre;background:var(--bg)}
+.eng-right{grid-area:right;border-right:none}
+.eng-bottom{grid-area:bottom;border-top:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.eng-sec{margin:12px 0 6px;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);display:flex;justify-content:space-between;align-items:center}
+.eng-sec .val{color:var(--phos)}
+.eng-tree-static{white-space:pre;font-size:11.5px;color:var(--dim);background:var(--panel-2);padding:8px;margin:6px 0}
+.eng-list{display:flex;flex-direction:column;gap:4px}
+.eng-row{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;border-bottom:1px dashed var(--line)}
+.eng-row b{color:var(--ink);font-weight:500;text-align:right;word-break:break-word}
+.eng-file-btn,.eng-job-btn{display:block;width:100%;text-align:left;text-transform:none;letter-spacing:0;font-size:11.5px;padding:5px 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.eng-job-btn.active{border-color:var(--phos-dim);color:var(--phos)}
+.eng-convo{display:flex;flex-direction:column;gap:8px;margin:8px 0;max-height:280px;overflow-y:auto}
+.eng-msg{border-left:3px solid var(--phos-dim);background:var(--panel-2);padding:8px 10px;font-size:12.5px;white-space:pre-wrap;word-break:break-word}
+.eng-msg .who{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--phos);margin-bottom:4px}
+.eng-msg.err{border-left-color:var(--red)}
+.eng-controls{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.eng-controls input{flex:1;min-width:180px}
+.eng-editor-wrap{position:relative;height:220px;border:1px solid var(--line-bright);background:#0c0f12}
+.eng-editor-wrap pre{position:absolute;inset:0;margin:0;padding:8px;overflow:hidden;background:transparent!important;font-family:var(--mono);font-size:12px;line-height:1.5;white-space:pre;pointer-events:none}
+.eng-editor-wrap pre code{color:var(--ink);display:block;will-change:transform}
+.eng-editor-wrap textarea{position:absolute;inset:0;width:100%;height:100%;padding:8px;background:transparent;color:transparent;caret-color:var(--phos);font-family:var(--mono);font-size:12px;line-height:1.5;white-space:pre;resize:none;border:none}
+.eng-editor-wrap textarea::selection{background:rgba(23,207,255,.25)}
+.eng-hl-kw{color:var(--phos)}
+.eng-hl-str{color:var(--amber)}
+.eng-hl-com{color:var(--faint)}
+.eng-term{flex:1 1 auto;min-height:0;background:#05070a!important;color:var(--ink);padding:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-word;overflow:auto;margin:6px 0 0}
+.eng-diff{max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:11.5px;padding:8px}
+.eng-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.eng-tabs button[aria-pressed="true"]{color:var(--phos);border-color:var(--phos-dim)}
+.eng-approval{border:1px solid var(--line-bright);background:var(--panel-2);padding:8px;margin:6px 0;font-size:12px}
+.eng-approval .action{white-space:pre-wrap;word-break:break-word;color:var(--ink-bright)}
+.eng-bar{height:8px;background:var(--panel-3);margin:4px 0 8px}
+.eng-bar i{display:block;height:100%;background:var(--phos);width:0}
+.eng-artifact{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line);font-size:11.5px}
+@media (max-width:900px){
+  .eng-mobile-tabs{display:flex}
+  .eng-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"panel"}
+  .eng-panel{display:none;border-right:none}
+  .eng-panel.eng-show{display:block}
+  .eng-bottom.eng-show{display:flex}
+}
 .panel{max-width:860px;margin:0 auto;padding:20px;width:100%}
 .panel label{display:block;margin:12px 0 4px;color:var(--dim);font-size:13px;font-weight:600}
 .panel input,.panel select,.panel textarea{width:100%;padding:9px;font-size:14px}
@@ -670,6 +721,7 @@ button.chan .label{color:var(--dim)}
   </svg>
   <div class="name"><span><b>CETI: Uncensored Node</b> 0.0.1 · Built by AI for Humanity</span></div>
   <nav class="view-tabs" aria-label="View">
+    <button class="view-tab" data-tab="console" type="button" aria-pressed="false" onclick="showTab('console')">CETI code console</button>
     <button class="view-tab" data-tab="chat" type="button" aria-pressed="true" onclick="showTab('chat')">Chat</button>
     <button class="view-tab" data-tab="system" type="button" aria-pressed="false" onclick="showTab('system')">System</button>
     <button class="view-tab" data-tab="node" type="button" aria-pressed="false" onclick="showTab('node')">Node</button>
@@ -871,6 +923,130 @@ button.chan .label{color:var(--dim)}
 </div>
 
 <!-- ===== System view ===== -->
+<!-- ===== CETI code console ===== -->
+<div id="view-console" class="tabview" hidden>
+<div class="eng-shell">
+  <div class="eng-strip" role="region" aria-label="Console telemetry">
+    <span class="eng-brand">CETI-NODE // AUTONOMOUS CODE CONSOLE</span>
+    <span>● MYA-04</span>
+    <span>GPU <b id="engHGPU">unknown</b></span>
+    <span>ENGINE <b id="engHEngine">—</b></span>
+    <span>CONTEXT <b id="engHCtx">unknown</b></span>
+    <span>REGULA <b id="engHRegula">UNKNOWN</b></span>
+    <span>MEMORY <b id="engHMemory">UNKNOWN</b></span>
+    <span>HEARTBEAT <b id="engHHeart">UNKNOWN</b></span>
+  </div>
+  <div class="eng-mobile-tabs" role="tablist" aria-label="Console panels">
+    <button type="button" data-engpanel-btn="workspace" aria-pressed="false" onclick="engMobileTab('workspace')">Workspace</button>
+    <button type="button" data-engpanel-btn="session" aria-pressed="true" onclick="engMobileTab('session')">Session</button>
+    <button type="button" data-engpanel-btn="terminal" aria-pressed="false" onclick="engMobileTab('terminal')">Terminal</button>
+    <button type="button" data-engpanel-btn="telemetry" aria-pressed="false" onclick="engMobileTab('telemetry')">Telemetry</button>
+  </div>
+  <div class="eng-grid" id="engGrid">
+    <aside class="eng-panel eng-left" data-engpanel="workspace" aria-label="Workspace">
+      <div class="eng-sec"><span>Workspace</span><span class="val">OPERATOR</span></div>
+      <label class="small" for="engProfile">Project / operator profile</label>
+      <select id="engProfile" style="width:100%" onchange="engProfileChange()"></select>
+      <div class="small" id="engProjectLine">—</div>
+      <pre class="eng-tree-static" aria-label="Workspace tree">ceti-node/
+  AGENTS.md
+  SECURITY.md
+  hub/
+  autonomy/
+  tests/
+  artifacts/</pre>
+      <div class="eng-sec"><span>Missions</span><button type="button" id="engRefreshJobs" onclick="engRefreshJobs()">Refresh</button></div>
+      <div class="eng-list" id="engJobs"><span class="small">No missions loaded.</span></div>
+      <div class="eng-sec"><span>Workspace files</span></div>
+      <div class="eng-list" id="engFiles"><span class="small">Load a mission to list its files.</span></div>
+      <div class="eng-sec"><span>Agent skills</span></div>
+      <div class="eng-list" id="engSkills"><span class="small">—</span></div>
+      <div class="eng-sec"><span>Checkpoints</span></div>
+      <div class="eng-list" id="engCheckpoints"><span class="small">None recorded.</span></div>
+    </aside>
+    <section class="eng-panel eng-centre eng-show" data-engpanel="session" aria-label="Engineering session">
+      <div class="eng-sec"><span>MYA ENGINEERING SESSION</span><span class="val" id="engState">Idle</span></div>
+      <div class="eng-convo" id="engConvo" aria-live="polite"></div>
+      <label class="small" for="engGoal">Mission / steer instruction</label>
+      <textarea id="engGoal" rows="3" style="width:100%" placeholder="Enter mission or terminal instruction..."></textarea>
+      <label class="small" for="engCriteria">Acceptance criteria (one per line — file:path, contains:path:text, command:argv..., artifact:path, receipt)</label>
+      <textarea id="engCriteria" rows="2" style="width:100%" placeholder="file:artifacts/report.md"></textarea>
+      <div class="eng-controls">
+        <button type="button" class="primary" id="engStart" onclick="engStart()">Start mission</button>
+        <button type="button" id="engSteer" onclick="engSteer()">Steer</button>
+        <button type="button" id="engPause" onclick="engControl('pause')">Pause</button>
+        <button type="button" id="engResume" onclick="engControl('resume')">Resume</button>
+        <button type="button" id="engCancel" onclick="engControl('cancel')">Cancel</button>
+      </div>
+      <div class="eng-controls">
+        <label class="small" for="engJobId">Job ID</label>
+        <input id="engJobId" maxlength="64" placeholder="job id">
+        <button type="button" id="engLoad" onclick="engLoadJob()">Load job</button>
+        <button type="button" id="engVerify" onclick="engVerify()">Verify receipts</button>
+      </div>
+      <div class="eng-sec"><span>Task graph / progress</span><span class="val" id="engTaskProgress">—</span></div>
+      <div class="eng-list" id="engTasks"><span class="small">No tasks recorded.</span></div>
+      <div class="eng-sec"><span>Code editor</span><span class="val" id="engEditorName">untitled</span></div>
+      <div class="eng-editor-wrap">
+        <pre aria-hidden="true"><code id="engCodeView"></code></pre>
+        <textarea id="engEditor" spellcheck="false" aria-label="Code editor" oninput="engHighlight()" onscroll="engEditorScroll()"></textarea>
+      </div>
+      <div class="eng-controls">
+        <button type="button" id="engSaveFile" onclick="engSaveFile()">Save editor file</button>
+        <span class="small">Operator edits are confined to the job workspace and checkpointed.</span>
+      </div>
+      <div class="eng-sec"><span>File diffs</span></div>
+      <pre class="eng-diff" id="engDiff">No diffs recorded.</pre>
+      <div class="eng-sec"><span>Tool calls / results</span></div>
+      <div class="eng-list" id="engTools"><span class="small">No tool calls yet.</span></div>
+    </section>
+    <aside class="eng-panel eng-right" data-engpanel="telemetry" aria-label="Telemetry and approvals">
+      <div class="eng-sec"><span>Telemetry</span><span class="val">LIVE</span></div>
+      <div class="eng-row"><span>ENGINE ROUTE</span><b id="engRoute">—</b></div>
+      <div class="eng-row"><span>GPU</span><b id="engGpu">unknown</b></div>
+      <div class="eng-row"><span>VRAM</span><b id="engVram">unknown</b></div>
+      <div class="eng-row"><span>CONTEXT</span><b id="engCtx">unknown</b></div>
+      <div class="eng-bar" aria-hidden="true"><i id="engCtxBar"></i></div>
+      <div class="eng-sec"><span>Context efficiency</span></div>
+      <div class="eng-row"><span>RETRIEVED EXCERPTS</span><b id="engExcerpts">unknown</b></div>
+      <div class="eng-row"><span>RETRIEVED BYTES</span><b id="engExcerptBytes">unknown</b></div>
+      <div class="eng-row"><span>COMPACTIONS</span><b id="engCompactions">unknown</b></div>
+      <div class="eng-row"><span>VERIFIED COMPLETIONS</span><b id="engVerifiedCount">unknown</b></div>
+      <div class="eng-row"><span>TOKENS / VERIFIED COMPLETION</span><b id="engTokPerVerified">unknown</b></div>
+      <div class="eng-sec"><span>Usage</span></div>
+      <div class="eng-row"><span>TOKEN USAGE</span><b id="engUsage">unknown</b></div>
+      <div class="eng-row"><span>API EXPENDITURE</span><b id="engCost">unknown</b></div>
+      <div class="eng-row"><span>HEARTBEAT</span><b id="engHeart">unknown</b></div>
+      <div class="eng-row"><span>LEASE</span><b id="engLease">unknown</b></div>
+      <div class="eng-row"><span>MEMORY</span><b id="engMemory">unknown</b></div>
+      <div class="eng-sec"><span>Approvals</span><span class="val" id="engApprCount">0</span></div>
+      <div id="engApprovals"><span class="small">No approval requests.</span></div>
+      <div class="eng-sec"><span>REGULA_CORE</span><button type="button" id="engVerifyR" onclick="engVerify()">Verify</button></div>
+      <div class="eng-list" id="engRegula"><span class="small">Not verified yet.</span></div>
+    </aside>
+    <section class="eng-panel eng-bottom" data-engpanel="terminal" aria-label="Terminal and artifacts">
+      <div class="eng-tabs" role="tablist" aria-label="Output">
+        <button type="button" data-engtab="terminal" aria-pressed="true" onclick="engBottomTab('terminal')">TERMINAL</button>
+        <button type="button" data-engtab="artifacts" aria-pressed="false" onclick="engBottomTab('artifacts')">ARTIFACTS</button>
+        <button type="button" data-engtab="telemetry" aria-pressed="false" onclick="engBottomTab('telemetry')">TELEMETRY</button>
+        <button type="button" data-engtab="approvals" aria-pressed="false" onclick="engBottomTab('approvals')">APPROVALS</button>
+      </div>
+      <pre class="eng-term" id="engTerm" aria-label="Execution log">No execution output yet.</pre>
+      <div id="engArtifacts" hidden><span class="small">No artifacts yet.</span></div>
+      <div id="engTelePane" hidden>
+        <div class="eng-sec"><span>Build output / test results</span></div>
+        <pre class="eng-diff" id="engBuild">No build or test output recorded yet.</pre>
+        <div class="eng-sec"><span>Context efficiency (detail)</span></div>
+        <div class="eng-row"><span>CONTEXT USED / LIMIT</span><b id="engCtxDetail">unknown</b></div>
+        <div class="eng-row"><span>TOKENS / VERIFIED COMPLETION</span><b id="engTokDetail">unknown</b></div>
+        <div class="eng-row"><span>MEASUREMENT NOTE</span><b>own measured values only</b></div>
+      </div>
+      <div id="engApprPane" hidden><div id="engApprovalsBottom"><span class="small">No approval requests.</span></div></div>
+    </section>
+  </div>
+</div>
+</div>
+
 <section class="system-view" id="view-system" hidden aria-label="System">
   <div class="sys-grid">
     <div class="sys-stack">
@@ -1404,6 +1580,7 @@ button.chan .label{color:var(--dim)}
 <aside class="drawer" id="session-drawer" aria-label="All sessions" aria-hidden="true">
   <div class="drawer-head"><span>All sessions</span><span class="val" id="drawer-count">0 TOTAL</span><button class="drawer-close" id="drawer-close" type="button" aria-label="Close session list">✕</button></div>
   <div class="drawer-nav" aria-label="Navigate">
+    <button class="drawer-navbtn" data-tab="console" type="button" onclick="showTab('console')">CETI code console</button>
     <button class="drawer-navbtn" data-tab="chat" type="button" onclick="showTab('chat')">Chat</button>
     <button class="drawer-navbtn" data-tab="stories" type="button" onclick="showTab('stories')">Stories &amp; Storyboard</button>
     <button class="drawer-navbtn" data-tab="ezines" type="button" onclick="showTab('ezines')">Ezines (100–300 pages)</button>
@@ -1458,7 +1635,7 @@ button.chan .label{color:var(--dim)}
 let messages=[], currentSid=null, currentType='CHAT', provider='local', selectedSamples=[];
 let allSessions=[];
 const TYPE_TAGS={chat:'CHAT',story:'STORY/EZINE',code:'CODE SPACES',research:'RESEARCH',ssh:'SSH',ceti:'CETI SESSION'};
-const VIEWS=['chat','system','node','debug','research','stories','ezines','code','search','memory','samples','settings','models'];
+const VIEWS=['console','chat','system','node','debug','research','stories','ezines','code','search','memory','samples','settings','models'];
 
 function $(id){return document.getElementById(id);}
 function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
@@ -1542,6 +1719,7 @@ async function hfDownload(repo, name, size, sha256){
 
 function showTab(name){
   closeDrawer();
+  try{ localStorage.setItem('ceti_last_tab', name); }catch(e){}
   VIEWS.forEach(function(v){
     const el = v==='chat' ? $('view-chat') : $('view-'+v);
     if(el) el.hidden = (v!==name);
@@ -1560,6 +1738,7 @@ function showTab(name){
   if(name==='samples') loadSamples();
   if(name==='ezines') loadEzines();
   if(name==='code') loadAgentModels();
+  if(name==='console') engInit(); else engStopPoll();
   if(name==='chat'){ const inp=$('chatInput'); if(inp) inp.focus(); }
 }
 // Node tab sub-pages (left menu) + IRC-style auto-refresh while the
@@ -4702,6 +4881,563 @@ function collapseVec(){
   vecOpenId = null;
 }
 
+// ---------- CETI code console ----------
+// All job/tool/log text is rendered with textContent (or escaped
+// highlighting for the editor); nothing untrusted reaches innerHTML.
+var engJobId='', engAfter=0, engTimer=null, engGen=0, engBusy=false;
+var engProfiles=[], engJob=null, engEvents=[], engArtifactsData=[];
+var engTele=null, engVerifyData=null, engSystem=null, engInited=false;
+var engPollCount=0, engPollErrors=0;
+const ENG_TERMINAL=['reported','completed','done','failed','cancelled','canceled','budget_exhausted','error','verified_complete'];
+
+async function engApi(path, body){
+  const r = await fetch('/api/engineering' + path, body===undefined ?
+    {credentials:'same-origin'} :
+    {method:'POST', credentials:'same-origin',
+     headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json().catch(function(){ return {}; });
+  if(!r.ok) throw new Error(j.error || ('Request failed (' + r.status + ')'));
+  return j;
+}
+function engSet(id, text){ const el=$(id); if(el) el.textContent = text; }
+function engFmt(v){ return (v===null || v===undefined || v==='') ? 'unknown' : String(v); }
+function engFmtK(v){
+  if(v===null || v===undefined) return 'unknown';
+  return v>=1024 ? (Math.round(v/102.4)/10) + 'K' : String(v);
+}
+function engTime(ts){
+  if(ts===null || ts===undefined) return 'unknown';
+  if(typeof ts==='string'){ const d=new Date(ts); return isNaN(d) ? ts : d.toLocaleString(); }
+  return new Date(ts*1000).toLocaleString();
+}
+function engStripAnsi(s){ return String(s||'').replace(/\x1b\[[0-9;]*m/g, ''); }
+function engEl(tag, cls, text){
+  const el=document.createElement(tag);
+  if(cls) el.className=cls;
+  if(text!==undefined) el.textContent=text;
+  return el;
+}
+
+function engInit(){
+  if(engInited){ engRefreshJobs(); if(engJobId) engWatch(engJob); return; }
+  engInited=true;
+  engLoadProfiles();
+  engRefreshJobs();
+  engLoadTelemetry();
+  engLoadSystem();
+}
+function engStopPoll(){
+  if(engTimer){ clearTimeout(engTimer); engTimer=null; }
+  engGen++;
+}
+
+async function engLoadProfiles(){
+  try{
+    const j = await engApi('/profiles');
+    engProfiles = j.profiles || [];
+    const sel=$('engProfile');
+    sel.textContent='';
+    engProfiles.forEach(function(p){
+      const o=document.createElement('option');
+      o.value=p.name;
+      o.textContent=p.name + ' · ' + (p.provider||'') + '/' + (p.model||'');
+      sel.appendChild(o);
+    });
+    engProfileChange();
+  }catch(e){ engSet('engState', e.message); }
+}
+function engProfileChange(){
+  const sel=$('engProfile');
+  const p=engProfiles.find(function(x){ return x.name===sel.value; });
+  const skills=$('engSkills');
+  skills.textContent='';
+  if(!p){ skills.appendChild(engEl('span','small','—')); return; }
+  (p.capabilities||[]).forEach(function(c){ skills.appendChild(engEl('span','small',c)); });
+  if(!(p.capabilities||[]).length) skills.appendChild(engEl('span','small','none declared'));
+  engSet('engProjectLine', 'Project: ' + (p.project || 'default') +
+    ' · route ' + (p.provider==='local' ? 'LOCAL' : 'API') +
+    ' · max calls ' + engFmt(p.max_calls));
+  if(!engJob) engSet('engHEngine', (p.provider==='local' ? 'LOCAL' : 'API') + ' · ' + (p.model||''));
+}
+
+async function engRefreshJobs(){
+  try{
+    const j = await engApi('/jobs');
+    const box=$('engJobs');
+    box.textContent='';
+    const jobs=j.jobs||[];
+    if(!jobs.length){ box.appendChild(engEl('span','small','No missions yet.')); return; }
+    jobs.forEach(function(job){
+      const b=engEl('button','eng-job-btn' + (job.id===engJobId ? ' active' : ''),
+        job.id.slice(0,8) + ' · ' + job.status + ' · ' + (job.goal||''));
+      b.type='button';
+      b.title=job.goal||job.id;
+      b.addEventListener('click', function(){ $('engJobId').value=job.id; engLoadJob(); });
+      box.appendChild(b);
+    });
+  }catch(e){ engSet('engState', e.message); }
+}
+
+async function engAct(fn){
+  if(engBusy) return;
+  engBusy=true;
+  try{ await fn(); }
+  catch(e){ engSet('engState', e.message); }
+  finally{ engBusy=false; engRenderButtons(); }
+}
+async function engStart(){
+  await engAct(async function(){
+    const goal=$('engGoal').value.trim();
+    if(!goal) throw new Error('Enter a mission first');
+    const criteria=$('engCriteria').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+    const job = await engApi('/jobs', {goal:goal, profile:$('engProfile').value || 'local', acceptance_criteria:criteria});
+    engWatch(job);
+    engRefreshJobs();
+  });
+}
+async function engLoadJob(){
+  await engAct(async function(){
+    const id=$('engJobId').value.trim();
+    if(!id) throw new Error('Enter a job ID');
+    engWatch(await engApi('/jobs/' + encodeURIComponent(id)));
+  });
+}
+async function engControl(action){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    engWatch(await engApi('/jobs/' + encodeURIComponent(engJobId) + '/' + action, {}));
+    engRefreshJobs();
+  });
+}
+async function engSteer(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const msg=$('engGoal').value.trim();
+    if(!msg) throw new Error('Enter a steer instruction');
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/steer', {message:msg});
+    engWatch(out);
+  });
+}
+async function engDecide(aid, decision){
+  await engAct(async function(){
+    await engApi('/approvals/' + encodeURIComponent(aid) + '/decision', {decision:decision});
+    await engPollOnce(engGen);
+  });
+}
+async function engVerify(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    engVerifyData = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/verify');
+    engRenderRegula();
+    engRenderStrip();
+  });
+}
+
+function engWatch(job){
+  if(!job || !job.id) return;
+  const same = job.id===engJobId;
+  engJobId=job.id;
+  if(!same){ engAfter=0; engEvents=[]; engVerifyData=null; }
+  const ticket=++engGen;
+  engPollErrors=0;
+  engRenderJob(job);
+  engPollLoop(ticket);
+}
+function engActive(job){
+  return !!(job && (job.worker_active || ['queued','running','waiting_approval','cancelling'].includes(job.status)));
+}
+function engPollLoop(ticket){
+  if(engTimer) clearTimeout(engTimer);
+  if(!engActive(engJob)) return;
+  engTimer=setTimeout(function(){ engPollOnce(ticket); }, 1500);
+}
+async function engPollOnce(ticket){
+  if(ticket!==engGen || !engJobId) return;
+  try{
+    const job = await engApi('/jobs/' + encodeURIComponent(engJobId));
+    if(ticket!==engGen) return;
+    const page = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/events?after=' + engAfter);
+    if(ticket!==engGen) return;
+    (page.events||[]).forEach(function(e){ engEvents.push(e); });
+    if(engEvents.length>400) engEvents=engEvents.slice(-400);
+    engAfter = page.next_seq || engAfter;
+    engRenderJob(job);
+    engPollErrors=0;
+    engPollCount++;
+    engLoadTelemetry();
+    engLoadApprovals();
+    engLoadArtifacts();
+    if(engPollCount%5===0) engLoadSystem();
+    if(engActive(job)){ engPollLoop(ticket); }
+    else { engRefreshJobs(); engVerify(); }
+  }catch(e){
+    if(ticket!==engGen) return;
+    engSet('engState', e.message);
+    engPollErrors++;
+    if(engPollErrors<3 && engActive(engJob)){
+      engTimer=setTimeout(function(){ engPollOnce(ticket); }, 3000);
+    }
+  }
+}
+
+function engRenderButtons(){
+  const j=engJob;
+  const terminal = j && ENG_TERMINAL.indexOf(j.status)>=0;
+  $('engStart').disabled = engBusy || !!(j && j.worker_active);
+  $('engSteer').disabled = engBusy || !j || terminal;
+  $('engPause').disabled = engBusy || !j || terminal || !(j.worker_active || j.status==='queued' || j.status==='running');
+  $('engResume').disabled = engBusy || !j || j.worker_active ||
+    !['queued','interrupted','paused','worker_exited','waiting_approval'].includes(j.status);
+  $('engCancel').disabled = engBusy || !j || terminal;
+  $('engVerify').disabled = engBusy || !j;
+  $('engVerifyR').disabled = engBusy || !j;
+}
+
+function engRenderJob(job){
+  engJob=job;
+  $('engJobId').value=job.id;
+  let state=job.status + (job.worker_active ? ' · worker active' : '');
+  if(job.launch_error) state += ' · launch: ' + job.launch_error;
+  engSet('engState', state);
+  const convo=$('engConvo');
+  convo.textContent='';
+  if(job.goal){
+    const m=engEl('div','eng-msg');
+    m.appendChild(engEl('div','who','MISSION'));
+    m.appendChild(engEl('div','',job.goal));
+    convo.appendChild(m);
+  }
+  if(job.report){
+    const m=engEl('div','eng-msg');
+    m.appendChild(engEl('div','who','MYA-04 REPORT'));
+    m.appendChild(engEl('div','',job.report));
+    convo.appendChild(m);
+  }
+  if(job.error){
+    const m=engEl('div','eng-msg err');
+    m.appendChild(engEl('div','who','ERROR'));
+    m.appendChild(engEl('div','',job.error));
+    convo.appendChild(m);
+  }
+  if(job.claim) engSet('engState', state + ' · claim ' + job.claim);
+  // Tasks
+  const tasks=$('engTasks');
+  tasks.textContent='';
+  const list=job.tasks||[];
+  if(!list.length) tasks.appendChild(engEl('span','small','No tasks recorded.'));
+  let done=0;
+  list.forEach(function(t){
+    if(['done','completed','verified'].includes(t.status)) done++;
+    const row=engEl('div','eng-row');
+    row.appendChild(engEl('span','',(t.id ? t.id + ' · ' : '') + (t.title||'')));
+    row.appendChild(engEl('b','',t.status||'pending'));
+    tasks.appendChild(row);
+  });
+  engSet('engTaskProgress', list.length ? (done + '/' + list.length + ' done') : '—');
+  // Checkpoints
+  const cps=$('engCheckpoints');
+  cps.textContent='';
+  const cpList=job.checkpoints||[];
+  if(!cpList.length) cps.appendChild(engEl('span','small','None recorded.'));
+  cpList.forEach(function(c){
+    const row=engEl('div','eng-row');
+    row.appendChild(engEl('span','',c.label || c.id || 'checkpoint'));
+    row.appendChild(engEl('b','',engTime(c.created_at)));
+    cps.appendChild(row);
+  });
+  // Files
+  const files=$('engFiles');
+  files.textContent='';
+  const fileList=job.workspace_files||[];
+  if(!fileList.length) files.appendChild(engEl('span','small','No workspace files yet.'));
+  fileList.forEach(function(f){
+    const b=engEl('button','eng-file-btn',f);
+    b.type='button';
+    b.addEventListener('click', function(){ engOpenFile(f); });
+    files.appendChild(b);
+  });
+  engRenderEvents(job);
+  engRenderTelemetry();
+  engRenderRegula();
+  engRenderStrip();
+  engRenderButtons();
+}
+
+function engRenderEvents(job){
+  const termLines=[];
+  engEvents.forEach(function(e){
+    termLines.push('[' + engTime(e.time) + '] ' + (e.tool||e.kind||'event') +
+      (e.result ? ' — ' + engStripAnsi(e.result) : ''));
+  });
+  if(job && job.log_tail) termLines.push(engStripAnsi(job.log_tail));
+  engSet('engTerm', termLines.length ? termLines.join('\n') : 'No execution output yet.');
+  const tools=$('engTools');
+  tools.textContent='';
+  if(!engEvents.length) tools.appendChild(engEl('span','small','No tool calls yet.'));
+  engEvents.slice(-50).forEach(function(e){
+    const row=engEl('div','eng-row');
+    row.appendChild(engEl('span','',(e.tool||e.kind||'event') + ' · ' + engTime(e.time)));
+    row.appendChild(engEl('b','',engStripAnsi(e.result||'').slice(0,500)));
+    tools.appendChild(row);
+  });
+  const diffs=engEvents.filter(function(e){
+    const r=e.result||'';
+    return (e.kind||'').indexOf('diff')>=0 || r.indexOf('diff --git')===0 || r.indexOf('\n@@')>=0;
+  }).map(function(e){ return engStripAnsi(e.result||''); });
+  if(diffs.length) engSet('engDiff', diffs.join('\n'));
+  const builds=engEvents.filter(function(e){
+    const k=((e.kind||'') + ' ' + (e.tool||'')).toLowerCase();
+    return k.indexOf('build')>=0 || k.indexOf('test')>=0 || k.indexOf('check')>=0;
+  }).map(function(e){ return '[' + engTime(e.time) + '] ' + (e.tool||e.kind) + ' — ' + engStripAnsi(e.result||''); });
+  if(builds.length) engSet('engBuild', builds.join('\n'));
+}
+
+async function engLoadApprovals(){
+  if(!engJobId) return;
+  try{
+    const j=await engApi('/approvals?job=' + encodeURIComponent(engJobId));
+    engRenderApprovals(j.approvals||[]);
+  }catch(e){ /* approvals refresh is best-effort during polling */ }
+}
+function engRenderApprovals(list){
+  const pending=list.filter(function(a){ return a.status==='pending'; }).length;
+  engSet('engApprCount', String(pending));
+  [$('engApprovals'), $('engApprovalsBottom')].forEach(function(box){
+    if(!box) return;
+    box.textContent='';
+    if(!list.length){ box.appendChild(engEl('span','small','No approval requests.')); return; }
+    list.forEach(function(a){
+      const card=engEl('div','eng-approval');
+      card.appendChild(engEl('div','action',a.action || '(no action text)'));
+      if(a.detail) card.appendChild(engEl('div','small',a.detail));
+      card.appendChild(engEl('div','small',
+        'job ' + String(a.job_id||'').slice(0,8) + ' · ' + engTime(a.created_at) + ' · ' + a.status));
+      if(a.status==='pending'){
+        const row=engEl('div','eng-controls');
+        const ok=engEl('button','','Approve'); ok.type='button';
+        ok.setAttribute('aria-label','Approve: ' + (a.action||a.id));
+        ok.addEventListener('click', function(){ engDecide(a.id,'approve'); });
+        const no=engEl('button','','Deny'); no.type='button';
+        no.setAttribute('aria-label','Deny: ' + (a.action||a.id));
+        no.addEventListener('click', function(){ engDecide(a.id,'deny'); });
+        row.append(ok,no);
+        card.appendChild(row);
+      }
+      box.appendChild(card);
+    });
+  });
+}
+
+async function engLoadArtifacts(){
+  if(!engJobId) return;
+  try{
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/artifacts');
+    engArtifactsData=j.artifacts||[];
+    engRenderArtifacts();
+  }catch(e){ /* best-effort during polling */ }
+}
+function engRenderArtifacts(){
+  const box=$('engArtifacts');
+  box.textContent='';
+  if(!engArtifactsData.length){ box.appendChild(engEl('span','small','No artifacts yet.')); return; }
+  engArtifactsData.forEach(function(a){
+    const row=engEl('div','eng-artifact');
+    const left=engEl('span','',(a.path||a.name||a.id) + ' · ' + fmtBytes(a.size));
+    const actions=engEl('span','');
+    const view=engEl('button','','View'); view.type='button';
+    view.addEventListener('click', function(){ engOpenArtifact(a); });
+    const dl=document.createElement('a');
+    dl.href='/api/engineering/jobs/' + encodeURIComponent(engJobId) + '/artifacts/' + encodeURIComponent(a.id);
+    dl.setAttribute('download','');
+    dl.textContent='Download';
+    actions.append(view, document.createTextNode(' '), dl);
+    row.append(left, actions);
+    box.appendChild(row);
+  });
+}
+async function engOpenArtifact(a){
+  try{
+    if(a.size!==null && a.size!==undefined && a.size>262144){
+      engSet('engEditorName', a.name + ' (too large to preview — download instead)');
+      return;
+    }
+    const r=await fetch('/api/engineering/jobs/' + encodeURIComponent(engJobId) +
+      '/artifacts/' + encodeURIComponent(a.id), {credentials:'same-origin'});
+    if(!r.ok) throw new Error('Artifact fetch failed (' + r.status + ')');
+    const text=await r.text();
+    $('engEditor').value=text;
+    engSet('engEditorName', a.name||a.id);
+    engHighlight();
+    if(/\.(diff|patch)$/i.test(a.name||'')) engSet('engDiff', engStripAnsi(text));
+  }catch(e){ engSet('engState', e.message); }
+}
+async function engOpenFile(path){
+  const match=engArtifactsData.find(function(a){ return a.path===path; });
+  if(match){ engOpenArtifact(match); return; }
+  if(!engJobId){ engSet('engEditorName', path + ' (load a mission first)'); return; }
+  try{
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file?path=' + encodeURIComponent(path));
+    $('engEditor').value=j.content||'';
+    engSet('engEditorName', j.path||path);
+    engHighlight();
+  }catch(e){ engSet('engEditorName', path + ' (' + e.message + ')'); }
+}
+async function engSaveFile(){
+  await engAct(async function() {
+    if(!engJobId) throw new Error('Load a job first');
+    const name=($('engEditorName').textContent||'').trim();
+    const path=name.replace(/ \(.*\)$/, '');
+    if(!path || path==='untitled') throw new Error('Open a workspace file first');
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file', {path:path, content:$('engEditor').value});
+    engSet('engEditorName', out.path + ' · saved ' + fmtBytes(out.size));
+    await engLoadArtifacts();
+    await engPollOnce(engGen);
+  });
+}
+
+async function engLoadTelemetry(){
+  try{
+    engTele = await engApi('/telemetry' + (engJobId ? '?job=' + encodeURIComponent(engJobId) : ''));
+    engRenderTelemetry();
+    engRenderStrip();
+  }catch(e){ /* telemetry is best-effort */ }
+}
+async function engLoadSystem(){
+  try{
+    const r=await fetch('/api/system', {credentials:'same-origin'});
+    if(!r.ok) return;
+    engSystem=await r.json();
+    engRenderTelemetry();
+    engRenderStrip();
+  }catch(e){ /* system panel data is best-effort */ }
+}
+function engRenderTelemetry(){
+  const t=engTele||{};
+  const gpu=t.gpu||{};
+  const sysGpu=(engSystem && engSystem.gpu) || null;
+  if(gpu.available){
+    engSet('engGpu', (gpu.name||'GPU') + ' · ' + engFmt(gpu.util_pct) + '%');
+    engSet('engVram', engFmt(gpu.vram_used_mb) + ' / ' + engFmt(gpu.vram_total_mb) + ' MB');
+  } else if(sysGpu && sysGpu.present){
+    engSet('engGpu', (sysGpu.name||'GPU') + ' · ' + engFmt(sysGpu.util_pct) + '%');
+    engSet('engVram', engFmt(sysGpu.used_mb) + ' / ' + engFmt(sysGpu.total_mb) + ' MB');
+  } else {
+    engSet('engGpu','unknown'); engSet('engVram','unknown');
+  }
+  const eng=t.engine||{};
+  engSet('engRoute', eng.route ? (eng.route + ' · ' + engFmt(eng.provider) + '/' + engFmt(eng.model)) : '—');
+  const ctx=t.context||{};
+  engSet('engCtx', engFmtK(ctx.used) + ' / ' + engFmtK(ctx.limit) +
+    (ctx.util_pct!==null && ctx.util_pct!==undefined ? ' (' + ctx.util_pct + '%)' : ''));
+  $('engCtxBar').style.width = (ctx.util_pct!==null && ctx.util_pct!==undefined)
+    ? Math.min(100, ctx.util_pct) + '%' : '0';
+  engSet('engExcerpts', engFmt(ctx.retrieved_excerpts));
+  engSet('engExcerptBytes', ctx.retrieved_bytes===null || ctx.retrieved_bytes===undefined
+    ? 'unknown' : fmtBytes(ctx.retrieved_bytes));
+  engSet('engCompactions', engFmt(ctx.compactions));
+  engSet('engVerifiedCount', engFmt(ctx.verified_completions));
+  engSet('engTokPerVerified', engFmt(ctx.tokens_per_verified_completion));
+  engSet('engCtxDetail', engFmtK(ctx.used) + ' / ' + engFmtK(ctx.limit));
+  engSet('engTokDetail', engFmt(ctx.tokens_per_verified_completion) +
+    ' (verified completions: ' + engFmt(ctx.verified_completions) + ')');
+  const u=t.usage||{};
+  engSet('engUsage', u.total_tokens===null || u.total_tokens===undefined ? 'unknown' :
+    (u.total_tokens + ' tokens · calls ' + engFmt(u.calls) + '/' + engFmt(u.max_calls)));
+  const cost=t.cost||{};
+  engSet('engCost', cost.priced ? (engFmt(cost.amount) + ' ' + engFmt(cost.currency)) : 'unknown');
+  const hb=t.heartbeat||{};
+  engSet('engHeart', hb.at ? (engTime(hb.at) + (hb.age_s!==null && hb.age_s!==undefined ? ' · ' + hb.age_s + 's ago' : '')) : 'unknown');
+  engSet('engLease', hb.lease_expires_at ? ('expires ' + engTime(hb.lease_expires_at)) : 'unknown');
+  const mem=t.memory||{};
+  if(mem.available){
+    engSet('engMemory', mem.used_mb + ' / ' + mem.total_mb + ' MB');
+  } else if(engSystem && engSystem.ram){
+    engSet('engMemory', engSystem.ram.used_mb + ' / ' + engSystem.ram.total_mb + ' MB');
+  } else engSet('engMemory','unknown');
+}
+function engRenderStrip(){
+  const t=engTele||{};
+  const gpu=t.gpu||{};
+  const sysGpu=(engSystem && engSystem.gpu) || null;
+  engSet('engHGPU', gpu.available ? (gpu.name||'GPU') :
+    (sysGpu && sysGpu.present ? (sysGpu.name||'GPU') : 'unknown'));
+  const eng=t.engine||{};
+  if(eng.route) engSet('engHEngine', eng.route + ' · ' + engFmt(eng.model));
+  const ctx=t.context||{};
+  engSet('engHCtx', engFmtK(ctx.used) + ' / ' + engFmtK(ctx.limit));
+  const hb=t.heartbeat||{};
+  engSet('engHHeart', hb.active ? 'ACTIVE' : (hb.at ? 'STALE' : 'UNKNOWN'));
+  if(engSystem && typeof engSystem.vector_memories==='number'){
+    engSet('engHMemory','PERSISTENT');
+  } else engSet('engHMemory','UNKNOWN');
+  let regula='UNKNOWN';
+  if(engVerifyData){
+    regula = engVerifyData.status==='verified' ? 'VERIFIED' :
+      (engVerifyData.status==='failed' ? 'FAILED' : 'UNKNOWN');
+  } else if(engSystem && engSystem.ledger){
+    regula = (engSystem.ledger.ok && engSystem.ledger.height>0) ? 'VERIFIED' : 'UNKNOWN';
+  }
+  engSet('engHRegula', regula);
+}
+function engRenderRegula(){
+  const box=$('engRegula');
+  box.textContent='';
+  if(!engVerifyData){
+    const r=(engJob && engJob.receipts) || null;
+    box.appendChild(engEl('span','small', r ?
+      ('Receipts recorded: ' + engFmt(r.count) + ' — run Verify for a verdict.') :
+      'Not verified yet.'));
+    return;
+  }
+  const v=engVerifyData;
+  const rows=[
+    ['STATUS', v.status==='verified' ? 'VERIFIED' : (v.status==='failed' ? 'FAILED' : 'UNKNOWN')],
+    ['REGULA LEDGER', (v.regula && v.regula.ok!==null && v.regula.ok!==undefined)
+      ? ((v.regula.ok ? 'ok' : 'failed') + ' · height ' + engFmt(v.regula.height)) : 'unknown'],
+    ['JOB RECEIPTS', v.receipts ? (engFmt(v.receipts.count) + ' · ' +
+      (v.receipts.ok===null || v.receipts.ok===undefined ? 'unverified' : (v.receipts.ok ? 'ok' : 'failed'))) : 'none recorded'],
+  ];
+  if(v.regula && v.regula.error) rows.push(['LEDGER ERROR', v.regula.error]);
+  if(v.receipts && v.receipts.error) rows.push(['RECEIPT ERROR', v.receipts.error]);
+  rows.forEach(function(pair){
+    const row=engEl('div','eng-row');
+    row.appendChild(engEl('span','',pair[0]));
+    row.appendChild(engEl('b','',pair[1]));
+    box.appendChild(row);
+  });
+}
+
+function engHighlight(){
+  const code=$('engEditor').value;
+  let esc=escHtml(code);
+  esc=esc.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g, '<span class="eng-hl-str">$1</span>');
+  esc=esc.replace(/\b(function|return|if|else|for|while|class|def|import|from|const|let|var|new|await|async|True|False|None)\b/g, '<span class="eng-hl-kw">$1</span>');
+  esc=esc.replace(/(\/\/[^\n]*|#[^\n]*)/g, '<span class="eng-hl-com">$1</span>');
+  $('engCodeView').innerHTML = esc + '\n';
+  engEditorScroll();
+}
+function engEditorScroll(){
+  const ed=$('engEditor');
+  $('engCodeView').style.transform='translate(' + (-ed.scrollLeft) + 'px,' + (-ed.scrollTop) + 'px)';
+}
+function engBottomTab(name){
+  document.querySelectorAll('[data-engtab]').forEach(function(b){
+    b.setAttribute('aria-pressed', String(b.dataset.engtab===name));
+  });
+  $('engTerm').hidden = name!=='terminal';
+  $('engArtifacts').hidden = name!=='artifacts';
+  $('engTelePane').hidden = name!=='telemetry';
+  $('engApprPane').hidden = name!=='approvals';
+}
+function engMobileTab(name){
+  document.querySelectorAll('[data-engpanel-btn]').forEach(function(b){
+    b.setAttribute('aria-pressed', String(b.dataset.engpanelBtn===name));
+  });
+  document.querySelectorAll('[data-engpanel]').forEach(function(p){
+    p.classList.toggle('eng-show', p.dataset.engpanel===name);
+  });
+}
+
 // ---------- Init ----------
 // Output-budget meter: 28 segments, Draft 4 style.
 (function(){
@@ -4718,7 +5454,11 @@ $('tempInput').addEventListener('change', function(){ $('teleTemp').textContent 
 if($('nodeLobbyText')) $('nodeLobbyText').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); sendLobby(); } });
 if($('nodeChatText')) $('nodeChatText').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); sendNodeChat(); } });
 showWelcome(); loadStatus(); loadSessions({openChat:true}); loadStories();
-showTab('chat'); // Refresh always lands on Chat, the default page. Node is one click away.
+// New sessions land on the CETI code console; a returning operator
+// gets the last view they selected (ceti_last_tab).
+var _initialTab='console';
+try{ var _savedTab=localStorage.getItem('ceti_last_tab'); if(_savedTab && VIEWS.indexOf(_savedTab)>=0) _initialTab=_savedTab; }catch(e){}
+showTab(_initialTab);
 // Brain pane: AIML + memory + research + BIOS, left of Chat. Read-only;
 // the pane never writes to the brain, it only shows what is on disk.
 // Live clock + page uptime (real, local only)
