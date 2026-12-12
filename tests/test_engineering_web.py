@@ -1,4 +1,4 @@
-"""CETI code console web routes + UI static checks.
+"""CETI code web routes + UI static checks.
 
 Runs the real Handler on a temp data dir. Route logic is exercised
 against a fake bridge (injected via the _engineering_bridge_factory
@@ -469,11 +469,21 @@ class ConsoleUiStaticTest(unittest.TestCase):
 
     def test_console_tab_and_default(self):
         self.assertIn('data-tab="console"', self.html)
-        self.assertIn(">CETI code console</button>", self.html)
+        # Both top-menu buttons carry Jero's exact label.
+        self.assertEqual(self.html.count(">CETI code</button>"), 2)
+        self.assertNotIn("CETI code console", self.html)
         self.assertIn("const VIEWS=['console'", self.html)
         self.assertIn("ceti_last_tab", self.html)
         self.assertIn("var _initialTab='console'", self.html)
         self.assertIn('id="view-console"', self.html)
+
+    def test_capabilities_and_schedules_ui(self):
+        for marker in ("CAPABILITIES", "engCaps", "engLoadCapabilities",
+                       "engInstallCapability", "/capabilities/install",
+                       "SCHEDULES", "engSchedules", "engLoadSchedules",
+                       "engCreateSchedule", "/schedules",
+                       "capability:name"):
+            self.assertIn(marker, self.html, marker)
 
     def test_old_tabs_still_exist(self):
         for tab in ("chat", "system", "node", "debug", "research",
@@ -514,7 +524,7 @@ class ConsoleUiStaticTest(unittest.TestCase):
         # innerHTML; the only console innerHTML is the escaped editor
         # highlight.
         console_js = self.html.split(
-            "// ---------- CETI code console ----------")[1].split(
+            "// ---------- CETI code ----------")[1].split(
             "// ---------- Init ----------")[0]
         for bad in ("engTerm.innerHTML", "engConvo.innerHTML",
                     "engDiff.innerHTML", "engTools.innerHTML",

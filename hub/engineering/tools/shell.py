@@ -1,4 +1,12 @@
-"""Shell/execution tools: argv-only, confined, capped."""
+"""Shell/execution tools: argv + workspace console, confined, capped.
+
+Every execution runs with the job workspace as cwd, a scrubbed
+environment, and the job's tool directories (capability installs,
+venv) first on PATH — so a tool the harness installed for this job
+is the tool that runs. ``run_command`` is argv-first;
+``run_console`` is the workspace shell (pipes, redirects, globs)
+under the same executor confinement.
+"""
 import os
 import re
 import sys
@@ -20,10 +28,15 @@ SERIAL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 def _run(ctx, argv, timeout=120, allow_network=False):
     result = _executor.run_argv(
         argv, ctx.workspace, timeout=timeout,
-        cancel_check=ctx.cancel_check, allow_network=allow_network)
+        cancel_check=ctx.cancel_check, allow_network=allow_network,
+        path_dirs=getattr(ctx, "path_dirs", None))
     result["stdout"] = _policy.redact_text(result.get("stdout", ""))
     result["stderr"] = _policy.redact_text(result.get("stderr", ""))
     return result
+
+
+def _python(ctx):
+    return _executor.python_exe_for(getattr(ctx, "tools_dir", None))
 
 
 def run_python(ctx, args):
@@ -31,7 +44,7 @@ def run_python(ctx, args):
     if args.get("path"):
         full = _policy.confined_path(ctx.workspace, args["path"],
                                      must_exist=True)
-        argv = [_executor.python_exe(), "-I", full]
+        argv = [_python(ctx), "-I", full]
         argv += [str(a) for a in args.get("argv") or []]
         return _run(ctx, argv, timeout=timeout)
     code = args.get("code")
@@ -42,27 +55,24 @@ def run_python(ctx, args):
     script = os.path.join(tmp_dir, "snippet.py")
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
-    return _run(ctx, [_executor.python_exe(), "-I", script], timeout=timeout)
+    return _run(ctx, [_python(ctx), "-I", script], timeout=timeout)
 
 
 def run_tests(ctx, args):
     timeout = max(1, min(int(args.get("timeout") or 300), 1800))
     target = args.get("path") or "tests"
     full = _policy.confined_path(ctx.workspace, target)
+    python = _python(ctx)
     if os.path.isfile(full):
-        argv = [_executor.python_exe(), "-m", "unittest", "-v",
-                os.path.relpath(full, ctx.workspace).replace(os.sep, "/")]
-        # unittest module form needs a module path; run the file form.
-        argv = [_executor.python_exe(), "-m", "unittest", "-v"]
         start_dir = os.path.dirname(full)
-        argv = [_executor.python_exe(), "-m", "unittest", "discover",
+        argv = [python, "-m", "unittest", "discover",
                 "-s", start_dir, "-p", os.path.basename(full), "-v"]
     elif os.path.isdir(full):
-        argv = [_executor.python_exe(), "-m", "unittest", "discover",
+        argv = [python, "-m", "unittest", "discover",
                 "-s", full, "-v"]
     else:
         # No tests directory: discover from the workspace root.
-        argv = [_executor.python_exe(), "-m", "unittest", "discover",
+        argv = [python, "-m", "unittest", "discover",
                 "-s", ctx.workspace, "-v"]
     result = _run(ctx, argv, timeout=timeout)
     combined = (result.get("stdout") or "") + (result.get("stderr") or "")
@@ -78,7 +88,7 @@ def run_build(ctx, args):
     if isinstance(argv, list) and argv:
         return _run(ctx, [str(a) for a in argv], timeout=timeout)
     # Deterministic default: byte-compile the workspace Python.
-    return _run(ctx, [_executor.python_exe(), "-m", "compileall", "-q",
+    return _run(ctx, [_python(ctx), "-m", "compileall", "-q",
                       ctx.workspace], timeout=timeout)
 
 
@@ -91,7 +101,8 @@ def run_command(ctx, args):
     shell_kind = args.get("shell_kind") or "bash"
     if not isinstance(command, str) or not command.strip():
         raise ValueError("run_command needs argv or command+shell_kind")
-    built = _executor.shell_argv(command, shell_kind)
+    built = _executor.shell_argv(command, shell_kind,
+                                 path_dirs=getattr(ctx, "path_dirs", None))
     if built is None:
         return {"ok": False, "exit_code": None, "stdout": "",
                 "stderr": "shell %s is not available on this host" % shell_kind,
@@ -99,12 +110,42 @@ def run_command(ctx, args):
     return _run(ctx, built, timeout=timeout)
 
 
+def run_console(ctx, args):
+    """Workspace shell console: one shell line, workspace cwd.
+
+    Pipes, redirects, and globs work inside the workspace. The
+    executor confines cwd, scrubs the environment, puts the job's
+    tool directories first on PATH, caps output, and kills the
+    process group on timeout/cancel. Output streams to the
+    console TERMINAL tab via tool_output events.
+    """
+    timeout = max(1, min(int(args.get("timeout") or 120), 1800))
+    command = args.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError("run_console needs a command")
+    shell_kind = args.get("shell_kind") or (
+        "powershell" if os.name == "nt" else "bash")
+    built = _executor.shell_argv(command, shell_kind,
+                                 path_dirs=getattr(ctx, "path_dirs", None))
+    if built is None:
+        return {"ok": False, "exit_code": None, "stdout": "",
+                "stderr": "shell %s is not available on this host" % shell_kind,
+                "unavailable": True}
+    result = _run(ctx, built, timeout=timeout)
+    result["console"] = True
+    result["cwd"] = ctx.workspace
+    return result
+
+
 def install_dependencies(ctx, args):
-    # Authorization (network + approval + allow_install) happens in
-    # policy.authorize before this handler runs; re-check the
-    # approval consumption marker the runtime sets on the context.
-    if not getattr(ctx, "approval_consumed", False):
-        raise PermissionError("dependency installation requires a consumed approval")
+    """Install Python packages.
+
+    scope=workspace (default): into the job venv — autonomous,
+    job directory only, and run_python/run_tests pick the venv up
+    automatically. scope=host: into the host interpreter —
+    requires a consumed approval (enforced in policy + re-checked
+    here).
+    """
     packages = args.get("packages") or []
     if not isinstance(packages, list) or not packages:
         raise ValueError("packages must be a non-empty list")
@@ -112,9 +153,31 @@ def install_dependencies(ctx, args):
         if not isinstance(pkg, str) or pkg.startswith("-") or " " in pkg:
             raise ValueError("invalid package spec: %r" % pkg)
     timeout = max(1, min(int(args.get("timeout") or 600), 1800))
-    argv = [_executor.python_exe(), "-m", "pip", "install",
-            "--no-input"] + list(packages)
-    return _run(ctx, argv, timeout=timeout, allow_network=True)
+    scope = str(args.get("scope") or "workspace").lower()
+    if scope == "host":
+        if not getattr(ctx, "approval_consumed", False):
+            raise PermissionError(
+                "host dependency installation requires a consumed approval")
+        argv = [_executor.python_exe(), "-m", "pip", "install",
+                "--no-input"] + list(packages)
+        result = _run(ctx, argv, timeout=timeout, allow_network=True)
+        result["scope"] = "host"
+        return result
+    if scope != "workspace":
+        raise ValueError("scope must be workspace or host")
+    from .. import capabilities as _capabilities
+    ok, python, detail = _capabilities.ensure_venv(
+        ctx.store, ctx.job_id, ctx.workspace,
+        run=lambda argv, cwd, **kw: _executor.run_argv(
+            argv, cwd, path_dirs=getattr(ctx, "path_dirs", None), **kw),
+        cancel_check=ctx.cancel_check)
+    if not ok:
+        return {"ok": False, "error": detail, "scope": "workspace"}
+    argv = [python, "-m", "pip", "install", "--no-input"] + list(packages)
+    result = _run(ctx, argv, timeout=timeout, allow_network=True)
+    result["scope"] = "workspace"
+    result["venv_python"] = python
+    return result
 
 
 def diagnose(ctx, args):
@@ -136,8 +199,12 @@ def diagnose(ctx, args):
     else:
         raise ValueError("Diagnostic not allowlisted")
     result = _executor.run_argv(argv, ctx.workspace, timeout=30,
-                                max_output=12000)
-    return {"ok": result["ok"], "exit_code": result["exit_code"],
-            "stdout": _policy.redact_text(result["stdout"]),
-            "stderr": _policy.redact_text(result["stderr"][:2000]),
-            "check": check}
+                                max_output=12000,
+                                path_dirs=getattr(ctx, "path_dirs", None))
+    out = {"ok": result["ok"], "exit_code": result["exit_code"],
+           "stdout": _policy.redact_text(result["stdout"]),
+           "stderr": _policy.redact_text(result["stderr"][:2000]),
+           "check": check}
+    if result.get("missing_binary"):
+        out["missing_binary"] = result["missing_binary"]
+    return out

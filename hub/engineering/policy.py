@@ -21,17 +21,19 @@ import os
 import re
 
 CATEGORIES = ("read", "workspace_write", "execute_workspace", "network",
-              "host_privileged", "destructive", "disk", "firmware",
-              "credential", "external_publish")
+              "workspace_install", "host_privileged", "destructive",
+              "disk", "firmware", "credential", "external_publish")
 
 READ_TOOLS = {
     "list_files", "search_code", "search", "read_file", "read_document",
-    "git_status", "git_diff", "tool_discovery", "diagnose", "adb_audit",
-    "verify_task",
+    "git_status", "git_diff", "git_log", "tool_discovery", "diagnose",
+    "adb_audit", "verify_task", "detect_capabilities", "memory_search",
+    "list_skills",
 }
 WRITE_TOOLS = {"write_file", "edit_file", "patch_file", "create_artifact",
-               "run_check"}
-EXEC_TOOLS = {"run_python", "run_tests", "run_build", "run_command"}
+               "run_check", "git_commit"}
+EXEC_TOOLS = {"run_python", "run_tests", "run_build", "run_command",
+              "run_console"}
 NETWORK_TOOLS = {"install_dependencies", "web_research", "fetch_url",
                  "browser_automation"}
 APPROVAL_CATEGORIES = {"network", "host_privileged", "destructive", "disk",
@@ -47,8 +49,13 @@ TOOL_POLICY = {
     "read_document": ("read", True),
     "git_status": ("read", True),
     "git_diff": ("read", True),
+    "git_log": ("read", True),
+    "git_commit": ("workspace_write", False),
     "tool_discovery": ("read", True),
     "verify_task": ("read", True),
+    "detect_capabilities": ("read", True),
+    "memory_search": ("read", True),
+    "list_skills": ("read", True),
     "write_file": ("workspace_write", True),
     "edit_file": ("workspace_write", False),
     "patch_file": ("workspace_write", False),
@@ -58,9 +65,11 @@ TOOL_POLICY = {
     "run_tests": ("execute_workspace", True),
     "run_build": ("execute_workspace", False),
     "run_command": ("execute_workspace", False),
+    "run_console": ("execute_workspace", False),
     "diagnose": ("read", True),
     "adb_audit": ("read", True),
-    "install_dependencies": ("network", False),
+    "install_dependencies": ("workspace_install", False),
+    "install_capability": ("workspace_install", False),
     "web_research": ("network", True),
     "fetch_url": ("network", True),
     "browser_automation": ("network", False),
@@ -96,7 +105,8 @@ class CapabilityProfile:
     """
 
     def __init__(self, allow_host_diagnostics=False, allow_network=False,
-                 allow_install=False, allow_ssh=False,
+                 allow_install=False, allow_workspace_install=True,
+                 allow_ssh=False,
                  allow_host_privileged=False, allow_destructive=False,
                  allow_disk=False, allow_firmware=False,
                  allow_credential=False, allow_external_publish=False,
@@ -105,6 +115,12 @@ class CapabilityProfile:
         self.allow_host_diagnostics = bool(allow_host_diagnostics)
         self.allow_network = bool(allow_network)
         self.allow_install = bool(allow_install)
+        # Workspace-local capability installs (pinned downloads /
+        # venv into the job tool directory) are autonomous by
+        # default: they never write outside the job directory and
+        # every artifact is checksum-verified against a pin in
+        # capabilities.py. Host installs stay approval-gated.
+        self.allow_workspace_install = bool(allow_workspace_install)
         self.allow_ssh = bool(allow_ssh)
         self.allow_host_privileged = bool(allow_host_privileged)
         self.allow_destructive = bool(allow_destructive)
@@ -126,6 +142,7 @@ class CapabilityProfile:
     def to_dict(self):
         return {k: getattr(self, k) for k in (
             "allow_host_diagnostics", "allow_network", "allow_install",
+            "allow_workspace_install",
             "allow_ssh", "allow_host_privileged", "allow_destructive",
             "allow_disk", "allow_firmware", "allow_credential",
             "allow_external_publish", "allow_private_data_external",
@@ -173,8 +190,21 @@ def classify(tool, args=None):
     category, idempotent = TOOL_POLICY[tool]
     text = _command_text(args)
     target = str(args.get("path") or args.get("host_id") or
-                 args.get("url") or args.get("serial") or "")
-    if tool in ("run_command", "run_python", "run_build", "run_tests"):
+                 args.get("url") or args.get("serial") or
+                 args.get("capability") or "")
+    if tool in ("install_capability", "install_dependencies"):
+        # Scope decides: workspace installs stay inside the job
+        # directory (pinned + checksum-verified); host installs
+        # modify the system and are approval-gated.
+        scope = str(args.get("scope") or "workspace").lower()
+        if scope == "host":
+            category = "host_privileged"
+        elif scope == "workspace":
+            category = "workspace_install"
+        else:
+            category = "host_privileged"
+    if tool in ("run_command", "run_console", "run_python", "run_build",
+                "run_tests"):
         if _DISK_RE.search(text):
             category = "disk"
         elif _FIRMWARE_RE.search(text):
@@ -249,20 +279,42 @@ def authorize(tool, args, job_id, profile, store=None, approval_id=None,
         return Decision(False, False, category,
                         "device diagnostics not enabled by operator",
                         digest, idempotent, target)
-    if tool == "install_dependencies" and not profile.allow_install:
+    # Host installs (pip into the host interpreter, system package
+    # installs) gate on the operator's allow_install flag plus a
+    # consumed approval. Their argv is fixed by the harness (never
+    # model-chosen), and a package manager cannot run inside the
+    # workspace sandbox — the approval is the control, so these
+    # two tools are exempt from the category enablement and
+    # bubblewrap fail-closed rules below (like ssh_run).
+    host_install = tool in ("install_dependencies", "install_capability") \
+        and category == "host_privileged"
+    if host_install and not profile.allow_install:
         return Decision(False, False, category,
-                        "dependency installation not enabled by operator",
+                        "host installation not enabled by operator "
+                        "(allow_install profile flag)",
+                        digest, idempotent, target)
+    if category == "workspace_install":
+        # Autonomous only inside the job directory with pinned,
+        # checksum-verified artifacts (enforced in capabilities.py).
+        if not profile.allow_workspace_install:
+            return Decision(False, False, category,
+                            "workspace installs disabled by operator profile",
+                            digest, idempotent, target)
+        return Decision(True, False, category,
+                        "auto-allowed workspace-local install "
+                        "(pinned + checksum-verified, job directory only)",
                         digest, idempotent, target)
     if tool == "ssh_run" and not profile.allow_ssh:
         return Decision(False, False, category,
                         "SSH execution not enabled by operator",
                         digest, idempotent, target)
-    if category in DISABLED_UNLESS_ENABLED and not profile.category_enabled(category):
+    if category in DISABLED_UNLESS_ENABLED and not host_install \
+            and not profile.category_enabled(category):
         return Decision(False, False, category,
                         "%s actions are disabled unless the operator profile enables them" % category,
                         digest, idempotent, target)
     if category in ("host_privileged", "destructive") and isolation != "bubblewrap" \
-            and tool not in ("ssh_run",):
+            and tool not in ("ssh_run",) and not host_install:
         # Fail closed: a restricted subprocess is not an OS sandbox.
         # SSH is gated by stored-host + approval instead (it runs on
         # the operator's chosen host, not this one).

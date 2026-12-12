@@ -82,8 +82,32 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("fails closed", decision.reason)
 
     def test_install_requires_operator_enablement(self):
+        # Host-scope installs require operator enablement + approval.
         decision = policy.authorize(
-            "install_dependencies", {"packages": ["requests"]},
+            "install_dependencies",
+            {"packages": ["requests"], "scope": "host"},
+            self.job_id, policy.CapabilityProfile(), store=self.store)
+        self.assertFalse(decision.allowed)
+        # Workspace-scope installs (job venv / pinned downloads) are
+        # autonomous by default and denied when the operator turns
+        # the workspace-install flag off.
+        decision = policy.authorize(
+            "install_dependencies",
+            {"packages": ["requests"], "scope": "workspace"},
+            self.job_id, policy.CapabilityProfile(), store=self.store)
+        self.assertTrue(decision.allowed)
+        self.assertEqual(decision.category, "workspace_install")
+        decision = policy.authorize(
+            "install_dependencies",
+            {"packages": ["requests"], "scope": "workspace"},
+            self.job_id,
+            policy.CapabilityProfile(allow_workspace_install=False),
+            store=self.store)
+        self.assertFalse(decision.allowed)
+        # Unknown scope fails closed to the host gate.
+        decision = policy.authorize(
+            "install_dependencies",
+            {"packages": ["requests"], "scope": "everywhere"},
             self.job_id, policy.CapabilityProfile(), store=self.store)
         self.assertFalse(decision.allowed)
 

@@ -58,13 +58,19 @@ def isolation_label():
     return "bubblewrap" if bwrap_usable() else "restricted_subprocess"
 
 
-def scrub_env(workspace=None, extra=None):
+def scrub_env(workspace=None, extra=None, path_dirs=None):
     env = {}
     for key in ENV_ALLOWLIST:
         if key in os.environ:
             env[key] = os.environ[key]
     env["HOME"] = str(workspace) if workspace else os.environ.get("HOME", "")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if path_dirs:
+        # Job tool directories (capability installs, venv) take
+        # precedence over the host PATH for this job only.
+        dirs = [str(d) for d in path_dirs if d]
+        host_path = env.get("PATH", "")
+        env["PATH"] = os.pathsep.join(dirs + ([host_path] if host_path else []))
     for key, value in (extra or {}).items():
         upper = key.upper()
         if any(tok in upper for tok in ("KEY", "TOKEN", "SECRET",
@@ -72,6 +78,18 @@ def scrub_env(workspace=None, extra=None):
             continue
         env[key] = str(value)
     return env
+
+
+def resolve_exe(name, path_dirs=None):
+    """Resolve an executable: job tool dirs first, then host PATH."""
+    if os.path.isabs(str(name)):
+        return str(name) if os.path.exists(str(name)) else None
+    for directory in path_dirs or ():
+        for candidate_name in (str(name), str(name) + ".exe"):
+            candidate = os.path.join(str(directory), candidate_name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return shutil.which(str(name))
 
 
 def _ignore(_dir, names):
@@ -148,12 +166,15 @@ def _rlimits():
 
 
 def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
-             cancel_check=None, allow_network=False):
+             cancel_check=None, allow_network=False, path_dirs=None):
     """Run one argv command, shell=False, confined cwd.
 
     Returns {ok, exit_code, stdout, stderr, timed_out, cancelled,
     isolation, duration_s}. Output is capped; the whole process
-    group/tree is killed on timeout or cancellation.
+    group/tree is killed on timeout or cancellation. ``path_dirs``
+    (job capability installs) take precedence over the host PATH.
+    A missing executable returns ``missing_binary`` so the runtime
+    can detect + install the capability and retry.
     """
     if not isinstance(argv, (list, tuple)) or not argv:
         raise ValueError("argv must be a non-empty list")
@@ -161,10 +182,11 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
     cwd = os.path.abspath(str(cwd))
     if not os.path.isdir(cwd):
         raise ValueError("cwd is not a directory: %s" % cwd)
-    exe = shutil.which(argv[0]) if not os.path.isabs(argv[0]) else argv[0]
+    exe = resolve_exe(argv[0], path_dirs)
     if not exe or not os.path.exists(exe):
         return {"ok": False, "exit_code": None, "stdout": "",
                 "stderr": "%s not installed or not on PATH" % argv[0],
+                "missing_binary": os.path.basename(argv[0]),
                 "timed_out": False, "cancelled": False,
                 "isolation": isolation_label(), "duration_s": 0.0}
     argv[0] = exe
@@ -179,6 +201,13 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
                    "--bind", cwd, cwd, "--chdir", cwd,
                    "--proc", "/proc", "--dev", "/dev",
                    "--tmpfs", "/tmp"]
+        # Job tool directories (capability installs) are bound
+        # read-only so installed binaries run inside the sandbox.
+        for directory in path_dirs or ():
+            directory = os.path.abspath(str(directory))
+            if os.path.isdir(directory) and \
+                    os.path.commonpath([directory, cwd]) != cwd:
+                wrapped += ["--ro-bind", directory, directory]
         if not allow_network:
             wrapped.append("--unshare-net")
         wrapped += ["--die-with-parent", "--"] + argv
@@ -187,7 +216,7 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
               "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
               "stdin": subprocess.DEVNULL,
               "text": True, "errors": "replace",
-              "env": scrub_env(cwd, env_extra)}
+              "env": scrub_env(cwd, env_extra, path_dirs=path_dirs)}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
@@ -227,19 +256,20 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
             "isolation": label, "duration_s": round(duration, 3)}
 
 
-def shell_argv(command, shell_kind):
+def shell_argv(command, shell_kind, path_dirs=None):
     """Argv for a shell command, or None when the host lacks it."""
     kind = str(shell_kind or "").lower()
     if kind == "bash":
-        exe = shutil.which("bash")
+        exe = resolve_exe("bash", path_dirs)
         return [exe, "-lc", str(command)] if exe else None
     if kind == "powershell":
-        exe = shutil.which("powershell") or shutil.which("pwsh")
+        exe = resolve_exe("powershell", path_dirs) or \
+            resolve_exe("pwsh", path_dirs)
         return [exe, "-NoProfile", "-Command", str(command)] if exe else None
     if kind == "cmd":
         if os.name != "nt":
             return None
-        exe = shutil.which("cmd")
+        exe = resolve_exe("cmd", path_dirs)
         return [exe, "/c", str(command)] if exe else None
     raise ValueError("shell_kind must be bash, powershell, or cmd")
 
@@ -270,3 +300,15 @@ def snapshot_files(store, job_id, workspace, paths, step=0, task_id=""):
 
 def python_exe():
     return sys.executable or "python3"
+
+
+def python_exe_for(tools_dir=None):
+    """Job venv python when a venv exists, else the host python."""
+    if tools_dir:
+        venv = os.path.join(str(tools_dir), "venv")
+        candidate = os.path.join(
+            venv, "Scripts" if os.name == "nt" else "bin",
+            "python.exe" if os.name == "nt" else "python")
+        if os.path.isfile(candidate):
+            return candidate
+    return python_exe()

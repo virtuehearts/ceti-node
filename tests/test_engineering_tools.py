@@ -126,9 +126,28 @@ class ToolTests(unittest.TestCase):
         self.assertIn("Hello PDF", result["content"])
 
     def test_install_requires_consumed_approval(self):
-        result = tools.execute_tool(self.ctx, "install_dependencies",
-                                    {"packages": ["requests"]})
+        # Host-scope installs still require a consumed approval.
+        result = tools.execute_tool(
+            self.ctx, "install_dependencies",
+            {"packages": ["requests"], "scope": "host"})
         self.assertFalse(result["ok"])
+        # Workspace-scope installs are autonomous: they target the
+        # job venv only (mocked here — no network in tests).
+        from hub.engineering import capabilities
+        from hub.engineering.tools import shell as shell_tools
+        with patch.object(capabilities, "ensure_venv",
+                          return_value=(True, "/venv/bin/python", "ok")), \
+                patch.object(shell_tools, "_run",
+                             return_value={"ok": True, "exit_code": 0,
+                                           "stdout": "", "stderr": ""}) \
+                as mock_run:
+            result = tools.execute_tool(
+                self.ctx, "install_dependencies",
+                {"packages": ["requests"], "scope": "workspace"})
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["scope"], "workspace")
+            argv = mock_run.call_args.args[1]
+            self.assertEqual(argv[0], "/venv/bin/python")
 
     def test_adb_audit_fixed_argv_and_serial_gate(self):
         denied = tools.execute_tool(self.ctx, "adb_audit",

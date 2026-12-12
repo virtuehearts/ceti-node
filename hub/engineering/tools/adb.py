@@ -28,15 +28,22 @@ def adb_audit(ctx, args):
     if not isinstance(checks, list):
         raise ValueError("checks must be a list")
     results = {}
+    missing = ""
     for check in checks:
         if check not in AUDIT_CHECKS:
             raise ValueError("ADB check not allowlisted: %r" % check)
         argv = ["adb", "-s", serial, "shell"] + AUDIT_CHECKS[check]
         result = _executor.run_argv(argv, ctx.workspace, timeout=30,
-                                    max_output=12000)
+                                    max_output=12000,
+                                    path_dirs=getattr(ctx, "path_dirs", None))
+        if result.get("missing_binary"):
+            missing = result["missing_binary"]
         results[check] = {
             "ok": result["ok"], "exit_code": result["exit_code"],
             "stdout": _policy.redact_text(result["stdout"]),
             "stderr": _policy.redact_text(result["stderr"][:1000])}
-    return {"ok": all(r["ok"] for r in results.values()),
-            "serial": serial, "results": results, "read_only": True}
+    out = {"ok": all(r["ok"] for r in results.values()),
+           "serial": serial, "results": results, "read_only": True}
+    if missing:
+        out["missing_binary"] = missing
+    return out

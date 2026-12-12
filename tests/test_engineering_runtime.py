@@ -224,7 +224,10 @@ class RuntimeTests(unittest.TestCase):
         # started, job left running with an expired lease.
         runtime, provider = self.make_runtime([{"content": "reconciled"}])
         job_id = runtime.create_job("crash recovery")
-        task = self.store.list_tasks(job_id)[0]
+        # The graph starts with deterministic prerequisite steps;
+        # the crash simulation targets the model task.
+        task = [t for t in self.store.list_tasks(job_id)
+                if not t.get("kind")][0]
         self.store.set_status(job_id, "running")
         self.store.acquire_lease(job_id, "dead-worker", ttl_s=-1)
         # The runtime keys idempotency by job:task:step:tool:argshash.
@@ -250,7 +253,88 @@ class RuntimeTests(unittest.TestCase):
         kinds = [e["kind"] for e in self.store.list_events(job_id)]
         self.assertIn("tool_unknown_not_replayed", kinds)
 
+    def _fixture_capability(self, name, binary_rel, script):
+        """Patch a capability to a hermetic fixture download.
+
+        Builds a tiny zip holding a fake tool script, pins its
+        sha256/size in the registry (restored on cleanup), and
+        returns a fetcher that serves the fixture bytes. No
+        network is touched.
+        """
+        import hashlib
+        import io
+        import zipfile
+        from hub.engineering import capabilities
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            info = zipfile.ZipInfo(binary_rel)
+            info.external_attr = 0o755 << 16
+            zf.writestr(info, script)
+        payload = buf.getvalue()
+        cap = capabilities.REGISTRY[name]
+        original = cap.install
+        key = capabilities._host_key()
+        cap.install = {"kind": "download", "version": "fixture",
+                       "platforms": {key: {
+                           "url": "https://fixtures.invalid/%s.zip" % name,
+                           "sha256": hashlib.sha256(payload).hexdigest(),
+                           "size": len(payload), "archive": "zip",
+                           "binary_rel": binary_rel,
+                           "version": "fixture"}}}
+
+        def restore():
+            cap.install = original
+        self.addCleanup(restore)
+
+        def fetcher(url, dest, timeout=0):
+            with open(dest, "wb") as f:
+                f.write(payload)
+            return len(payload), url
+        return fetcher
+
     def test_provider_plan_task_graph_order(self):
+        # Hermetic capability fixtures: fake adb + mkimage served
+        # by the injected fetcher (pinned sha256 still enforced).
+        adb_fetch = self._fixture_capability(
+            "adb", "platform-tools/adb",
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"version\" ]; then\n"
+            "  echo \"Android Debug Bridge version 1.0.41\"\n"
+            "  echo \"Version 37.0.4-17106620\"\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [ \"$1\" = \"devices\" ]; then\n"
+            "  echo \"List of devices attached\"\n"
+            "  echo \"\"\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 0\n")
+        mk_fetch = self._fixture_capability(
+            "mkimage", "mkimage",
+            "#!/bin/sh\necho \"mkimage version 2024.01\"\n")
+
+        def fetcher(url, dest, timeout=0):
+            if "mkimage" in url:
+                return mk_fetch(url, dest)
+            return adb_fetch(url, dest)
+
+        writes = {
+            "Identify tablet board and drivers":
+                ("artifacts/board-identification.md",
+                 "Board: unverified without hardware.\n"),
+            "Research Linux-sunxi and U-Boot compatibility":
+                ("artifacts/sunxi-research.md",
+                 "sunxi/U-Boot research notes.\n"),
+            "Build kernel and root filesystem":
+                ("artifacts/kernel-build.md",
+                 "Kernel build blocked on hardware ID.\n"),
+            "Produce Alpine microSD image plan":
+                ("artifacts/alpine-image.md",
+                 "Alpine image plan; media write needs approval.\n"),
+            "prepare image notes":
+                ("notes.txt", "bootable image plan\n"),
+        }
+
         def provider(request):
             if "tools" not in request:
                 plan = {"tasks": [
@@ -267,38 +351,69 @@ class RuntimeTests(unittest.TestCase):
                 return {"message": {"content": json.dumps(plan)},
                         "usage": {"total_tokens": 5},
                         "provider": "mock", "model": "mock-1"}
-            # Run turns: write whichever file the current task needs.
             text = json.dumps(request.get("messages"))
             state = provider.state
-            if "task=detect tablet" in text and not state.get("detect"):
-                state["detect"] = True
-                return {"message": tool_call(
-                    "write_file", {"path": "detect.txt",
-                                   "content": "Hipstreet Titan detected\n"}),
-                    "usage": {"total_tokens": 5}, "provider": "mock",
-                    "model": "mock-1"}
-            if "task=prepare image notes" in text and not state.get("notes"):
-                state["notes"] = True
-                return {"message": tool_call(
-                    "write_file", {"path": "notes.txt",
-                                   "content": "bootable image plan\n"}),
-                    "usage": {"total_tokens": 5}, "provider": "mock",
-                    "model": "mock-1"}
+            for title, (path, content) in writes.items():
+                if ("task=%s" % title) in text and not state.get(title):
+                    state[title] = True
+                    return {"message": tool_call(
+                        "write_file", {"path": path, "content": content}),
+                        "usage": {"total_tokens": 5}, "provider": "mock",
+                        "model": "mock-1"}
             return {"message": {"content": "task complete"},
                     "usage": {"total_tokens": 5}, "provider": "mock",
                     "model": "mock-1"}
         provider.state = {}
         runtime = Runtime(self.store, data_dir=self.data_dir,
-                          provider=provider)
+                          provider=provider,
+                          capability_fetcher=fetcher)
         job_id = runtime.create_job(
             "detect my Hipstreet tablet and prepare a bootable image")
         tasks = self.store.list_tasks(job_id)
-        self.assertEqual(len(tasks), 2)
-        self.assertEqual(tasks[1]["depends_on"], [tasks[0]["id"]])
+        # The deterministic prerequisite pass guarantees the full
+        # setup chain ahead of the model work; the model's own
+        # "detect tablet" restates a guaranteed step and is deduped.
+        kinds = [(t.get("kind") or "model", t.get("capability") or "")
+                 for t in tasks]
+        self.assertEqual(kinds[0], ("detect_host", ""))
+        self.assertIn(("ensure_capability", "adb"), kinds)
+        self.assertIn(("ensure_capability", "mkimage"), kinds)
+        self.assertIn(("detect_tablet", ""), kinds)
+        self.assertIn(("adb_audit", ""), kinds)
+        titles = [t["title"] for t in tasks]
+        self.assertNotIn("detect tablet", titles)
+        # The graph is one dependency chain ending at the model
+        # task and rooted at host detection.
+        by_id = {t["id"]: t for t in tasks}
+        tail = [t for t in tasks if t["title"] == "prepare image notes"][0]
+        chain = []
+        node = tail
+        while node is not None:
+            chain.append(node["title"])
+            deps = node["depends_on"]
+            node = by_id[deps[0]] if deps else None
+        self.assertEqual(len(chain), len(tasks))
+        self.assertEqual(chain[-1], "Detect host environment")
         job = runtime.run_job(job_id)
         self.assertEqual(job["status"], "verified_complete")
-        titles = [t["title"] for t in self.store.list_tasks(job_id)]
-        self.assertEqual(titles, ["detect tablet", "prepare image notes"])
+        workspace = job["workspace"]
+        for rel in ("artifacts/host-report.json",
+                    "artifacts/tablet-detection.json",
+                    "artifacts/adb-audit.md",
+                    "artifacts/board-identification.md",
+                    "artifacts/alpine-image.md", "notes.txt"):
+            self.assertTrue(os.path.isfile(os.path.join(workspace, rel)),
+                            rel)
+        installs = {r["capability"]: r for r in
+                    self.store.list_capability_installs(job_id)}
+        self.assertEqual(installs["adb"]["status"], "installed")
+        self.assertEqual(installs["adb"]["scope"], "workspace")
+        self.assertTrue(installs["adb"]["sha256"])
+        self.assertEqual(installs["mkimage"]["status"], "installed")
+        detection = json.loads(open(os.path.join(
+            workspace, "artifacts/tablet-detection.json")).read())
+        self.assertTrue(detection["adb_present"])
+        self.assertEqual(detection["devices"], [])
 
     def test_budget_exhausted(self):
         runtime, _p = self.make_runtime([

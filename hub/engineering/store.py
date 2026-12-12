@@ -39,7 +39,40 @@ JOB_STATUSES = (
 TERMINAL_STATUSES = ("cancelled", "budget_exhausted", "failed",
                      "reported", "verified_complete")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# v2 additions: deterministic task kinds (prerequisite steps),
+# capability install records, and recurring mission schedules.
+_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS capability_installs (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL DEFAULT '',
+  capability TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'workspace',
+  status TEXT NOT NULL DEFAULT 'installed',
+  version TEXT NOT NULL DEFAULT '',
+  source_url TEXT NOT NULL DEFAULT '',
+  sha256 TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_cap_installs_job
+  ON capability_installs(job_id, capability);
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  goal TEXT NOT NULL,
+  profile TEXT NOT NULL DEFAULT 'local',
+  criteria_json TEXT NOT NULL DEFAULT '[]',
+  interval_s INTEGER NOT NULL DEFAULT 3600,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  next_run_at REAL NOT NULL,
+  last_run_at REAL,
+  last_job_id TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_schedules_due
+  ON schedules(enabled, next_run_at);
+"""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -284,6 +317,22 @@ class Store:
             self._conn.execute(
                 "INSERT OR IGNORE INTO meta(key,value) VALUES('schema_version',?)",
                 (str(SCHEMA_VERSION),))
+            self._migrate_v2()
+
+    def _migrate_v2(self):
+        """Add v2 columns/tables to a v1 database in place."""
+        cols = {row[1] for row in self._conn.execute(
+            "PRAGMA table_info(tasks)").fetchall()}
+        if "kind" not in cols:
+            self._conn.execute(
+                "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+        if "capability" not in cols:
+            self._conn.execute(
+                "ALTER TABLE tasks ADD COLUMN capability TEXT NOT NULL DEFAULT ''")
+        self._conn.executescript(_SCHEMA_V2)
+        self._conn.execute(
+            "UPDATE meta SET value=? WHERE key='schema_version'",
+            (str(SCHEMA_VERSION),))
 
     # ---- plumbing ----------------------------------------------------
     def _tx(self, fn):
@@ -400,18 +449,19 @@ class Store:
 
     # ---- tasks -------------------------------------------------------
     def create_task(self, job_id, title, description="", depends_on=None,
-                    criteria=None, complexity="normal", task_id=None):
+                    criteria=None, complexity="normal", task_id=None,
+                    kind="", capability=""):
         task_id = task_id or uuid.uuid4().hex
         now = _now()
 
         def _do(c):
             c.execute(
                 "INSERT INTO tasks(id,job_id,title,description,depends_on_json,"
-                "criteria_json,complexity,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?)",
+                "criteria_json,complexity,kind,capability,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (task_id, job_id, title, description,
                  _dumps(depends_on or []), _dumps(criteria or []),
-                 complexity, now, now))
+                 complexity, kind or "", capability or "", now, now))
         self._tx(_do)
         return task_id
 
@@ -683,6 +733,112 @@ class Store:
             c.execute("UPDATE receipts SET verified=? WHERE id=?",
                       (1 if verified else 0, receipt_id))
         self._tx(_do)
+
+    # ---- capability installs -------------------------------------------
+    def add_capability_install(self, job_id, capability, scope="workspace",
+                               status="installed", version="",
+                               source_url="", sha256="", path="",
+                               detail=""):
+        install_id = uuid.uuid4().hex
+
+        def _do(c):
+            c.execute(
+                "INSERT INTO capability_installs(id,job_id,capability,scope,"
+                "status,version,source_url,sha256,path,detail,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (install_id, job_id or "", capability, scope, status,
+                 str(version)[:200], str(source_url)[:1000], sha256,
+                 str(path)[:1000], str(detail)[:2000], _now()))
+        self._tx(_do)
+        return install_id
+
+    def list_capability_installs(self, job_id=None):
+        with self._lock:
+            if job_id:
+                rows = self._conn.execute(
+                    "SELECT * FROM capability_installs WHERE job_id=? "
+                    "ORDER BY created_at", (job_id,)).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM capability_installs ORDER BY created_at"
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- schedules -------------------------------------------------------
+    def create_schedule(self, goal, profile="local", criteria=None,
+                        interval_s=3600, next_run_at=None):
+        schedule_id = uuid.uuid4().hex
+        now = _now()
+        interval_s = max(60, int(interval_s))
+
+        def _do(c):
+            c.execute(
+                "INSERT INTO schedules(id,goal,profile,criteria_json,"
+                "interval_s,enabled,next_run_at,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,1,?,?,?)",
+                (schedule_id, str(goal)[:4000], str(profile)[:100],
+                 _dumps(criteria or []), interval_s,
+                 float(next_run_at) if next_run_at else now + interval_s,
+                 now, now))
+        self._tx(_do)
+        return schedule_id
+
+    def _schedule_row(self, row):
+        schedule = dict(row)
+        schedule["criteria"] = _loads(schedule.pop("criteria_json"), [])
+        schedule["enabled"] = bool(schedule.get("enabled"))
+        return schedule
+
+    def get_schedule(self, schedule_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM schedules WHERE id=?",
+                (schedule_id,)).fetchone()
+        return self._schedule_row(row) if row else None
+
+    def list_schedules(self):
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM schedules ORDER BY created_at").fetchall()
+        return [self._schedule_row(r) for r in rows]
+
+    def due_schedules(self, now=None):
+        now = _now() if now is None else float(now)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM schedules WHERE enabled=1 AND next_run_at<=? "
+                "ORDER BY next_run_at", (now,)).fetchall()
+        return [self._schedule_row(r) for r in rows]
+
+    def mark_schedule_run(self, schedule_id, job_id, now=None):
+        now = _now() if now is None else float(now)
+        schedule = self.get_schedule(schedule_id)
+        if schedule is None:
+            return None
+        next_run = now + int(schedule["interval_s"])
+
+        def _do(c):
+            c.execute(
+                "UPDATE schedules SET last_run_at=?, last_job_id=?, "
+                "next_run_at=?, updated_at=? WHERE id=?",
+                (now, job_id or "", next_run, now, schedule_id))
+        self._tx(_do)
+        return self.get_schedule(schedule_id)
+
+    def set_schedule_enabled(self, schedule_id, enabled):
+        def _do(c):
+            c.execute(
+                "UPDATE schedules SET enabled=?, updated_at=? WHERE id=?",
+                (1 if enabled else 0, _now(), schedule_id))
+        self._tx(_do)
+        return self.get_schedule(schedule_id)
+
+    def delete_schedule(self, schedule_id):
+        def _do(c):
+            cur = c.execute("DELETE FROM schedules WHERE id=?",
+                            (schedule_id,))
+            return cur.rowcount
+        return self._tx(_do) > 0
 
     def record_usage(self, job_id, provider="", model="", prompt_tokens=None,
                      completion_tokens=None, total_tokens=None, latency_s=None,

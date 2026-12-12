@@ -484,6 +484,44 @@ Known Phase A limitations, stated plainly:
   instructions. Writing it to a physical card or device requires the
   Phase C supervised workflow and explicit operator authorization.
 
+## Capability phase: detect every step, install what's missing
+
+The console tab is now **CETI code**. The harness detects every setup
+step a mission needs and installs missing dependencies itself:
+
+- **Capability registry + detector** (`hub/engineering/capabilities.py`):
+  adb, git, python, pip, node, make, gcc, arm cross-gcc, dtc, mkimage,
+  qemu, nvidia-smi, playwright — each with a fixed-argv probe reporting
+  present/missing + version deterministically, no model call.
+- **Installer**: workspace scope downloads pinned, SHA-256-verified
+  builds into the job tool directory (`workspaces/<job>/tools/`) and
+  puts them first on the job PATH — autonomous, because it cannot
+  touch the host. ADB (platform-tools 37.0.4) is the flagship. Host
+  scope (apt/brew/winget, host pip) requires the operator's
+  `allow_install` flag plus a consumed approval. Every install is a
+  signed REGULA receipt (tool, version, source URL, SHA-256).
+- **Planner prerequisite pass**: the task graph always includes host
+  detection, capability ensure steps, tablet detection, and the
+  read-only ADB audit when the mission needs them — even when the
+  model plan omits them. Deterministic steps run without inference
+  tokens and verify against their own criteria. Detection-only
+  capabilities (nvidia-smi) are probed by host detection, never
+  turned into ensure steps that cannot succeed.
+- **Missing-binary recovery**: a tool that fails because its binary
+  is missing triggers detection → install → one retry, journaled
+  and receipted.
+- **Parity surface**: `run_console` workspace shell streaming to the
+  TERMINAL tab, `git_log`/`git_commit`, web search, Playwright
+  browser installs, `memory_search`, workspace skills, and durable
+  recurring schedules. The per-capability comparison against
+  Hermes/OpenClaw (benchmarks only, never dependencies) is in
+  [CAPABILITY-MATRIX.md](CAPABILITY-MATRIX.md).
+- **Proof**: `scripts/demo_capability_mission.py` runs a mission
+  with `adb` absent from the host PATH; the harness detects it,
+  downloads platform-tools from Google (pinned SHA-256), lists
+  devices, writes the report, and reaches `verified_complete` with
+  the full receipt chain verified.
+
 ## First mission (end-state)
 
 > "Mya, detect my attached Hipstreet tablet, research its hardware,

@@ -51,13 +51,17 @@ def _diagnose_error(error_text):
 
 class Runtime:
     def __init__(self, store, data_dir="", provider=None, profile=None,
-                 owner=None, lease_ttl_s=180):
+                 owner=None, lease_ttl_s=180, capability_fetcher=None):
         self.store = store
         self.data_dir = data_dir or os.path.join(store.root, "regula-data")
         self.provider = provider  # Router | callable(request) | legacy callable(job)
         self.profile = profile or _policy.CapabilityProfile()
         self.owner = owner or ("worker-%s" % uuid.uuid4().hex[:8])
         self.lease_ttl_s = lease_ttl_s
+        # Injectable download seam for capability installs (tests
+        # supply a local fixture fetcher; production uses HTTPS).
+        self.capability_fetcher = capability_fetcher
+        self._capability_attempts = {}
 
     # ---- job creation -------------------------------------------------
     def create_job(self, goal, project_path=None, criteria=None,
@@ -111,7 +115,9 @@ class Runtime:
                 depends_on=[id_map[d] for d in task["depends_on"]
                             if d in id_map],
                 criteria=task["criteria"],
-                complexity=task["complexity"], task_id=id_map[task["id"]])
+                complexity=task["complexity"], task_id=id_map[task["id"]],
+                kind=task.get("kind") or "",
+                capability=task.get("capability") or "")
         excerpt_text = _context.format_excerpts(pre["retrieval"])
         user_content = "Objective: %s" % goal
         if excerpt_text:
@@ -292,6 +298,10 @@ class Runtime:
 
     # ---- memory -------------------------------------------------------------
     def _record_procedure(self, job, task):
+        if task.get("kind"):
+            # Setup steps are harness mechanics, not learned
+            # workflows; procedures come from verified model work.
+            return
         steps = []
         for row in self.store.journal_list(job["id"]):
             if row.get("task_id") == task["id"] and row.get("status") == "finished":
@@ -428,10 +438,295 @@ class Runtime:
                                   report=job.get("report") or "")
         return self.store.get_job(job_id)
 
+    # ---- deterministic prerequisite tasks ------------------------------
+    def _job_tool_dirs(self, job_id):
+        from . import capabilities as _capabilities
+        return (_capabilities.job_path_dirs(self.store, job_id),
+                _capabilities.job_tools_dir(self.store, job_id))
+
+    def _ensure_capability_runtime(self, job_id, task, name, profile,
+                                   workspace, step=0):
+        """Detect + install a capability with approval orchestration.
+
+        Returns {"status": present|installed|needs_approval|failed,
+        "detail": str, "approval": dict|None}. Workspace installs
+        are autonomous; host installs go through the approval
+        model and only run after a consumed approval.
+        """
+        from . import capabilities as _capabilities
+        result = _capabilities.ensure_capability(
+            self.store, job_id, workspace, name, profile=profile,
+            fetcher=self.capability_fetcher, data_dir=self.data_dir,
+            task_id=task["id"], step=step,
+            cancel_check=lambda: (self.store.get_job(job_id) or {}).get(
+                "status") == "cancelling")
+        if result.get("ok"):
+            return {"status": "installed" if result.get("installed")
+                    else "present",
+                    "detail": result.get("detail") or (
+                        "%s %s" % (name, result.get("version") or "")),
+                    "approval": None}
+        if not result.get("needs_host_install"):
+            return {"status": "failed",
+                    "detail": result.get("error") or
+                    "capability install failed",
+                    "approval": None}
+        cap = _capabilities.get(name)
+        if cap is None or not _capabilities.host_recipe_available(cap):
+            note = (cap.install.get("note") if cap else "") or \
+                "no host install recipe for this platform"
+            return {"status": "failed",
+                    "detail": "%s is missing and cannot be installed "
+                              "automatically: %s" % (name, note),
+                    "approval": None}
+        decision = _policy.authorize(
+            "install_capability", {"capability": name, "scope": "host"},
+            job_id, profile, store=self.store,
+            isolation=_executor.isolation_label())
+        if decision.allowed:
+            installed = _capabilities.install_capability(
+                self.store, job_id, workspace, name, scope="host",
+                data_dir=self.data_dir, task_id=task["id"], step=step)
+            if installed.get("ok"):
+                return {"status": "installed",
+                        "detail": installed.get("detail") or "",
+                        "approval": None}
+            return {"status": "failed",
+                    "detail": installed.get("error") or
+                    "host install failed",
+                    "approval": None}
+        if decision.needs_approval:
+            approval = self.store.find_approval(job_id, decision.digest)
+            if approval is None or approval["status"] not in (
+                    "pending", "approved"):
+                approval = self.store.create_approval(
+                    job_id, decision.digest, tool="install_capability",
+                    category=decision.category, target=decision.target,
+                    task_id=task["id"])
+            return {"status": "needs_approval",
+                    "detail": "host install of %s requires operator "
+                              "approval" % name,
+                    "approval": approval}
+        return {"status": "failed", "detail": decision.reason,
+                "approval": None}
+
+    def _deterministic_receipt(self, job_id, task, tool, ok, detail,
+                               artifact_hashes=None):
+        idem_key = "%s:%s:deterministic:%s" % (job_id, task["id"], tool)
+        try:
+            _receipts.issue_receipt(
+                self.store, self.data_dir, job_id, idem_key, tool=tool,
+                task_id=task["id"], step=0, provider="", model="",
+                policy_decision={"category": "deterministic",
+                                 "allowed": True,
+                                 "reason": "harness prerequisite step"},
+                exit_status="ok" if ok else "error",
+                artifact_hashes=artifact_hashes or [],
+                detail=str(detail)[:300])
+        except Exception:
+            self.store.add_event(job_id, "receipt_failed", tool,
+                                 task_id=task["id"])
+
+    def _run_deterministic_task(self, job_id, task, messages, profile):
+        """Execute a harness prerequisite step without a model call.
+
+        Detection/installation outcomes are written as artifacts,
+        events, and signed receipts, then verified against the
+        task criteria exactly like model work. A setup step that
+        cannot complete (host install awaiting approval, download
+        failure) pauses or fails honestly — never silently passes.
+        """
+        from . import capabilities as _capabilities
+        task_id = task["id"]
+        kind = task.get("kind") or ""
+        job = self.store.get_job(job_id)
+        workspace = job["workspace"]
+        self.store.heartbeat(job_id, self.owner, ttl_s=self.lease_ttl_s)
+        self.store.add_event(job_id, "deterministic_step", kind,
+                             task_id=task_id)
+        detail = ""
+        ok = True
+        try:
+            if kind == "detect_host":
+                path_dirs, _td = self._job_tool_dirs(job_id)
+                report = _capabilities.host_report(
+                    workspace, path_dirs=path_dirs,
+                    include_gpu=bool(getattr(
+                        profile, "allow_host_diagnostics", False)))
+                artifacts = os.path.join(workspace, "artifacts")
+                os.makedirs(artifacts, exist_ok=True)
+                with open(os.path.join(artifacts, "host-report.json"),
+                          "w", encoding="utf-8") as f:
+                    json.dump(report, f, indent=2, sort_keys=True)
+                missing = [c["name"] for c in report["capabilities"]
+                           if not c["present"]]
+                detail = ("host detected: %s %s; capabilities present "
+                          "%d/%d; missing: %s" % (
+                              report["platform"], report["machine"],
+                              len(report["capabilities"]) - len(missing),
+                              len(report["capabilities"]),
+                              ", ".join(missing) or "none"))
+                self.store.add_event(job_id, "host_detected", detail,
+                                     task_id=task_id,
+                                     data={"report": report})
+            elif kind == "ensure_capability":
+                name = task.get("capability") or ""
+                result = self._ensure_capability_runtime(
+                    job_id, task, name, profile, workspace, step=0)
+                detail = result.get("detail") or result.get("status") or ""
+                if result["status"] == "needs_approval":
+                    approval = result.get("approval") or {}
+                    self.store.add_event(
+                        job_id, "approval_required", "install_capability",
+                        task_id=task_id,
+                        data={"approval_id": approval.get("id"),
+                              "category": "host_privileged",
+                              "capability": name})
+                    self.store.set_status(job_id, "waiting_approval")
+                    self.store.update_task(task_id,
+                                           status="waiting_approval")
+                    return {"status": "waiting_approval",
+                            "messages": messages}
+                ok = result["status"] in ("present", "installed")
+                if not ok:
+                    self.store.update_task(task_id, status="failed",
+                                           result=detail)
+                    self.store.set_status(job_id, "failed", error=detail)
+                    return {"status": "failed", "messages": messages}
+            elif kind == "detect_tablet":
+                path_dirs, _td = self._job_tool_dirs(job_id)
+                state = _capabilities.detect("adb", workspace=workspace,
+                                             path_dirs=path_dirs)
+                detection = {"adb_present": state["present"],
+                             "adb_version": state.get("version") or "",
+                             "devices": [], "checked_at": time.time()}
+                if state["present"]:
+                    res = _executor.run_argv(
+                        [state["path"], "devices", "-l"], workspace,
+                        timeout=30, path_dirs=path_dirs)
+                    for line in (res.get("stdout") or "").splitlines():
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1] in (
+                                "device", "unauthorized", "offline"):
+                            detection["devices"].append(
+                                {"serial": parts[0], "state": parts[1]})
+                    detection["raw"] = (res.get("stdout") or "")[:2000]
+                else:
+                    detection["error"] = "adb is not available"
+                artifacts = os.path.join(workspace, "artifacts")
+                os.makedirs(artifacts, exist_ok=True)
+                with open(os.path.join(artifacts, "tablet-detection.json"),
+                          "w", encoding="utf-8") as f:
+                    json.dump(detection, f, indent=2, sort_keys=True)
+                detail = ("adb %s; devices attached: %d" % (
+                    "present" if state["present"] else "missing",
+                    len(detection["devices"])))
+                self.store.add_event(job_id, "tablet_detected", detail,
+                                     task_id=task_id,
+                                     data={"detection": detection})
+            elif kind == "adb_audit":
+                path_dirs, _td = self._job_tool_dirs(job_id)
+                state = _capabilities.detect("adb", workspace=workspace,
+                                             path_dirs=path_dirs)
+                lines = ["# ADB hardware audit (read-only)", ""]
+                devices = []
+                if state["present"]:
+                    lines.append("ADB: %s (%s)" % (state.get("version"),
+                                                   state["path"]))
+                    res = _executor.run_argv(
+                        [state["path"], "devices", "-l"], workspace,
+                        timeout=30, path_dirs=path_dirs)
+                    for line in (res.get("stdout") or "").splitlines():
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1] == "device":
+                            devices.append(parts[0])
+                    lines.append("Devices: %s" % (", ".join(devices)
+                                                  or "none attached"))
+                else:
+                    lines.append("ADB is not available on this host.")
+                if devices:
+                    serial = devices[0]
+                    props = [
+                        ("ro.product.model", "Model"),
+                        ("ro.build.display.id", "Build"),
+                        ("ro.build.version.release", "Android"),
+                        ("ro.product.cpu.abi", "CPU ABI"),
+                        ("ro.hardware", "Hardware"),
+                    ]
+                    for prop, label in props:
+                        res = _executor.run_argv(
+                            [state["path"], "-s", serial, "shell",
+                             "getprop", prop], workspace, timeout=30,
+                            path_dirs=path_dirs)
+                        lines.append("- %s: %s" % (
+                            label, (res.get("stdout") or "").strip()
+                            or "unknown"))
+                    for cmd, label in ((["shell", "cat", "/proc/cpuinfo"],
+                                        "CPU"), (["shell", "cat",
+                                                  "/proc/meminfo"],
+                                                 "Memory")):
+                        res = _executor.run_argv(
+                            [state["path"], "-s", serial] + cmd, workspace,
+                            timeout=30, path_dirs=path_dirs)
+                        lines.append("")
+                        lines.append("## %s" % label)
+                        lines.append("```")
+                        lines.append((res.get("stdout") or "")[:4000])
+                        lines.append("```")
+                    detail = "read-only audit complete for %s" % serial
+                else:
+                    lines.append("")
+                    lines.append("No tablet is attached, so no hardware "
+                                 "facts could be verified. Physical "
+                                 "steps still needed: connect the "
+                                 "tablet by USB with USB debugging "
+                                 "enabled, accept the host key on the "
+                                 "tablet, then re-run this mission.")
+                    detail = ("no device attached; audit recorded the "
+                              "absence and the physical steps needed")
+                artifacts = os.path.join(workspace, "artifacts")
+                os.makedirs(artifacts, exist_ok=True)
+                with open(os.path.join(artifacts, "adb-audit.md"),
+                          "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines) + "\n")
+                self.store.add_event(job_id, "adb_audit", detail,
+                                     task_id=task_id)
+            else:
+                ok = False
+                detail = "unknown deterministic task kind: %s" % kind
+        except Exception as e:
+            ok = False
+            detail = "%s: %s" % (type(e).__name__, e)
+        self._deterministic_receipt(job_id, task, kind, ok, detail)
+        if not ok:
+            self.store.update_task(task_id, status="failed", result=detail)
+            self.store.set_status(job_id, "failed", error=detail)
+            return {"status": "failed", "messages": messages}
+        outcome = _verifier.verify_criteria(
+            self.store, job_id, workspace, task["criteria"],
+            task_id=task_id, claim_text=detail, data_dir=self.data_dir)
+        self.store.add_event(
+            job_id, "verification",
+            "verified" if outcome["verified"] else outcome["reason"],
+            task_id=task_id)
+        if outcome["verified"]:
+            self.store.update_task(task_id, status="verified_complete",
+                                   result=detail)
+            messages.append({"role": "user", "content":
+                             "[harness step] %s: %s" % (task["title"],
+                                                        detail)})
+            self.store.update_job(job_id, messages=messages)
+            return {"status": "verified_complete", "messages": messages}
+        self.store.update_task(task_id, status="reported", result=detail)
+        return {"status": "reported", "messages": messages}
+
     def _run_task(self, job_id, task, messages, profile, disclosure,
                   started_at):
         task_id = task["id"]
         self.store.update_task(task_id, status="running")
+        if task.get("kind"):
+            return self._run_deterministic_task(job_id, task, messages,
+                                                profile)
         budgets = ((self.store.get_job(job_id)["config"] or {}).get("budgets")
                    or DEFAULT_BUDGETS)
         max_retries = int(budgets.get("max_retries") or 0)
@@ -729,43 +1024,122 @@ class Runtime:
                     error_text = result["error"]
                     continue
                 # Idempotent: safe to execute again under the same key.
-            ctx = _tools.ToolContext(
-                workspace, store=self.store, job_id=job_id,
-                task_id=task["id"], step=step, data_dir=self.data_dir,
-                profile=profile,
-                cancel_check=lambda: (self.store.get_job(job_id) or {}).get("status") == "cancelling",
-                approval_consumed=bool(approval_consumed),
-                delegate=lambda a: self.delegate(
-                    job_id, a.get("goal") or "",
-                    max_calls=a.get("max_calls"),
-                    criteria=a.get("criteria") or []),
-                verify=lambda a: _verifier.verify_criteria(
-                    self.store, job_id, workspace,
-                    a.get("criteria") or task["criteria"],
-                    task_id=task["id"], data_dir=self.data_dir))
-            try:
-                result = _tools.execute_tool(ctx, name, args)
-            except Exception as e:
-                result = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
-            result = _policy.redact_value(result)
-            exit_status = "ok" if result.get("ok") else "error"
-            if result.get("exit_code") is not None:
-                exit_status = "exit:%s" % result.get("exit_code")
-            self.store.journal_finish(idem_key, result, exit_status=exit_status)
-            artifact_hashes = [result["sha256"]] if result.get("sha256") else []
-            try:
-                _receipts.issue_receipt(
-                    self.store, self.data_dir, job_id, idem_key, tool=name,
-                    task_id=task["id"], step=step,
-                    provider=provider_result.get("provider", ""),
-                    model=provider_result.get("model", ""),
-                    policy_decision=decision.to_dict(),
-                    exit_status=exit_status,
-                    artifact_hashes=artifact_hashes,
-                    detail=str(result.get("error") or result.get("path") or "")[:300])
-            except Exception:
-                self.store.add_event(job_id, "receipt_failed", name,
-                                     task_id=task["id"])
+            def _make_ctx():
+                path_dirs, tools_dir = self._job_tool_dirs(job_id)
+                return _tools.ToolContext(
+                    workspace, store=self.store, job_id=job_id,
+                    task_id=task["id"], step=step, data_dir=self.data_dir,
+                    profile=profile,
+                    cancel_check=lambda: (self.store.get_job(job_id) or {}).get("status") == "cancelling",
+                    approval_consumed=bool(approval_consumed),
+                    delegate=lambda a: self.delegate(
+                        job_id, a.get("goal") or "",
+                        max_calls=a.get("max_calls"),
+                        criteria=a.get("criteria") or []),
+                    verify=lambda a: _verifier.verify_criteria(
+                        self.store, job_id, workspace,
+                        a.get("criteria") or task["criteria"],
+                        task_id=task["id"], data_dir=self.data_dir),
+                    path_dirs=path_dirs, tools_dir=tools_dir,
+                    capability_fetcher=self.capability_fetcher)
+
+            def _emit_output(result):
+                chunks = []
+                for key in ("stdout", "stderr", "content", "output"):
+                    value = result.get(key)
+                    if isinstance(value, str) and value.strip():
+                        chunks.append(value)
+                if result.get("error"):
+                    chunks.append(str(result["error"]))
+                if chunks:
+                    self.store.add_event(
+                        job_id, "tool_output", name, task_id=task["id"],
+                        data={"tool": name,
+                              "output": "\n".join(chunks)[:4000]})
+
+            def _run_once(journal_key):
+                try:
+                    outcome = _tools.execute_tool(_make_ctx(), name, args)
+                except Exception as e:
+                    outcome = {"ok": False,
+                               "error": "%s: %s" % (type(e).__name__, e)}
+                outcome = _policy.redact_value(outcome)
+                status_text = "ok" if outcome.get("ok") else "error"
+                if outcome.get("exit_code") is not None:
+                    status_text = "exit:%s" % outcome.get("exit_code")
+                self.store.journal_finish(journal_key, outcome,
+                                          exit_status=status_text)
+                try:
+                    _receipts.issue_receipt(
+                        self.store, self.data_dir, job_id, journal_key,
+                        tool=name, task_id=task["id"], step=step,
+                        provider=provider_result.get("provider", ""),
+                        model=provider_result.get("model", ""),
+                        policy_decision=decision.to_dict(),
+                        exit_status=status_text,
+                        artifact_hashes=([outcome["sha256"]]
+                                         if outcome.get("sha256") else []),
+                        detail=str(outcome.get("error")
+                                   or outcome.get("path") or "")[:300])
+                except Exception:
+                    self.store.add_event(job_id, "receipt_failed", name,
+                                         task_id=task["id"])
+                _emit_output(outcome)
+                return outcome
+
+            result = _run_once(idem_key)
+            # Missing-binary recovery: detect the capability, install
+            # it (workspace-local autonomously; host via approval),
+            # and retry the step once. The detection, install, and
+            # retry are journaled steps with receipts — not magic.
+            missing = result.get("missing_binary") if isinstance(
+                result, dict) else None
+            if missing and not result.get("ok"):
+                from . import capabilities as _capabilities
+                capability = (_capabilities.capability_for_binary(missing)
+                              or _capabilities.capability_for_tool(name))
+                attempts_key = (job_id, capability)
+                if capability and self._capability_attempts.get(
+                        attempts_key, 0) < 2:
+                    self._capability_attempts[attempts_key] = (
+                        self._capability_attempts.get(attempts_key, 0) + 1)
+                    self.store.add_event(
+                        job_id, "capability_missing", capability,
+                        task_id=task["id"],
+                        data={"tool": name, "binary": missing})
+                    ensured = self._ensure_capability_runtime(
+                        job_id, task, capability, profile, workspace,
+                        step=step)
+                    if ensured["status"] == "needs_approval":
+                        approval = ensured.get("approval") or {}
+                        self.store.add_event(
+                            job_id, "approval_required",
+                            "install_capability", task_id=task["id"],
+                            data={"approval_id": approval.get("id"),
+                                  "category": "host_privileged",
+                                  "capability": capability})
+                        self.store.update_job(job_id, pending=[call],
+                                              messages=messages)
+                        return {"status": "waiting_approval",
+                                "messages": messages, "signature": "",
+                                "result_hash": "", "had_error": False,
+                                "error_text": ""}
+                    if ensured["status"] in ("present", "installed"):
+                        retry_key = idem_key + ":capretry"
+                        self.store.journal_start(
+                            job_id, name, _policy.redact_value(args),
+                            retry_key, idempotent=decision.idempotent,
+                            task_id=task["id"])
+                        result = _run_once(retry_key)
+                        result["capability_recovery"] = {
+                            "capability": capability,
+                            "status": ensured["status"],
+                            "detail": ensured.get("detail") or ""}
+                    else:
+                        result["capability_recovery"] = {
+                            "capability": capability,
+                            "status": ensured["status"],
+                            "detail": ensured.get("detail") or ""}
             if not result.get("ok"):
                 had_error = True
                 error_text = str(result.get("error") or result.get("stderr") or "")

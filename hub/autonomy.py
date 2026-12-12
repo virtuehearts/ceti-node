@@ -450,6 +450,21 @@ def main():
     approve.add_argument('approval')
     approve.add_argument('--deny', action='store_true')
     sub.add_parser('list')
+    caps = sub.add_parser('capabilities')
+    caps.add_argument('--job', default='')
+    inst = sub.add_parser('install')
+    inst.add_argument('capability')
+    inst.add_argument('--scope', choices=('workspace', 'host'),
+                      default='workspace')
+    inst.add_argument('--job', default='')
+    sched = sub.add_parser('schedule')
+    sched.add_argument('action',
+                       choices=('list', 'create', 'delete', 'enable',
+                                'disable', 'tick'))
+    sched.add_argument('value', nargs='?', default='')
+    sched.add_argument('--interval', type=int, default=3600,
+                       help='seconds between runs (create)')
+    sched.add_argument('--profile', default='local')
     a = parser.parse_args()
     root = a.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -476,6 +491,104 @@ def main():
         finally:
             store.close()
         print(json.dumps(approval, indent=2, default=str))
+        return
+    if a.cmd == 'capabilities':
+        from .engineering import capabilities as cap_mod
+        store = _store(root)
+        try:
+            path_dirs = cap_mod.job_path_dirs(store, a.job) if a.job else []
+            rows = []
+            for state in cap_mod.detect_all(path_dirs=path_dirs):
+                cap = cap_mod.get(state['name'])
+                row = dict(cap.to_public()) if cap else {}
+                row.update({k: state.get(k) for k in
+                            ('name', 'present', 'path', 'version',
+                             'source')})
+                rows.append(row)
+            print(json.dumps({'capabilities': rows}, indent=2))
+        finally:
+            store.close()
+        return
+    if a.cmd == 'install':
+        from .engineering import capabilities as cap_mod
+        from .engineering.runtime import Runtime
+        store = _store(root)
+        try:
+            if cap_mod.get(a.capability) is None:
+                parser.error('unknown capability: %s' % a.capability)
+            if a.job:
+                job = store.get_job(a.job)
+                if job is None:
+                    parser.error('job not found')
+                if a.scope == 'workspace':
+                    result = cap_mod.install_capability(
+                        store, a.job, job['workspace'], a.capability,
+                        scope='workspace',
+                        data_dir=str(root / 'regula-data'))
+                    print(json.dumps(result, indent=2, default=str))
+                    return
+                runtime = Runtime(store,
+                                  data_dir=str(root / 'regula-data'))
+                from .engineering import policy as policy_mod
+                profile = policy_mod.CapabilityProfile.from_dict(
+                    ((job.get('config') or {}).get('profile') or {}))
+                # The CLI operator explicitly requested this host
+                # install; the approval gate still applies.
+                profile.allow_install = True
+                ensured = runtime._ensure_capability_runtime(
+                    a.job, {'id': ''}, a.capability, profile,
+                    job['workspace'])
+                print(json.dumps(ensured, indent=2, default=str))
+                return
+            jid = store.create_job(
+                'Provision capability: %s' % a.capability,
+                criteria=[{'type': 'capability_present',
+                           'capability': a.capability}],
+                config={'provisioning': True,
+                        'capability': a.capability})
+            store.create_task(
+                jid, 'Ensure capability: %s' % a.capability,
+                criteria=[{'type': 'capability_present',
+                           'capability': a.capability}],
+                kind='ensure_capability', capability=a.capability)
+            runtime = Runtime(store, data_dir=str(root / 'regula-data'))
+            job = runtime.run_job(jid)
+            print(json.dumps({'id': job['id'], 'status': job['status'],
+                              'error': job.get('error') or ''},
+                             indent=2))
+        finally:
+            store.close()
+        return
+    if a.cmd == 'schedule':
+        from .engineering import scheduler as scheduler_mod
+        from .engineering.runtime import Runtime
+        store = _store(root)
+        try:
+            if a.action == 'list':
+                print(json.dumps(store.list_schedules(), indent=2,
+                                 default=str))
+            elif a.action == 'create':
+                if not a.value:
+                    parser.error('schedule create needs a goal')
+                sid = store.create_schedule(a.value, profile=a.profile,
+                                            interval_s=a.interval)
+                print(json.dumps(store.get_schedule(sid), indent=2,
+                                 default=str))
+            elif a.action == 'delete':
+                print(json.dumps({'deleted':
+                                  store.delete_schedule(a.value)}))
+            elif a.action in ('enable', 'disable'):
+                print(json.dumps(
+                    store.set_schedule_enabled(a.value,
+                                               a.action == 'enable'),
+                    indent=2, default=str))
+            elif a.action == 'tick':
+                created = scheduler_mod.tick(
+                    store, lambda: Runtime(
+                        store, data_dir=str(root / 'regula-data')))
+                print(json.dumps({'created_jobs': created}, indent=2))
+        finally:
+            store.close()
         return
     if not _JOBID_RE.fullmatch(a.job or ''):
         parser.error('Invalid job ID')

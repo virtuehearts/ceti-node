@@ -370,7 +370,7 @@ button.chan .label{color:var(--dim)}
 .ok{color:var(--green);font-weight:700}
 
 /* ---------- Other tabs (panels) ---------- */
-/* ---------- CETI code console ---------- */
+/* ---------- CETI code ---------- */
 #view-console{overflow:hidden}
 .eng-shell{display:flex;flex-direction:column;height:100%;min-height:0}
 .eng-strip{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line-bright);background:var(--panel-2);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
@@ -721,7 +721,7 @@ button.chan .label{color:var(--dim)}
   </svg>
   <div class="name"><span><b>CETI: Uncensored Node</b> 0.0.1 · Built by AI for Humanity</span></div>
   <nav class="view-tabs" aria-label="View">
-    <button class="view-tab" data-tab="console" type="button" aria-pressed="false" onclick="showTab('console')">CETI code console</button>
+    <button class="view-tab" data-tab="console" type="button" aria-pressed="false" onclick="showTab('console')">CETI code</button>
     <button class="view-tab" data-tab="chat" type="button" aria-pressed="true" onclick="showTab('chat')">Chat</button>
     <button class="view-tab" data-tab="system" type="button" aria-pressed="false" onclick="showTab('system')">System</button>
     <button class="view-tab" data-tab="node" type="button" aria-pressed="false" onclick="showTab('node')">Node</button>
@@ -923,7 +923,7 @@ button.chan .label{color:var(--dim)}
 </div>
 
 <!-- ===== System view ===== -->
-<!-- ===== CETI code console ===== -->
+<!-- ===== CETI code ===== -->
 <div id="view-console" class="tabview" hidden>
 <div class="eng-shell">
   <div class="eng-strip" role="region" aria-label="Console telemetry">
@@ -969,7 +969,7 @@ button.chan .label{color:var(--dim)}
       <div class="eng-convo" id="engConvo" aria-live="polite"></div>
       <label class="small" for="engGoal">Mission / steer instruction</label>
       <textarea id="engGoal" rows="3" style="width:100%" placeholder="Enter mission or terminal instruction..."></textarea>
-      <label class="small" for="engCriteria">Acceptance criteria (one per line — file:path, contains:path:text, command:argv..., artifact:path, receipt)</label>
+      <label class="small" for="engCriteria">Acceptance criteria (one per line — file:path, contains:path:text, command:argv..., artifact:path, capability:name, receipt)</label>
       <textarea id="engCriteria" rows="2" style="width:100%" placeholder="file:artifacts/report.md"></textarea>
       <div class="eng-controls">
         <button type="button" class="primary" id="engStart" onclick="engStart()">Start mission</button>
@@ -1023,6 +1023,17 @@ button.chan .label{color:var(--dim)}
       <div id="engApprovals"><span class="small">No approval requests.</span></div>
       <div class="eng-sec"><span>REGULA_CORE</span><button type="button" id="engVerifyR" onclick="engVerify()">Verify</button></div>
       <div class="eng-list" id="engRegula"><span class="small">Not verified yet.</span></div>
+      <div class="eng-sec"><span>CAPABILITIES</span><button type="button" id="engCapsRefresh" onclick="engLoadCapabilities()">Detect</button></div>
+      <div class="eng-list" id="engCaps"><span class="small">Not detected yet.</span></div>
+      <div class="eng-sec"><span>SCHEDULES</span><button type="button" id="engSchedRefresh" onclick="engLoadSchedules()">Refresh</button></div>
+      <div class="eng-list" id="engSchedules"><span class="small">No recurring missions.</span></div>
+      <label class="small" for="engSchedGoal">Recurring mission goal</label>
+      <input id="engSchedGoal" style="width:100%" placeholder="e.g. audit the workspace and report">
+      <div class="eng-controls">
+        <label class="small" for="engSchedInterval">Every (minutes)</label>
+        <input id="engSchedInterval" type="number" min="1" max="10080" value="60" style="width:80px">
+        <button type="button" id="engSchedCreate" onclick="engCreateSchedule()">Schedule</button>
+      </div>
     </aside>
     <section class="eng-panel eng-bottom" data-engpanel="terminal" aria-label="Terminal and artifacts">
       <div class="eng-tabs" role="tablist" aria-label="Output">
@@ -1580,7 +1591,7 @@ button.chan .label{color:var(--dim)}
 <aside class="drawer" id="session-drawer" aria-label="All sessions" aria-hidden="true">
   <div class="drawer-head"><span>All sessions</span><span class="val" id="drawer-count">0 TOTAL</span><button class="drawer-close" id="drawer-close" type="button" aria-label="Close session list">✕</button></div>
   <div class="drawer-nav" aria-label="Navigate">
-    <button class="drawer-navbtn" data-tab="console" type="button" onclick="showTab('console')">CETI code console</button>
+    <button class="drawer-navbtn" data-tab="console" type="button" onclick="showTab('console')">CETI code</button>
     <button class="drawer-navbtn" data-tab="chat" type="button" onclick="showTab('chat')">Chat</button>
     <button class="drawer-navbtn" data-tab="stories" type="button" onclick="showTab('stories')">Stories &amp; Storyboard</button>
     <button class="drawer-navbtn" data-tab="ezines" type="button" onclick="showTab('ezines')">Ezines (100–300 pages)</button>
@@ -4881,7 +4892,7 @@ function collapseVec(){
   vecOpenId = null;
 }
 
-// ---------- CETI code console ----------
+// ---------- CETI code ----------
 // All job/tool/log text is rendered with textContent (or escaped
 // highlighting for the editor); nothing untrusted reaches innerHTML.
 var engJobId='', engAfter=0, engTimer=null, engGen=0, engBusy=false;
@@ -4925,6 +4936,8 @@ function engInit(){
   engRefreshJobs();
   engLoadTelemetry();
   engLoadSystem();
+  engLoadCapabilities();
+  engLoadSchedules();
 }
 function engStopPoll(){
   if(engTimer){ clearTimeout(engTimer); engTimer=null; }
@@ -5041,7 +5054,10 @@ function engWatch(job){
   const ticket=++engGen;
   engPollErrors=0;
   engRenderJob(job);
-  engPollLoop(ticket);
+  engLoadCapabilities();
+  // Fetch events once even for finished jobs so TERMINAL shows
+  // the execution log; the poll loop continues only while active.
+  engPollOnce(ticket);
 }
 function engActive(job){
   return !!(job && (job.worker_active || ['queued','running','waiting_approval','cancelling'].includes(job.status)));
@@ -5069,7 +5085,7 @@ async function engPollOnce(ticket){
     engLoadArtifacts();
     if(engPollCount%5===0) engLoadSystem();
     if(engActive(job)){ engPollLoop(ticket); }
-    else { engRefreshJobs(); engVerify(); }
+    else { engRefreshJobs(); engVerify(); engLoadCapabilities(); }
   }catch(e){
     if(ticket!==engGen) return;
     engSet('engState', e.message);
@@ -5127,9 +5143,10 @@ function engRenderJob(job){
   if(!list.length) tasks.appendChild(engEl('span','small','No tasks recorded.'));
   let done=0;
   list.forEach(function(t){
-    if(['done','completed','verified'].includes(t.status)) done++;
+    if(['done','completed','verified','verified_complete'].includes(t.status)) done++;
     const row=engEl('div','eng-row');
-    row.appendChild(engEl('span','',(t.id ? t.id + ' · ' : '') + (t.title||'')));
+    const badge=t.kind ? ' [' + t.kind + (t.capability ? ':' + t.capability : '') + ']' : '';
+    row.appendChild(engEl('span','',(t.title||'') + badge));
     row.appendChild(engEl('b','',t.status||'pending'));
     tasks.appendChild(row);
   });
@@ -5226,6 +5243,98 @@ function engRenderApprovals(list){
       box.appendChild(card);
     });
   });
+}
+
+async function engLoadCapabilities(){
+  const box=$('engCaps');
+  if(!box) return;
+  try{
+    const j=await engApi('/capabilities' + (engJobId ? '?job=' + encodeURIComponent(engJobId) : ''));
+    box.textContent='';
+    if(!j.available){ box.appendChild(engEl('span','small',j.error||'Capabilities unavailable.')); return; }
+    (j.capabilities||[]).forEach(function(c){
+      const row=engEl('div','eng-row');
+      const label=c.name + (c.present ? ' ✓ ' + (c.version||'') + ' (' + (c.source||'') + ')' : ' ✗ missing');
+      row.appendChild(engEl('span','',label));
+      if(c.present){
+        row.appendChild(engEl('b','','ready'));
+      }else if(c.workspace_installable){
+        const b=engEl('button','','Install'); b.type='button';
+        b.setAttribute('aria-label','Install ' + c.name + ' into the job workspace');
+        b.addEventListener('click', function(){ engInstallCapability(c.name,'workspace'); });
+        row.appendChild(b);
+      }else if(c.host_recipe){
+        const b=engEl('button','','Host install'); b.type='button';
+        b.setAttribute('aria-label','Request host install of ' + c.name + ' (approval required)');
+        b.addEventListener('click', function(){ engInstallCapability(c.name,'host'); });
+        row.appendChild(b);
+      }else{
+        row.appendChild(engEl('b','','manual'));
+      }
+      box.appendChild(row);
+    });
+  }catch(e){
+    box.textContent='';
+    box.appendChild(engEl('span','small','Capability detection failed: ' + e.message));
+  }
+}
+async function engInstallCapability(name, scope){
+  const box=$('engCaps');
+  try{
+    const body={capability:name, scope:scope};
+    if(engJobId) body.job_id=engJobId;
+    const j=await engApi('/capabilities/install', body);
+    if(j.job_id && !engJobId){
+      engRefreshJobs();
+      engWatch(await engApi('/jobs/' + encodeURIComponent(j.job_id)));
+    }
+    if(j.status==='needs_approval') engLoadApprovals();
+    await engLoadCapabilities();
+  }catch(e){
+    if(box){ box.textContent=''; box.appendChild(engEl('span','small','Install failed: ' + e.message)); }
+  }
+}
+async function engLoadSchedules(){
+  const box=$('engSchedules');
+  if(!box) return;
+  try{
+    const j=await engApi('/schedules');
+    box.textContent='';
+    if(!j.available){ box.appendChild(engEl('span','small','Schedules unavailable.')); return; }
+    const list=j.schedules||[];
+    if(!list.length){ box.appendChild(engEl('span','small','No recurring missions.')); return; }
+    list.forEach(function(s){
+      const row=engEl('div','eng-row');
+      row.appendChild(engEl('span','',s.goal + ' · every ' + Math.round((s.interval_s||0)/60) + 'm · next ' + engTime(s.next_run_at)));
+      const wrap=engEl('span','');
+      const tgl=engEl('button','',s.enabled ? 'Disable' : 'Enable'); tgl.type='button';
+      tgl.addEventListener('click', function(){ engScheduleAction(s.id, s.enabled ? 'disable' : 'enable'); });
+      const del=engEl('button','','Delete'); del.type='button';
+      del.addEventListener('click', function(){ engScheduleAction(s.id,'delete'); });
+      wrap.append(tgl,del);
+      row.appendChild(wrap);
+      box.appendChild(row);
+    });
+  }catch(e){
+    box.textContent='';
+    box.appendChild(engEl('span','small','Schedules failed: ' + e.message));
+  }
+}
+async function engCreateSchedule(){
+  const goal=$('engSchedGoal').value.trim();
+  if(!goal) return;
+  const minutes=Math.max(1, Math.min(parseInt($('engSchedInterval').value||'60',10)||60, 10080));
+  try{
+    await engApi('/schedules', {goal:goal, interval_s:minutes*60});
+    $('engSchedGoal').value='';
+    await engLoadSchedules();
+  }catch(e){ /* surfaced on next refresh */ }
+}
+async function engScheduleAction(id, action){
+  try{
+    await engApi('/schedules/' + encodeURIComponent(id) + '/' + action, {});
+    await engLoadSchedules();
+  }catch(e){ /* surfaced on next refresh */ }
 }
 
 async function engLoadArtifacts(){
@@ -5454,7 +5563,7 @@ $('tempInput').addEventListener('change', function(){ $('teleTemp').textContent 
 if($('nodeLobbyText')) $('nodeLobbyText').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); sendLobby(); } });
 if($('nodeChatText')) $('nodeChatText').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); sendNodeChat(); } });
 showWelcome(); loadStatus(); loadSessions({openChat:true}); loadStories();
-// New sessions land on the CETI code console; a returning operator
+// New sessions land on CETI code; a returning operator
 // gets the last view they selected (ceti_last_tab).
 var _initialTab='console';
 try{ var _savedTab=localStorage.getItem('ceti_last_tab'); if(_savedTab && VIEWS.indexOf(_savedTab)>=0) _initialTab=_savedTab; }catch(e){}

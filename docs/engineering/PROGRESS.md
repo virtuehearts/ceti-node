@@ -180,6 +180,49 @@ Template — copy per entry:
   remains Jero's decision; this branch is not published, merged, or
   deployed.
 
+## Capability phase (2026-12-12, Jero's order)
+
+Jero renamed the console tab to **CETI code** and ordered the
+harness to detect every step needed — including detecting and
+downloading missing dependencies such as Android ADB — and to match
+Hermes/OpenClaw capability. Built on this branch:
+
+- **Tab renamed** to "CETI code" (both top-menu buttons; tab id and
+  default-view behavior unchanged).
+- **Capability registry + detector + installer**
+  (`hub/engineering/capabilities.py`): 13 capabilities with
+  fixed-argv probes; pinned SHA-256-verified workspace downloads
+  (platform-tools 37.0.4, Node 22.24.0, Arm GNU Toolchain
+  14.2.rel1), venv installs (pip, Playwright), approval-gated host
+  installs; install records + REGULA receipts; schema v2 migration
+  (task kinds, capability installs, schedules).
+- **Planner prerequisite pass**: deterministic setup steps
+  (detect_host, ensure_capability, detect_tablet, adb_audit) plus
+  the Hipstreet scaffold chain are guaranteed in every graph;
+  job-level acceptance criteria always merge into the last model
+  task. Missing-binary recovery installs + retries mid-task.
+- **Parity tools**: `run_console` (workspace shell, TERMINAL
+  streaming), `git_log`/`git_commit`, keyless web search,
+  Playwright job-browser automation, `memory_search`,
+  `list_skills`, durable schedules (console + CLI + scheduler
+  thread). Matrix: [../CAPABILITY-MATRIX.md](../CAPABILITY-MATRIX.md).
+- **Live demo** (`scripts/demo_capability_mission.py`): with `adb`
+  absent from the host PATH, the mission detected it, downloaded
+  platform-tools 37.0.4 from Google (SHA-256
+  `dc3b78d8…ad9ec8` verified), ran `adb devices -l` (empty list —
+  no tablet on this host), wrote `artifacts/adb-report.md`, and
+  reached **verified_complete** with 12/12 receipts verified
+  against the regula ledger. Scripted provider: 2,690 tokens,
+  no model billing.
+- **Bugs found by the new tests and fixed**: job PATH scan missed
+  `platform-tools/` layout; bare `receipt` criterion never
+  resolved a receipt (now verifies the job's whole chain);
+  latent IndexError in targeted retrieval when a file scores on
+  path signals only.
+- Open issues unchanged: merge decision, RTX 3060 live-model
+  smoke, physical tablet work, Phase B sandbox hardening,
+  Phase D benchmarks. Not merged, pushed, or deployed.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the

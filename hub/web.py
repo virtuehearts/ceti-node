@@ -107,6 +107,11 @@ Endpoints (JSON unless noted):
   GET  /api/engineering/jobs/<id>/artifacts/<artifact_id> -> one artifact, scoped to the job
   GET  /api/engineering/jobs/<id>/verify -> REGULA receipt verification for a mission
   GET  /api/engineering/telemetry?job=<id> -> GPU/context/usage/cost/heartbeat (unknown when unmeasured)
+  GET  /api/engineering/capabilities?job=<id> -> tool capability table (present/missing, versions, installs)
+  POST /api/engineering/capabilities/install -> {capability, scope?, job_id?} install a missing capability
+  GET  /api/engineering/schedules -> recurring missions
+  POST /api/engineering/schedules -> {goal, profile?, acceptance_criteria?, interval_s} create a recurring mission
+  POST /api/engineering/schedules/<id>/delete|enable|disable -> schedule control
 """
 import base64
 import json
@@ -347,7 +352,7 @@ def _ssh_manager():
         return mgr
 
 
-# ---- CETI code console (engineering) ---------------------------------
+# ---- CETI code (engineering) ---------------------------------
 # Operator profiles are built from server config/env only. A request
 # body can name a profile but can never supply an endpoint, key, or
 # host permission; keys stay in the server environment and never
@@ -2953,7 +2958,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             self._send_json({"error": str(e)}, status=400)
 
-    # ---- CETI code console (engineering) -------------------------------
+    # ---- CETI code (engineering) -------------------------------
     # The server binds 127.0.0.1 by default and sits behind Cloudflare
     # Access externally; engineering POSTs additionally require a
     # same-origin/loopback Origin or Referer when one is present, so
@@ -3017,6 +3022,13 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "engineering", "telemetry"]:
                 job = (qs.get("job") or [None])[0] or None
                 self._send_json(bridge.telemetry(job))
+                return
+            if parts == ["api", "engineering", "capabilities"]:
+                job = (qs.get("job") or [None])[0] or None
+                self._send_json(bridge.capabilities(job))
+                return
+            if parts == ["api", "engineering", "schedules"]:
+                self._send_json(bridge.list_schedules())
                 return
             if len(parts) >= 4 and parts[2] == "jobs":
                 jid = parts[3]
@@ -3101,6 +3113,25 @@ class Handler(BaseHTTPRequestHandler):
                     parts[3], body.get("decision"),
                     note=body.get("note"))
                 self._send_json(decided)
+                return
+            if parts == ["api", "engineering", "capabilities", "install"]:
+                self._send_json(bridge.install_capability(
+                    body.get("capability"), body.get("scope") or "workspace",
+                    job_id=body.get("job_id")))
+                return
+            if parts == ["api", "engineering", "schedules"]:
+                self._send_json(bridge.create_schedule(
+                    body.get("goal"), body.get("profile") or "local",
+                    criteria=body.get("acceptance_criteria"),
+                    interval_s=body.get("interval_s") or 3600))
+                return
+            if len(parts) == 5 and parts[2] == "schedules" \
+                    and parts[4] in ("delete", "enable", "disable"):
+                if parts[4] == "delete":
+                    self._send_json(bridge.delete_schedule(parts[3]))
+                else:
+                    self._send_json(bridge.set_schedule_enabled(
+                        parts[3], parts[4] == "enable"))
                 return
             self._send_json({"error": "not found"}, status=404)
         except Exception as e:

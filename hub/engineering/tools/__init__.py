@@ -8,13 +8,14 @@ handler here is invoked.
 """
 import json
 
-from . import filesystem, shell, git, adb, ssh, browser, build
+from . import filesystem, shell, git, adb, ssh, browser, build, memory
 
 
 class ToolContext:
     def __init__(self, workspace, store=None, job_id="", task_id="",
                  step=0, data_dir="", profile=None, cancel_check=None,
-                 approval_consumed=False, delegate=None, verify=None):
+                 approval_consumed=False, delegate=None, verify=None,
+                 path_dirs=None, tools_dir="", capability_fetcher=None):
         self.workspace = str(workspace)
         self.store = store
         self.job_id = job_id
@@ -26,6 +27,25 @@ class ToolContext:
         self.approval_consumed = approval_consumed
         self.delegate = delegate
         self.verify = verify
+        # Job tool directories (capability installs + venv) that
+        # take precedence over the host PATH for this job. When a
+        # store+job are bound, the property recomputes them live
+        # so a capability installed mid-task is immediately
+        # visible to detection and execution.
+        self._path_dirs = list(path_dirs or [])
+        self.tools_dir = tools_dir or ""
+        self.capability_fetcher = capability_fetcher
+
+    @property
+    def path_dirs(self):
+        if self.store is not None and self.job_id:
+            from .. import capabilities as _capabilities
+            return _capabilities.job_path_dirs(self.store, self.job_id)
+        return list(self._path_dirs)
+
+    @path_dirs.setter
+    def path_dirs(self, value):
+        self._path_dirs = list(value or [])
 
 
 class ToolSpec:
@@ -73,6 +93,33 @@ def _tool_discovery(ctx, args):
         for spec in REGISTRY.values()]}
 
 
+def _detect_capabilities(ctx, args):
+    from .. import capabilities as _capabilities
+    names = args.get("names")
+    if names is not None and not isinstance(names, list):
+        raise ValueError("names must be a list")
+    report = _capabilities.detect_all(
+        workspace=ctx.workspace, path_dirs=ctx.path_dirs,
+        names=[str(n) for n in names] if names else None)
+    return {"ok": True, "capabilities": report,
+            "missing": [r["name"] for r in report if not r["present"]]}
+
+
+def _install_capability(ctx, args):
+    from .. import capabilities as _capabilities
+    name = str(args.get("capability") or "")
+    scope = str(args.get("scope") or "workspace").lower()
+    if scope == "host" and not getattr(ctx, "approval_consumed", False):
+        raise PermissionError(
+            "host capability installation requires a consumed approval")
+    result = _capabilities.install_capability(
+        ctx.store, ctx.job_id, ctx.workspace, name, scope=scope,
+        fetcher=ctx.capability_fetcher, data_dir=ctx.data_dir,
+        task_id=ctx.task_id, step=ctx.step,
+        cancel_check=ctx.cancel_check)
+    return result
+
+
 REGISTRY = {}
 
 
@@ -116,6 +163,12 @@ _register(ToolSpec("git_status", "Git status of the workspace repo.",
 _register(ToolSpec("git_diff", "Git diff summary (stat, optional full diff).",
                    {"path": _STR, "full": {"type": "boolean"}}, [],
                    git.git_diff, "read", True))
+_register(ToolSpec("git_log", "Recent git history (oneline).",
+                   {"limit": _INT}, [], git.git_log, "read", True))
+_register(ToolSpec("git_commit",
+                   "Stage confined paths (or all changes) and commit locally. Never pushes.",
+                   {"message": _STR, "paths": _ARR_STR}, ["message"],
+                   git.git_commit, "workspace_write", False))
 _register(ToolSpec("run_python", "Run a workspace Python file or snippet.",
                    {"path": _STR, "code": _STR, "argv": _ARR_STR,
                     "timeout": _INT}, [], shell.run_python,
@@ -131,10 +184,24 @@ _register(ToolSpec("run_command",
                    {"argv": _ARR_STR, "command": _STR,
                     "shell_kind": _STR, "timeout": _INT}, [],
                    shell.run_command, "execute_workspace", False))
+_register(ToolSpec("run_console",
+                   "Workspace shell console: one shell line (pipes/redirects/globs) with the workspace as cwd and job tools on PATH.",
+                   {"command": _STR, "shell_kind": _STR,
+                    "timeout": _INT}, ["command"],
+                   shell.run_console, "execute_workspace", False))
 _register(ToolSpec("install_dependencies",
-                   "Install Python packages (approval required).",
-                   {"packages": _ARR_STR, "timeout": _INT}, ["packages"],
-                   shell.install_dependencies, "network", False))
+                   "Install Python packages: scope workspace (job venv, autonomous) or host (approval required).",
+                   {"packages": _ARR_STR, "scope": _STR,
+                    "timeout": _INT}, ["packages"],
+                   shell.install_dependencies, "workspace_install", False))
+_register(ToolSpec("detect_capabilities",
+                   "Deterministically probe which external tools (adb, git, node, compilers, browser...) are present, with versions.",
+                   {"names": _ARR_STR}, [],
+                   _detect_capabilities, "read", True))
+_register(ToolSpec("install_capability",
+                   "Install a missing capability: scope workspace downloads a pinned, checksum-verified build into the job tool dir; scope host uses the system package manager (approval required).",
+                   {"capability": _STR, "scope": _STR}, ["capability"],
+                   _install_capability, "workspace_install", False))
 _register(ToolSpec("diagnose",
                    "Read-only diagnostic: gpu, adb_devices, cpu, memory, build, partitions, kernel, mounts, host_cpu, host_memory.",
                    {"check": _STR, "serial": _STR}, ["check"],
@@ -146,7 +213,8 @@ _register(ToolSpec("ssh_run",
                    "Run one argv command on an operator-stored SSH host (approval required).",
                    {"host_id": _STR, "argv": _ARR_STR, "timeout": _INT},
                    ["host_id", "argv"], ssh.ssh_run, "host_privileged", False))
-_register(ToolSpec("web_research", "Fetch a URL for research (untrusted output).",
+_register(ToolSpec("web_research",
+                   "Web research: fetch a URL, or search the web by query (untrusted output).",
                    {"url": _STR, "query": _STR, "timeout": _INT}, [],
                    browser.web_research, "network", True))
 _register(ToolSpec("fetch_url", "Fetch one URL (untrusted output, bounded).",
@@ -166,6 +234,13 @@ _register(ToolSpec("delegate_task",
                    _delegate_task, "execute_workspace", False))
 _register(ToolSpec("tool_discovery", "List the available tools.",
                    {}, [], _tool_discovery, "read", True))
+_register(ToolSpec("memory_search",
+                   "Search task memory, verified procedures, and (when reachable) long-term vector memory.",
+                   {"query": _STR, "limit": _INT}, ["query"],
+                   memory.memory_search, "read", True))
+_register(ToolSpec("list_skills",
+                   "List operator-managed workspace skills (skills/<name>/SKILL.md).",
+                   {}, [], memory.list_skills, "read", True))
 
 
 def tool_schemas():

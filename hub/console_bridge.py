@@ -1,4 +1,4 @@
-"""CETI code console bridge: operator-facing job control for Phase A.
+"""CETI code bridge: operator-facing job control for Phase A.
 
 Sits between hub.web (HTTP) and the autonomy core. The bridge owns
 process supervision (one worker in Phase A), durable job state reads,
@@ -1074,6 +1074,10 @@ class ConsoleBridge:
                 event.get("data"), dict) else {}
             if data.get("diff"):
                 result = str(data["diff"])
+            if data.get("output"):
+                # tool_output events stream real command output to
+                # the TERMINAL tab.
+                result = str(data["output"])
             events.append({
                 "seq": seq,
                 "time": event.get("time") or event.get("ts")
@@ -1109,6 +1113,8 @@ class ConsoleBridge:
                 "title": _trunc(task.get("title") or task.get("name")
                                 or "", 300),
                 "status": _trunc(task.get("status") or "pending", 64),
+                "kind": _trunc(task.get("kind") or "", 64),
+                "capability": _trunc(task.get("capability") or "", 64),
                 "depends_on": [
                     d.get("id") if isinstance(d, dict) else d
                     for d in deps] if isinstance(deps, list) else [],
@@ -2070,3 +2076,183 @@ class ConsoleBridge:
         ordered = sorted(self.profiles.items(),
                          key=lambda item: (item[1].priority, item[0]))
         return [prof.public(name) for name, prof in ordered]
+
+    # ---- capabilities ---------------------------------------------------
+
+    def capabilities(self, job_id=None):
+        """Capability table: registry + live detection + installs."""
+        if not self._core_store:
+            return {"available": False,
+                    "error": "capability detection needs the core "
+                             "engineering store"}
+        from .engineering import capabilities as cap_mod
+        path_dirs = []
+        workspace = None
+        if job_id:
+            jid = _validate_id(job_id)
+            path_dirs = cap_mod.job_path_dirs(self._store, jid)
+            job = self._load_job(jid)
+            workspace = (job or {}).get("workspace") or None
+        detected = cap_mod.detect_all(workspace=workspace,
+                                      path_dirs=path_dirs)
+        installs = self._store.list_capability_installs(job_id)
+        by_name = {}
+        for record in installs:
+            by_name.setdefault(record["capability"], []).append(record)
+        rows = []
+        for state in detected:
+            cap = cap_mod.get(state["name"])
+            row = dict(cap.to_public()) if cap else {"name": state["name"]}
+            row.update({
+                "present": state["present"],
+                "path": state.get("path") or "",
+                "version": state.get("version") or "",
+                "source": state.get("source") or "",
+                "detail": _trunc(state.get("detail") or "", 300),
+                "host_recipe": bool(cap and
+                                    cap_mod.host_recipe_available(cap)),
+                "installs": [{
+                    "scope": r["scope"], "status": r["status"],
+                    "version": r["version"],
+                    "source_url": r["source_url"],
+                    "sha256": r["sha256"], "path": r["path"],
+                    "created_at": r["created_at"],
+                } for r in by_name.get(state["name"], [])],
+            })
+            rows.append(row)
+        return {"available": True, "job_id": job_id or None,
+                "capabilities": rows}
+
+    def install_capability(self, capability, scope="workspace",
+                           job_id=None):
+        """Operator-triggered capability install.
+
+        With a job: installs into that job's tool directory
+        (workspace scope) or raises a host-install approval on
+        that job. Without a job: starts a provisioning mission
+        whose deterministic ensure-capability step performs the
+        install with receipts (host installs pause for approval
+        in the usual APPROVALS flow).
+        """
+        if not self._core_store:
+            return {"ok": False, "error": "core engineering store "
+                                          "unavailable"}
+        from .engineering import capabilities as cap_mod
+        name = str(capability or "")
+        if cap_mod.get(name) is None:
+            return {"ok": False, "error": "unknown capability: %s" % name}
+        scope = str(scope or "workspace").lower()
+        if scope not in ("workspace", "host"):
+            return {"ok": False, "error": "scope must be workspace or host"}
+        if job_id:
+            jid = _validate_id(job_id)
+            job = self._load_job(jid)
+            if job is None:
+                return {"ok": False, "error": "job not found"}
+            workspace = job.get("workspace") or str(
+                self._workspace_dir(jid, job))
+            if scope == "workspace":
+                result = cap_mod.install_capability(
+                    self._store, jid, workspace, name, scope="workspace",
+                    data_dir=str(self.root / "regula-data"))
+                return result
+            # Host scope: go through the runtime approval flow.
+            # The operator pressing "Host install" in the console
+            # is the enablement act for this one install; the
+            # approval card still gates execution. (Agent-initiated
+            # host installs remain behind the allow_install flag.)
+            if self._runtime is not None and hasattr(
+                    self._runtime, "_ensure_capability_runtime"):
+                from .engineering import policy as policy_mod
+                profile = policy_mod.CapabilityProfile.from_dict(
+                    ((job.get("config") or {}).get("profile") or {}))
+                profile.allow_install = True
+                task = {"id": ""}
+                ensured = self._runtime._ensure_capability_runtime(
+                    jid, task, name, profile, workspace)
+                return {"ok": ensured["status"] in ("present", "installed"),
+                        "status": ensured["status"],
+                        "detail": ensured["detail"],
+                        "approval_id": (ensured.get("approval") or {}).get("id")}
+            return {"ok": False, "error": "runtime unavailable for "
+                                          "host install approval flow"}
+        # Provisioning mission (no job context).
+        jid = self._store.create_job(
+            "Provision capability: %s" % name,
+            criteria=[{"type": "capability_present", "capability": name}],
+            config={"provisioning": True, "capability": name})
+        self._store.create_task(
+            jid, "Ensure capability: %s" % name,
+            description="Operator-requested capability provisioning.",
+            criteria=[{"type": "capability_present", "capability": name}],
+            kind="ensure_capability", capability=name)
+        self._launch(jid)
+        return {"ok": True, "job_id": jid, "status": "provisioning",
+                "detail": "provisioning mission started for %s" % name}
+
+    # ---- schedules --------------------------------------------------------
+
+    def list_schedules(self):
+        if not self._core_store:
+            return {"available": False, "schedules": []}
+        self._ensure_scheduler_thread()
+        return {"available": True,
+                "schedules": self._store.list_schedules()}
+
+    def create_schedule(self, goal, profile="local", criteria=None,
+                        interval_s=3600):
+        if not self._core_store:
+            return {"ok": False, "error": "core engineering store "
+                                          "unavailable"}
+        goal = str(goal or "").strip()
+        if not goal:
+            return {"ok": False, "error": "goal is required"}
+        criteria = self._validate_criteria(criteria or [])
+        schedule_id = self._store.create_schedule(
+            goal, profile=str(profile or "local")[:100],
+            criteria=criteria,
+            interval_s=max(60, min(int(interval_s or 3600), 7 * 86400)))
+        self._ensure_scheduler_thread()
+        return {"ok": True, "schedule": self._store.get_schedule(schedule_id)}
+
+    def delete_schedule(self, schedule_id):
+        if not self._core_store:
+            return {"ok": False, "error": "core engineering store "
+                                          "unavailable"}
+        deleted = self._store.delete_schedule(_validate_id(
+            schedule_id, what="schedule"))
+        return {"ok": deleted,
+                "error": "" if deleted else "schedule not found"}
+
+    def set_schedule_enabled(self, schedule_id, enabled):
+        if not self._core_store:
+            return {"ok": False, "error": "core engineering store "
+                                          "unavailable"}
+        schedule = self._store.set_schedule_enabled(
+            _validate_id(schedule_id, what="schedule"), bool(enabled))
+        if schedule is None:
+            return {"ok": False, "error": "schedule not found"}
+        return {"ok": True, "schedule": schedule}
+
+    def _ensure_scheduler_thread(self):
+        if not self._core_store:
+            return
+        if getattr(self, "_scheduler_started", False):
+            return
+        self._scheduler_started = True
+
+        def _loop():
+            from .engineering import scheduler as scheduler_mod
+            while True:
+                try:
+                    created = scheduler_mod.tick(
+                        self._store, lambda: self._runtime)
+                    for jid in created:
+                        self._launch(jid)
+                except Exception:
+                    pass
+                time.sleep(30)
+
+        thread = threading.Thread(target=_loop, daemon=True,
+                                  name="ceti-scheduler")
+        thread.start()

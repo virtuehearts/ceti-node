@@ -18,7 +18,7 @@ from . import policy as _policy
 CRITERION_TYPES = ("file_exists", "file_contains", "file_not_contains",
                    "command_exit_zero", "artifact_exists", "artifact_hash",
                    "receipt_verified", "operator_approval", "manual",
-                   "text_contains")
+                   "text_contains", "capability_present")
 
 
 def normalize_criterion(criterion):
@@ -38,7 +38,7 @@ def normalize_criterion(criterion):
         out = {}
         for key in ("type", "path", "text", "sha256", "artifact_id",
                     "receipt_id", "idempotency_key", "approval_id",
-                    "evidence_path"):
+                    "evidence_path", "capability"):
             if key in criterion and criterion[key] is not None:
                 out[key] = str(criterion[key])[:1000]
         if isinstance(criterion.get("argv"), list):
@@ -75,6 +75,9 @@ def normalize_criterion(criterion):
             return {"type": "artifact_exists", "path": text[9:].strip()}
         if lowered == "receipt":
             return {"type": "receipt_verified"}
+        if lowered.startswith("capability:"):
+            return {"type": "capability_present",
+                    "capability": text[len("capability:"):].strip()}
         return {"type": "text_contains", "text": text[:1000]}
     return {"type": "unknown", "text": str(criterion)[:200]}
 
@@ -92,6 +95,16 @@ def _sha256_file(path):
                 break
             h.update(buf)
     return h.hexdigest()
+
+
+def _job_path_dirs(store, job_id, workspace):
+    if store is not None and job_id:
+        try:
+            from . import capabilities as _capabilities
+            return _capabilities.job_path_dirs(store, job_id)
+        except Exception:
+            return []
+    return []
 
 
 def _check_one(store, job_id, task_id, workspace, criterion, claim_text,
@@ -120,13 +133,28 @@ def _check_one(store, job_id, task_id, workspace, criterion, claim_text,
                 path, _sha256_file(full)
         except (ValueError, OSError) as e:
             return False, "%s failed: %s" % (ctype, e), path, ""
+    if ctype == "capability_present":
+        name = criterion.get("capability") or ""
+        if not name:
+            return False, "capability_present needs a capability name", "", ""
+        from . import capabilities as _capabilities
+        state = _capabilities.detect(
+            name, workspace=workspace,
+            path_dirs=_job_path_dirs(store, job_id, workspace))
+        detail = "capability %s %s (version=%s path=%s source=%s)" % (
+            name, "present" if state["present"] else "missing",
+            state.get("version") or "unknown", state.get("path") or "-",
+            state.get("source") or "-")
+        sha = hashlib.sha256(detail.encode("utf-8")).hexdigest()
+        return bool(state["present"]), detail, state.get("path") or "", sha
     if ctype == "command_exit_zero":
         argv = criterion.get("argv")
         if not isinstance(argv, list) or not argv:
             return False, "command_exit_zero needs an argv list", "", ""
         result = _executor.run_argv(
             [str(a) for a in argv], workspace,
-            timeout=max(1, min(int(criterion.get("timeout") or 120), 1800)))
+            timeout=max(1, min(int(criterion.get("timeout") or 120), 1800)),
+            path_dirs=_job_path_dirs(store, job_id, workspace))
         ok = result.get("exit_code") == 0
         detail = "exit=%s stdout=%s stderr=%s" % (
             result.get("exit_code"), (result.get("stdout") or "")[:300],
@@ -158,11 +186,24 @@ def _check_one(store, job_id, task_id, workspace, criterion, claim_text,
         if store is None or not data_dir:
             return False, "receipt verification needs a store and data_dir", "", ""
         from . import receipts as _receipts
-        ok, detail = _receipts.verify_receipt(
-            store, data_dir,
-            receipt_id=criterion.get("receipt_id") or None,
-            idempotency_key=criterion.get("idempotency_key") or None)
-        return ok, detail, "", ""
+        receipt_id = criterion.get("receipt_id") or None
+        idem_key = criterion.get("idempotency_key") or None
+        if receipt_id or idem_key:
+            ok, detail = _receipts.verify_receipt(
+                store, data_dir, receipt_id=receipt_id,
+                idempotency_key=idem_key)
+            return ok, detail, "", ""
+        # Bare "receipt" criterion: the job's whole receipt chain
+        # must verify against the regula ledger.
+        summary = _receipts.verify_all(store, data_dir, job_id=job_id)
+        if not summary["total"]:
+            return False, "no receipts recorded for this job", "", ""
+        if summary["failures"]:
+            return False, "%d of %d receipts failed verification: %s" % (
+                len(summary["failures"]), summary["total"],
+                summary["failures"][0]["detail"]), "", ""
+        return True, "all %d receipts verified against regula ledger" % \
+            summary["total"], "", ""
     if ctype in ("operator_approval", "manual"):
         approval_id = criterion.get("approval_id") or ""
         if store is None or not approval_id:

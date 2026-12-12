@@ -1,4 +1,4 @@
-# CETI code console security
+# CETI code security
 
 This file explains the security model. It grants no privileges. Runtime
 policy in trusted code decides what may run.
@@ -14,6 +14,13 @@ policy in trusted code decides what may run.
   destinations, and external publication require explicit operator approval.
   Physical disk and firmware actions are disabled unless a profile enables
   them and an exact approval is consumed.
+- Capability installs have two scopes. Workspace scope (pinned,
+  SHA-256-verified downloads and venv installs inside the job tool
+  directory) may run autonomously; a checksum mismatch installs
+  nothing. Host scope (system package manager, host pip) requires the
+  operator's `allow_install` profile flag plus a consumed approval,
+  with fixed argv chosen by the harness, never by the model. Every
+  install is recorded with a signed receipt.
 - API credentials stay outside the repository and outside model context,
   tool logs, receipts, and UI payloads.
 - Private local data is not silently sent to external providers.
