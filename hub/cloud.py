@@ -157,6 +157,47 @@ def chat_cloud_tools(provider: str, api_key: str, model: str, messages,
     return {"content": msg.get("content") or "", "tool_calls": calls}
 
 
+def chat_cloud_tools_with_usage(provider: str, api_key: str, model: str,
+                                messages, tools, max_tokens=2048,
+                                temperature=0.2):
+    """chat_cloud_tools plus token usage (None when unreported).
+
+    Same request/response shape as chat_cloud_tools, with an added
+    "usage" dict {prompt_tokens, completion_tokens, total_tokens}
+    for the engineering router's telemetry. Existing callers of
+    chat_cloud_tools are unaffected.
+    """
+    base = PROVIDERS[provider]["base"]
+    payload = json.dumps({"model": model, "messages": messages,
+                          "tools": tools, "tool_choice": "auto",
+                          "max_tokens": max_tokens,
+                          "temperature": temperature,
+                          "stream": False}).encode("utf-8")
+    req = urllib.request.Request(f"{base}/chat/completions", data=payload,
+                                 headers=_headers(api_key, provider))
+    with urllib.request.build_opener().open(req, timeout=600) as r:
+        data = json.load(r)
+    msg = data["choices"][0]["message"]
+    calls = []
+    for tc in msg.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except Exception:
+            args = {"_raw": fn.get("arguments") or ""}
+        calls.append({"id": tc.get("id") or "",
+                      "name": fn.get("name") or "",
+                      "arguments": args if isinstance(args, dict) else {"_raw": args},
+                      "raw": tc})
+    raw_usage = data.get("usage") or {}
+    usage = {}
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = raw_usage.get(key)
+        usage[key] = int(value) if isinstance(value, int) else None
+    return {"content": msg.get("content") or "", "tool_calls": calls,
+            "usage": usage}
+
+
 def stream_cloud(provider: str, api_key: str, model: str, messages,
                  max_tokens=2048, temperature=0.7):
     """Streaming cloud chat: yields content chunks (SSE, OpenAI-compatible)."""

@@ -275,6 +275,46 @@ def execute_tool(wf, name, args):
     return "unknown tool: %s" % name
 
 
+# ---- engineering registry adapter -----------------------------------
+# The CETI code console registry (hub.engineering.tools) is the
+# typed, policy-gated tool set. This adapter exposes it to the
+# legacy work-folder agent without changing execute_tool/run_agent
+# behavior: legacy names keep their exact string results, extended
+# names route through the registry with the work folder as the
+# confined workspace.
+
+_REGISTRY_NAME_MAP = {"search": "search_code"}
+
+
+def tool_registry():
+    """Engineering tool schemas (OpenAI-compatible) for this agent."""
+    from .engineering import tools as eng_tools
+    return eng_tools.tool_schemas()
+
+
+def execute_registered_tool(wf, name, args, store=None, job_id="",
+                            data_dir="", approval_consumed=False):
+    """Run one tool through the engineering registry.
+
+    Legacy six names delegate to execute_tool (exact legacy string
+    semantics, wrapped as {ok, content}); extended names run the
+    registry handler confined to the work folder. Returns a dict.
+    """
+    from .engineering import tools as eng_tools
+    args = args or {}
+    if name in ("list_files", "search", "read_file", "write_file",
+                "edit_file", "run_check"):
+        try:
+            return {"ok": True, "content": execute_tool(wf, name, args)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+    ctx = eng_tools.ToolContext(
+        wf.root, store=store, job_id=job_id, data_dir=data_dir,
+        approval_consumed=approval_consumed)
+    return eng_tools.execute_tool(ctx, _REGISTRY_NAME_MAP.get(name, name),
+                                  args)
+
+
 def run_agent(prompt, provider, model, api_key, session=None,
               seed_files=None, max_steps=MAX_STEPS, log=None):
     """Drive the model through the tool loop. log (a list) gets one

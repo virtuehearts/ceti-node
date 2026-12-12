@@ -245,6 +245,45 @@ def chat_complete(messages, port=None, max_tokens=2048, temperature=0.7, repeat_
     return answer, reasoning
 
 
+def chat_tools(messages, tools, port=None, max_tokens=2048, temperature=0.2, reasoning=False):
+    """One local llama chat turn with OpenAI-compatible tool calling.
+
+    Returns {"content": str, "tool_calls": [{id, name, arguments,
+    raw}], "usage": {prompt_tokens, completion_tokens,
+    total_tokens}} with usage values None when the server does not
+    report them. This is the local tool-call adapter the CETI code
+    console router uses; chat_complete/stream_chat are unchanged.
+    """
+    port = port or chat_port()
+    body = {"messages": messages, "tools": tools, "tool_choice": "auto",
+            "max_tokens": max_tokens, "temperature": temperature}
+    if not reasoning:
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    payload = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.build_opener().open(req, timeout=3600) as r:
+        data = json.load(r)
+    msg = data["choices"][0]["message"]
+    calls = []
+    for tc in msg.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except Exception:
+            args = {"_raw": fn.get("arguments") or ""}
+        calls.append({"id": tc.get("id") or "",
+                      "name": fn.get("name") or "",
+                      "arguments": args if isinstance(args, dict) else {"_raw": args},
+                      "raw": tc})
+    raw_usage = data.get("usage") or {}
+    usage = {}
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = raw_usage.get(key)
+        usage[key] = int(value) if isinstance(value, int) else None
+    answer, _think = strip_think_blocks(msg.get("content") or "")
+    return {"content": answer, "tool_calls": calls, "usage": usage}
+
+
 def stream_chat(messages, port=None, max_tokens=2048, temperature=0.7, cancel=None, repeat_penalty=1.15, reasoning=True):
     """Stream a chat completion, yielding content chunks as they arrive.
     Uses the server's OpenAI-compatible SSE stream. cancel is an optional
