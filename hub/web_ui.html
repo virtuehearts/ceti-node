@@ -931,6 +931,7 @@ button.chan .label{color:var(--dim)}
     <span>● MYA-04</span>
     <span>GPU <b id="engHGPU">unknown</b></span>
     <span>ENGINE <b id="engHEngine">—</b></span>
+    <span>INFERENCE <b id="engHInference">unknown</b></span>
     <span>CONTEXT <b id="engHCtx">unknown</b></span>
     <span>REGULA <b id="engHRegula">UNKNOWN</b></span>
     <span>MEMORY <b id="engHMemory">UNKNOWN</b></span>
@@ -969,6 +970,33 @@ button.chan .label{color:var(--dim)}
       <div class="eng-convo" id="engConvo" aria-live="polite"></div>
       <label class="small" for="engGoal">Mission / steer instruction</label>
       <textarea id="engGoal" rows="3" style="width:100%" placeholder="Enter mission or terminal instruction..."></textarea>
+      <div class="eng-controls">
+        <label class="small" for="engBudgetPreset">Mission budget</label>
+        <select id="engBudgetPreset" onchange="engBudgetPresetChange()">
+          <option value="quick">Quick Task</option>
+          <option value="standard" selected>Standard Engineering</option>
+          <option value="deep">Deep Engineering</option>
+          <option value="custom">Custom</option>
+        </select>
+        <span class="small" id="engBudgetSummary">—</span>
+      </div>
+      <div id="engBudgetCustom" hidden>
+        <div class="eng-controls">
+          <label class="small">Calls <input id="engBCalls" type="number" min="1" max="10000" value="60" style="width:70px"></label>
+          <label class="small">In tok <input id="engBIn" type="number" min="1" value="400000" style="width:90px"></label>
+          <label class="small">Out tok <input id="engBOut" type="number" min="1" value="120000" style="width:90px"></label>
+          <label class="small">Minutes <input id="engBMin" type="number" min="1" max="10080" value="120" style="width:70px"></label>
+          <label class="small">Tool runs <input id="engBTools" type="number" min="1" value="200" style="width:70px"></label>
+          <label class="small">Retries <input id="engBRetries" type="number" min="1" max="50" value="3" style="width:55px"></label>
+          <label class="small">Workers <input id="engBWorkers" type="number" min="1" max="16" value="2" style="width:55px"></label>
+          <label class="small">Max $ <input id="engBCost" type="number" min="0" step="0.01" placeholder="none" style="width:70px"></label>
+        </div>
+      </div>
+      <div class="eng-controls">
+        <button type="button" id="engPropose" onclick="engProposeCriteria()">Propose criteria</button>
+        <span class="small">Drafts from the mission text — review, edit, then start. Verification runs the confirmed criteria independently.</span>
+      </div>
+      <div id="engProposals" class="eng-list" hidden></div>
       <label class="small" for="engCriteria">Acceptance criteria (one per line — file:path, contains:path:text, command:argv..., artifact:path, capability:name, receipt)</label>
       <textarea id="engCriteria" rows="2" style="width:100%" placeholder="file:artifacts/report.md"></textarea>
       <div class="eng-controls">
@@ -983,6 +1011,7 @@ button.chan .label{color:var(--dim)}
         <input id="engJobId" maxlength="64" placeholder="job id">
         <button type="button" id="engLoad" onclick="engLoadJob()">Load job</button>
         <button type="button" id="engVerify" onclick="engVerify()">Verify receipts</button>
+        <button type="button" id="engReview" onclick="engModelReview()">Model review</button>
       </div>
       <div class="eng-sec"><span>Task graph / progress</span><span class="val" id="engTaskProgress">—</span></div>
       <div class="eng-list" id="engTasks"><span class="small">No tasks recorded.</span></div>
@@ -1013,6 +1042,52 @@ button.chan .label{color:var(--dim)}
       <div class="eng-row"><span>COMPACTIONS</span><b id="engCompactions">unknown</b></div>
       <div class="eng-row"><span>VERIFIED COMPLETIONS</span><b id="engVerifiedCount">unknown</b></div>
       <div class="eng-row"><span>TOKENS / VERIFIED COMPLETION</span><b id="engTokPerVerified">unknown</b></div>
+      <div class="eng-sec"><span>Inference services</span></div>
+      <div class="eng-row"><span>CHAT SERVER</span><b id="engSvcChat">unknown</b></div>
+      <div class="eng-row"><span>EMBED SERVER</span><b id="engSvcEmbed">unknown</b></div>
+      <div class="eng-row"><span>OLLAMA</span><b id="engSvcOllama">unknown</b></div>
+      <div class="eng-row"><span>BACKEND</span><b id="engBackend">unknown</b></div>
+      <div class="eng-row"><span>ISOLATION</span><b id="engIsolation">unknown</b></div>
+      <div class="small" id="engSvcFix"></div>
+      <div class="eng-sec"><span>Last model call</span></div>
+      <div class="eng-row"><span>TIME TO FIRST TOKEN</span><b id="engTtft">unknown</b></div>
+      <div class="eng-row"><span>DECODE SPEED</span><b id="engTokS">unknown</b></div>
+      <div class="eng-row"><span>PROMPT SPEED</span><b id="engPromptS">unknown</b></div>
+      <div class="eng-row"><span>ROLE / TOOL SOURCE</span><b id="engRoleSrc">unknown</b></div>
+      <div class="eng-sec"><span>Mission budget</span><span class="val" id="engBudgetState">—</span></div>
+      <div id="engBudgetBars"><span class="small">No mission budget loaded.</span></div>
+      <div class="eng-controls" id="engBudgetMore" hidden>
+        <button type="button" id="engAuthorizeMore" onclick="engAuthorizeMore()">Authorize more budget</button>
+        <span class="small">Adds one preset block; counters never reset.</span>
+      </div>
+      <div class="eng-sec"><span>Providers</span><button type="button" id="engProvRefresh" onclick="engLoadProviders()">Refresh</button></div>
+      <div class="eng-list" id="engProviders"><span class="small">Not loaded.</span></div>
+      <div class="eng-controls">
+        <input id="engProvName" placeholder="name" style="width:90px">
+        <select id="engProvKind">
+          <option value="local_llama">CETI llama.cpp</option>
+          <option value="ollama">Ollama</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="nvidia">NVIDIA</option>
+          <option value="orcarouter">OrcaRouter</option>
+          <option value="amd">AMD</option>
+          <option value="custom">Custom OpenAI</option>
+        </select>
+        <select id="engProvRole">
+          <option value="any">any role</option>
+          <option value="worker">WORKER</option>
+          <option value="reasoner">REASONER</option>
+        </select>
+      </div>
+      <div class="eng-controls">
+        <input id="engProvBase" placeholder="https://… or http://127.0.0.1:11434/v1" style="flex:1">
+      </div>
+      <div class="eng-controls">
+        <input id="engProvModel" placeholder="model" style="flex:1">
+        <input id="engProvKeyEnv" placeholder="KEY_ENV_NAME" style="width:130px">
+        <button type="button" id="engProvSave" onclick="engSaveProvider()">Save provider</button>
+      </div>
+      <div class="small">Keys stay in server environment variables — the console only stores the variable name, never a key value.</div>
       <div class="eng-sec"><span>Usage</span></div>
       <div class="eng-row"><span>TOKEN USAGE</span><b id="engUsage">unknown</b></div>
       <div class="eng-row"><span>API EXPENDITURE</span><b id="engCost">unknown</b></div>
@@ -1037,12 +1112,21 @@ button.chan .label{color:var(--dim)}
     </aside>
     <section class="eng-panel eng-bottom" data-engpanel="terminal" aria-label="Terminal and artifacts">
       <div class="eng-tabs" role="tablist" aria-label="Output">
-        <button type="button" data-engtab="terminal" aria-pressed="true" onclick="engBottomTab('terminal')">TERMINAL</button>
+        <button type="button" data-engtab="terminal" aria-pressed="true" onclick="engBottomTab('terminal')">AI TERMINAL</button>
+        <button type="button" data-engtab="manual" aria-pressed="false" onclick="engBottomTab('manual')">MANUAL TERMINAL</button>
         <button type="button" data-engtab="artifacts" aria-pressed="false" onclick="engBottomTab('artifacts')">ARTIFACTS</button>
         <button type="button" data-engtab="telemetry" aria-pressed="false" onclick="engBottomTab('telemetry')">TELEMETRY</button>
         <button type="button" data-engtab="approvals" aria-pressed="false" onclick="engBottomTab('approvals')">APPROVALS</button>
       </div>
-      <pre class="eng-term" id="engTerm" aria-label="Execution log">No execution output yet.</pre>
+      <pre class="eng-term" id="engTerm" aria-label="AI execution log">No AI execution output yet.</pre>
+      <div id="engManualPane" hidden>
+        <div class="small">Operator terminal — your commands run confined to the loaded mission workspace and are recorded as operator actions, never as AI tool calls. Host SSH stays in the SSH console.</div>
+        <pre class="eng-term" id="engManualTerm" aria-label="Manual terminal output">No manual commands yet. Load a mission first.</pre>
+        <div class="eng-controls">
+          <input id="engManualCmd" placeholder="e.g. ls -la && python3 -m unittest discover -s tests" style="flex:1" onkeydown="if(event.key==='Enter'){engManualRun();}">
+          <button type="button" id="engManualRunBtn" onclick="engManualRun()">Run</button>
+        </div>
+      </div>
       <div id="engArtifacts" hidden><span class="small">No artifacts yet.</span></div>
       <div id="engTelePane" hidden>
         <div class="eng-sec"><span>Build output / test results</span></div>
@@ -4899,6 +4983,7 @@ var engJobId='', engAfter=0, engTimer=null, engGen=0, engBusy=false;
 var engProfiles=[], engJob=null, engEvents=[], engArtifactsData=[];
 var engTele=null, engVerifyData=null, engSystem=null, engInited=false;
 var engPollCount=0, engPollErrors=0;
+var engBudgetPresets={}, engProvidersData=[], engConvoSeq=0;
 const ENG_TERMINAL=['reported','completed','done','failed','cancelled','canceled','budget_exhausted','error','verified_complete'];
 
 async function engApi(path, body){
@@ -4938,6 +5023,8 @@ function engInit(){
   engLoadSystem();
   engLoadCapabilities();
   engLoadSchedules();
+  engLoadBudgets();
+  engLoadProviders();
 }
 function engStopPoll(){
   if(engTimer){ clearTimeout(engTimer); engTimer=null; }
@@ -5003,10 +5090,77 @@ async function engStart(){
     const goal=$('engGoal').value.trim();
     if(!goal) throw new Error('Enter a mission first');
     const criteria=$('engCriteria').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
-    const job = await engApi('/jobs', {goal:goal, profile:$('engProfile').value || 'local', acceptance_criteria:criteria});
+    const budget = engBudgetPayload();
+    const job = await engApi('/jobs', {goal:goal, profile:$('engProfile').value || 'local', acceptance_criteria:criteria, budget_preset:budget.preset, budgets:budget.budgets});
     engWatch(job);
     engRefreshJobs();
   });
+}
+function engBudgetPayload(){
+  const preset=$('engBudgetPreset').value || 'standard';
+  if(preset!=='custom') return {preset:preset, budgets:null};
+  const num=function(id){ const v=parseInt($(id).value, 10); return isNaN(v) ? null : v; };
+  const cost=parseFloat($('engBCost').value);
+  return {preset:'custom', budgets:{
+    max_calls:num('engBCalls'), max_input_tokens:num('engBIn'),
+    max_output_tokens:num('engBOut'), max_seconds:(num('engBMin')||0)*60,
+    max_tool_executions:num('engBTools'), max_retries:num('engBRetries'),
+    max_concurrent_workers:num('engBWorkers'),
+    max_cost:isNaN(cost) ? null : cost}};
+}
+function engBudgetPresetChange(){
+  const preset=$('engBudgetPreset').value;
+  $('engBudgetCustom').hidden = preset!=='custom';
+  engRenderBudgetSummary();
+}
+async function engLoadBudgets(){
+  try{
+    const j=await engApi('/budgets');
+    engBudgetPresets=j.presets||{};
+    engRenderBudgetSummary();
+  }catch(e){ /* presets are best-effort */ }
+}
+function engRenderBudgetSummary(){
+  const preset=$('engBudgetPreset').value || 'standard';
+  const p=(engBudgetPresets||{})[preset];
+  if(preset==='custom'){ engSet('engBudgetSummary','custom limits below'); return; }
+  if(!p){ engSet('engBudgetSummary','—'); return; }
+  engSet('engBudgetSummary', p.max_calls + ' calls · ' + engFmtK(p.max_output_tokens) +
+    ' out tok · ' + Math.round((p.max_seconds||0)/60) + ' min · ' + p.max_tool_executions + ' tool runs');
+}
+async function engProposeCriteria(){
+  await engAct(async function(){
+    const goal=$('engGoal').value.trim();
+    if(!goal) throw new Error('Enter a mission first');
+    const j=await engApi('/propose-criteria', {goal:goal, profile:$('engProfile').value || 'local'});
+    const box=$('engProposals');
+    box.textContent=''; box.hidden=false;
+    (j.proposals||[]).forEach(function(p, i){
+      const row=engEl('div','eng-row');
+      const label=engEl('label','');
+      const cb=document.createElement('input');
+      cb.type='checkbox'; cb.checked=true; cb.className='eng-prop-cb';
+      cb.dataset.criterion=p.criterion;
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(' ' + p.criterion));
+      row.appendChild(label);
+      row.appendChild(engEl('span','small',p.reason||''));
+      box.appendChild(row);
+    });
+    const apply=engEl('button','','Apply selected to criteria');
+    apply.type='button';
+    apply.addEventListener('click', engApplyProposals);
+    box.appendChild(apply);
+    box.appendChild(engEl('div','small', j.note||''));
+  });
+}
+function engApplyProposals(){
+  const chosen=[];
+  document.querySelectorAll('.eng-prop-cb').forEach(function(cb){
+    if(cb.checked) chosen.push(cb.dataset.criterion);
+  });
+  $('engCriteria').value=chosen.join('\n');
+  $('engProposals').hidden=true;
 }
 async function engLoadJob(){
   await engAct(async function(){
@@ -5043,6 +5197,14 @@ async function engVerify(){
     engVerifyData = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/verify');
     engRenderRegula();
     engRenderStrip();
+  });
+}
+async function engModelReview(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const j = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/review', {});
+    engSet('engState', 'model review (advisory): ' + (j.review || j.error || 'no review'));
+    await engPollOnce(engGen);
   });
 }
 
@@ -5103,7 +5265,7 @@ function engRenderButtons(){
   $('engSteer').disabled = engBusy || !j || terminal;
   $('engPause').disabled = engBusy || !j || terminal || !(j.worker_active || j.status==='queued' || j.status==='running');
   $('engResume').disabled = engBusy || !j || j.worker_active ||
-    !['queued','interrupted','paused','worker_exited','waiting_approval'].includes(j.status);
+    !['queued','interrupted','paused','worker_exited','waiting_approval','budget_exhausted'].includes(j.status);
   $('engCancel').disabled = engBusy || !j || terminal;
   $('engVerify').disabled = engBusy || !j;
   $('engVerifyR').disabled = engBusy || !j;
@@ -5123,6 +5285,7 @@ function engRenderJob(job){
     m.appendChild(engEl('div','',job.goal));
     convo.appendChild(m);
   }
+  engRenderConversation(convo);
   if(job.report){
     const m=engEl('div','eng-msg');
     m.appendChild(engEl('div','who','MYA-04 REPORT'));
@@ -5180,9 +5343,69 @@ function engRenderJob(job){
   engRenderButtons();
 }
 
+function engConvoEntry(who, text, detail){
+  const m=engEl('div','eng-msg');
+  m.appendChild(engEl('div','who',who));
+  if(text) m.appendChild(engEl('div','',text));
+  if(detail){
+    const d=document.createElement('details');
+    const s=engEl('summary','','details');
+    d.appendChild(s);
+    d.appendChild(engEl('pre','eng-diff', detail));
+    m.appendChild(d);
+  }
+  return m;
+}
+function engRenderConversation(convo){
+  // Continuous engineering conversation: plan, assistant turns,
+  // structured tool events, model switches, steering, verdicts —
+  // rendered live from the event stream as the mission runs.
+  engEvents.forEach(function(e){
+    const kind=e.kind||'';
+    const data=e.data||{};
+    const result=engStripAnsi(e.result||'');
+    if(kind==='planned'){
+      convo.appendChild(engConvoEntry('MYA-04 · PLAN', result.slice(0,600), result.length>600 ? result : null));
+    } else if(kind==='assistant_turn' || kind==='assistant_delta'){
+      convo.appendChild(engConvoEntry('MYA-04', result.slice(0,1200), result.length>1200 ? result : null));
+    } else if(kind==='tool_output' || e.tool){
+      const label=(e.tool||kind) + (data.exit_code!==undefined ? ' · exit ' + data.exit_code : '') +
+        (data.tool_call_source ? ' · ' + data.tool_call_source : '');
+      convo.appendChild(engConvoEntry('TOOL · ' + label, result.slice(0,300), result.length>300 ? result : null));
+    } else if(kind==='model_switch'){
+      convo.appendChild(engConvoEntry('MODEL SWITCH',
+        (data.from||'?') + ' → ' + (data.to||'?') + (data.reason ? ' · ' + data.reason : ''), null));
+    } else if(kind==='steering_applied'){
+      convo.appendChild(engConvoEntry('OPERATOR STEER', result.slice(0,400), null));
+    } else if(kind==='manual_terminal'){
+      convo.appendChild(engConvoEntry('OPERATOR TERMINAL', (data.command||result).slice(0,300), null));
+    } else if(kind==='loop_detected' || kind==='loop_correction'){
+      convo.appendChild(engConvoEntry('LOOP GUARD', result.slice(0,300), null));
+    } else if(kind==='provider_error'){
+      convo.appendChild(engConvoEntry('PROVIDER ERROR', result.slice(0,300), null));
+    } else if(kind==='budget_exhausted'){
+      convo.appendChild(engConvoEntry('BUDGET', 'Exhausted: ' + (data.dimension||result||'unknown') + ' — authorize more budget to continue.', null));
+    } else if(kind==='budget_authorized'){
+      convo.appendChild(engConvoEntry('BUDGET', 'Operator authorized more budget: ' + result.slice(0,200), null));
+    } else if(kind==='tool_parse_failed'){
+      convo.appendChild(engConvoEntry('TOOL PARSE', result.slice(0,200) + ' — correction sent; escalation counts parse failures.', null));
+    } else if(kind==='escalation' || kind==='context_overflow'){
+      convo.appendChild(engConvoEntry('ESCALATION', result.slice(0,300), null));
+    } else if(kind==='model_review'){
+      convo.appendChild(engConvoEntry('MODEL REVIEW (advisory only)', result.slice(0,600), result.length>600 ? result : null));
+    } else if(kind==='delegation_denied'){
+      convo.appendChild(engConvoEntry('DELEGATION DENIED', result.slice(0,300), null));
+    } else if(kind==='deterministic_step' || kind==='host_detected' ||
+              kind==='tablet_detected' || kind==='adb_audit'){
+      convo.appendChild(engConvoEntry('DETERMINISTIC · ' + kind, result.slice(0,300), result.length>300 ? result : null));
+    }
+  });
+  convo.scrollTop=convo.scrollHeight;
+}
 function engRenderEvents(job){
   const termLines=[];
   engEvents.forEach(function(e){
+    if(e.kind==='manual_terminal') return;  // manual pane owns these
     termLines.push('[' + engTime(e.time) + '] ' + (e.tool||e.kind||'event') +
       (e.result ? ' — ' + engStripAnsi(e.result) : ''));
   });
@@ -5463,6 +5686,209 @@ function engRenderTelemetry(){
   } else if(engSystem && engSystem.ram){
     engSet('engMemory', engSystem.ram.used_mb + ' / ' + engSystem.ram.total_mb + ' MB');
   } else engSet('engMemory','unknown');
+  engRenderInference();
+  engRenderBudget();
+}
+function engSvcText(svc){
+  if(!svc) return 'unknown';
+  if(svc.healthy) return 'UP' + (svc.model ? ' · ' + svc.model : '') +
+    (svc.n_ctx ? ' · ctx ' + svc.n_ctx : '');
+  return (svc.state||'down').toUpperCase();
+}
+function engRenderInference(){
+  const t=engTele||{};
+  const inf=t.inference||{};
+  if(!inf.available){
+    engSet('engSvcChat','unknown'); engSet('engSvcEmbed','unknown');
+    engSet('engSvcOllama','unknown'); engSet('engBackend','unknown');
+    engSet('engHInference','unknown');
+    engSet('engSvcFix', inf.error ? ('inference probe: ' + inf.error) : '');
+    return;
+  }
+  const svc=inf.services||{};
+  const chat=svc.chat||{}, embed=svc.embed||{}, ollama=svc.ollama||{};
+  engSet('engSvcChat', engSvcText(chat));
+  engSet('engSvcEmbed', engSvcText(embed));
+  engSet('engSvcOllama', ollama.healthy ? ('UP · ' + ((ollama.models||[]).length) + ' models') : engSvcText(ollama));
+  const be=inf.backends||{};
+  const nv=be.nvidia||{};
+  engSet('engBackend', nv.present ? ('CUDA · ' + engFmt(nv.name)) :
+    ('CPU' + (be.vulkan && be.vulkan.present ? ' + Vulkan' : '') +
+     ' · ' + engFmt((be.cpu||{}).cores) + ' cores'));
+  if(nv.present){
+    engSet('engGpu', engFmt(nv.name) + ' · ' + engFmt(nv.util_pct) + '%');
+    engSet('engVram', engFmt(nv.vram_used_mb) + ' / ' + engFmt(nv.vram_total_mb) + ' MB');
+  } else if(nv.reason){
+    engSet('engGpu','unavailable'); engSet('engVram','unavailable');
+  }
+  const fixes=[];
+  [chat, embed, ollama].forEach(function(s){ if(s && s.fix && !s.healthy) fixes.push(s.fix); });
+  engSet('engSvcFix', fixes.join(' · '));
+  engSet('engHInference', (chat.healthy ? 'CHAT UP' : 'CHAT DOWN') +
+    ' · ' + (embed.healthy ? 'EMBED UP' : 'EMBED DOWN'));
+  const lc=t.last_call||{};
+  const r1=function(v){ return Math.round(v*10)/10; };
+  engSet('engTtft', lc.ttft_s!==null && lc.ttft_s!==undefined ? (r1(lc.ttft_s) + ' s') : 'unknown');
+  engSet('engTokS', lc.tokens_per_sec ? (r1(lc.tokens_per_sec) + ' tok/s') : 'unknown');
+  engSet('engPromptS', lc.prompt_per_second ? (r1(lc.prompt_per_second) + ' tok/s') : 'unknown');
+  engSet('engRoleSrc', (lc.role||'—') + ' / ' + (lc.tool_call_source||'—') +
+    (lc.switched_from ? ' · switched from ' + lc.switched_from : ''));
+  const iso=t.isolation||{};
+  engSet('engIsolation', iso.label || 'unknown');
+}
+function engBudgetBar(label, used, limit, fmt){
+  const row=engEl('div','eng-row');
+  row.appendChild(engEl('span','',label));
+  if(limit===null || limit===undefined){
+    row.appendChild(engEl('b','', (used===null||used===undefined?'unknown':fmt(used)) + ' / unpriced'));
+    return row;
+  }
+  const pct=limit>0 ? Math.min(100, Math.round(100*(used||0)/limit)) : 0;
+  row.appendChild(engEl('b','', fmt(used||0) + ' / ' + fmt(limit) + ' (' + pct + '%)'));
+  return row;
+}
+function engRenderBudget(){
+  const t=engTele||{};
+  const b=t.budget||{};
+  const box=$('engBudgetBars');
+  if(!box) return;
+  box.textContent='';
+  const limits=b.limits||{}, used=b.used||{};
+  if(!Object.keys(limits).length){
+    box.appendChild(engEl('span','small', b.available===false ? (b.reason||'Budget accounting unavailable.') : 'No mission budget loaded.'));
+    $('engBudgetMore').hidden=true;
+    engSet('engBudgetState','—');
+    return;
+  }
+  const fInt=function(v){ return String(Math.round(v)); };
+  const lim=function(dim, key){ return limits[dim]!==undefined ? limits[dim] : limits[key]; };
+  box.appendChild(engBudgetBar('INFERENCE CALLS', used.calls, lim('calls','max_calls'), fInt));
+  box.appendChild(engBudgetBar('INPUT TOKENS', used.input_tokens, lim('input_tokens','max_input_tokens'), engFmtK));
+  box.appendChild(engBudgetBar('OUTPUT TOKENS', used.output_tokens, lim('output_tokens','max_output_tokens'), engFmtK));
+  box.appendChild(engBudgetBar('RUNTIME', used.elapsed_seconds!==undefined ? used.elapsed_seconds : used.seconds, lim('seconds','max_seconds'), function(v){ return Math.round(v/60) + 'm'; }));
+  box.appendChild(engBudgetBar('TOOL RUNS', used.tool_executions, lim('tool_executions','max_tool_executions'), fInt));
+  box.appendChild(engBudgetBar('API SPEND $', used.cost, lim('cost','max_cost'), function(v){ return Number(v).toFixed(2); }));
+  const exhausted=b.exhausted_dimension;
+  engSet('engBudgetState', exhausted ? ('EXHAUSTED: ' + exhausted) : 'within budget');
+  $('engBudgetMore').hidden = !(exhausted && engJobId);
+}
+async function engAuthorizeMore(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const preset=$('engBudgetPreset').value || 'standard';
+    const p=(engBudgetPresets||{})[preset==='custom' ? 'standard' : preset] || {};
+    const extra={};
+    ['max_calls','max_input_tokens','max_output_tokens','max_seconds','max_tool_executions'].forEach(function(k){
+      if(p[k]) extra[k]=p[k];
+    });
+    await engApi('/jobs/' + encodeURIComponent(engJobId) + '/authorize-more', {extra:extra});
+    await engPollOnce(engGen);
+    await engLoadTelemetry();
+  });
+}
+async function engLoadProviders(){
+  try{
+    const j=await engApi('/providers');
+    engProvidersData=j.providers||[];
+    engRenderProviders(j);
+  }catch(e){
+    const box=$('engProviders'); box.textContent='';
+    box.appendChild(engEl('span','small','Providers unavailable: ' + e.message));
+  }
+}
+function engRenderProviders(payload){
+  const box=$('engProviders');
+  box.textContent='';
+  if(payload && payload.available===false){
+    box.appendChild(engEl('span','small','Provider manager unavailable: ' + (payload.error||'unknown')));
+    return;
+  }
+  if(!engProvidersData.length){
+    box.appendChild(engEl('span','small','No providers yet. Add one below.'));
+    return;
+  }
+  engProvidersData.forEach(function(p){
+    const caps=p.capabilities||{};
+    const row=engEl('div','eng-row');
+    const main=engEl('span','', p.name + ' · ' + (p.kind||'') + ' · ' + (p.model||'') +
+      ' · ' + (p.role_hint||'any') + ' · pri ' + engFmt(p.priority) +
+      (p.external ? ' · external' : ' · local') +
+      (p.key_configured ? ' · key set' : (p.key_env ? ' · key missing' : '')));
+    row.appendChild(main);
+    const badge=engEl('b','', caps.tool_calling ? ('tools: ' + caps.tool_calling) : 'tools: unverified');
+    row.appendChild(badge);
+    box.appendChild(row);
+    const ctl=engEl('div','eng-controls');
+    const test=engEl('button','','Test'); test.type='button';
+    test.addEventListener('click', function(){ engTestProvider(p.name); });
+    const up=engEl('button','','Priority −'); up.type='button';
+    up.addEventListener('click', function(){ engProviderPriority(p.name, Math.max(0,(p.priority||0)-10)); });
+    const down=engEl('button','','Priority +'); down.type='button';
+    down.addEventListener('click', function(){ engProviderPriority(p.name, (p.priority||0)+10); });
+    const del=engEl('button','','Delete'); del.type='button';
+    del.addEventListener('click', function(){ engDeleteProvider(p.name); });
+    const sw=engEl('button','','Use for mission'); sw.type='button';
+    sw.addEventListener('click', function(){ engSwitchModel(p.name); });
+    ctl.appendChild(test); ctl.appendChild(up); ctl.appendChild(down); ctl.appendChild(sw); ctl.appendChild(del);
+    box.appendChild(ctl);
+    if(caps.error) box.appendChild(engEl('div','small','last test: ' + caps.error));
+  });
+}
+async function engTestProvider(name){
+  await engAct(async function(){
+    const j=await engApi('/providers/' + encodeURIComponent(name) + '/test', {});
+    const r=j.result||{};
+    engSet('engState', 'provider ' + name + ': ' + (r.error ? (r.error_kind + ' — ' + r.error) :
+      ('ok · tools ' + engFmt(r.tool_calling) + ' · ctx ' + engFmt(r.context_limit))));
+    await engLoadProviders();
+  });
+}
+async function engProviderPriority(name, priority){
+  await engAct(async function(){
+    await engApi('/providers/' + encodeURIComponent(name) + '/priority', {priority:priority});
+    await engLoadProviders();
+  });
+}
+async function engDeleteProvider(name){
+  await engAct(async function(){
+    await engApi('/providers/' + encodeURIComponent(name) + '/delete', {});
+    await engLoadProviders();
+  });
+}
+async function engSwitchModel(name){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a mission first');
+    await engApi('/jobs/' + encodeURIComponent(engJobId) + '/switch-model', {provider:name});
+    engSet('engState', 'model switch queued: ' + name + ' (applies at next call; task state preserved)');
+  });
+}
+async function engSaveProvider(){
+  await engAct(async function(){
+    const name=$('engProvName').value.trim();
+    const base=$('engProvBase').value.trim();
+    const model=$('engProvModel').value.trim();
+    if(!name || !base || !model) throw new Error('Provider name, base URL and model are required');
+    await engApi('/providers', {name:name, kind:$('engProvKind').value,
+      role_hint:$('engProvRole').value, base:base, model:model,
+      key_env:$('engProvKeyEnv').value.trim(), enabled:true});
+    engSet('engState','provider saved: ' + name);
+    await engLoadProviders();
+  });
+}
+async function engManualRun(){
+  const cmd=$('engManualCmd').value.trim();
+  if(!cmd) return;
+  if(!engJobId){ engSet('engManualTerm','Load a mission first — the manual terminal runs in its workspace.'); return; }
+  const term=$('engManualTerm');
+  term.textContent += '\n$ ' + cmd + '\n';
+  try{
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/terminal', {command:cmd});
+    term.textContent += (j.output||'') + '\n[exit ' + engFmt(j.exit_code) + ' · ' + engFmt(j.isolation) + ' · operator]\n';
+  }catch(e){
+    term.textContent += 'error: ' + e.message + '\n';
+  }
+  term.scrollTop=term.scrollHeight;
+  $('engManualCmd').value='';
 }
 function engRenderStrip(){
   const t=engTele||{};
@@ -5534,6 +5960,7 @@ function engBottomTab(name){
     b.setAttribute('aria-pressed', String(b.dataset.engtab===name));
   });
   $('engTerm').hidden = name!=='terminal';
+  $('engManualPane').hidden = name!=='manual';
   $('engArtifacts').hidden = name!=='artifacts';
   $('engTelePane').hidden = name!=='telemetry';
   $('engApprPane').hidden = name!=='approvals';

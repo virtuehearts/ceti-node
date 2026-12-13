@@ -55,14 +55,80 @@ class FakeBridge:
         return [{"id": JOB_ID, "status": "queued", "goal": "audit"}]
 
     def start(self, goal, profile, acceptance_criteria=None,
-              project=None):
+              project=None, budget_preset=None, budgets=None):
         self.calls.append(("start", goal, profile,
-                           acceptance_criteria, project))
+                           acceptance_criteria, project,
+                           budget_preset, budgets))
         if not isinstance(goal, str) or not goal.strip():
             raise ValueError("Goal must contain 1-12000 characters")
         if profile != "local":
             raise ValueError("Unknown operator-configured profile")
+        if budget_preset not in (None, "quick", "standard", "deep",
+                                 "custom"):
+            raise ValueError("budget_preset must be quick, standard, "
+                             "deep, or custom")
         return {"id": JOB_ID, "status": "queued", "worker_active": True}
+
+    def providers_public(self):
+        self.calls.append(("providers_public",))
+        return {"available": True, "providers": [
+            {"name": "local", "kind": "local_llama", "model": "m",
+             "key_configured": False, "priority": 0}]}
+
+    def provider_upsert(self, record):
+        self.calls.append(("provider_upsert", record))
+        if not isinstance(record, dict) or not record.get("name"):
+            raise ValueError("provider record must be an object")
+        return {"provider": {"name": record["name"]}}
+
+    def provider_test(self, name):
+        self.calls.append(("provider_test", name))
+        return {"provider": name, "result": {
+            "tool_calling": "verified", "context_limit": 8192,
+            "error": None, "error_kind": None}}
+
+    def provider_delete(self, name):
+        self.calls.append(("provider_delete", name))
+        return {"deleted": name}
+
+    def provider_priority(self, name, priority):
+        self.calls.append(("provider_priority", name, priority))
+        return {"provider": name, "priority": priority}
+
+    def budget_presets(self):
+        self.calls.append(("budget_presets",))
+        return {"standard": {"max_calls": 60}}
+
+    def authorize_more(self, job_id, extra):
+        self.calls.append(("authorize_more", job_id, extra))
+        return {"job_id": job_id, "authorized": extra}
+
+    def propose_criteria(self, goal, profile_name=None):
+        self.calls.append(("propose_criteria", goal, profile_name))
+        if not isinstance(goal, str) or not goal.strip():
+            raise ValueError("Goal must contain 1-12000 characters")
+        return {"proposals": [
+            {"criterion": "file:artifacts/report.md",
+             "kind": "file", "reason": "report artifact"},
+            {"criterion": "receipt", "kind": "receipt",
+             "reason": "chain verifies"}],
+            "note": "drafts"}
+
+    def manual_terminal(self, job_id, command):
+        self.calls.append(("manual_terminal", job_id, command))
+        if not command:
+            raise ValueError("command must be 1-2000 characters")
+        return {"job_id": job_id, "actor": "operator", "ok": True,
+                "exit_code": 0, "output": "done"}
+
+    def switch_model(self, job_id, provider_name):
+        self.calls.append(("switch_model", job_id, provider_name))
+        return {"job_id": job_id, "provider": provider_name}
+
+    def model_review(self, job_id):
+        self.calls.append(("model_review", job_id))
+        return {"ok": True, "review": "looks sound",
+                "advisory_only": True, "verified": False}
 
     def status(self, jid):
         self.calls.append(("status", jid))
@@ -249,6 +315,83 @@ class EngineeringWebTest(unittest.TestCase):
         status, _ = self._post_json("/api/engineering/jobs",
                                     {"goal": "x", "profile": "nope"})
         self.assertEqual(status, 400)
+
+    def test_create_job_budget_preset_forwarded(self):
+        status, _ = self._post_json("/api/engineering/jobs", {
+            "goal": "fix the tests", "profile": "local",
+            "budget_preset": "deep",
+            "budgets": {"max_calls": 90}})
+        self.assertEqual(status, 200)
+        call = [c for c in self.fake.calls if c[0] == "start"][0]
+        self.assertEqual(call[5], "deep")
+        self.assertEqual(call[6], {"max_calls": 90})
+        status, _ = self._post_json("/api/engineering/jobs", {
+            "goal": "fix the tests", "profile": "local",
+            "budget_preset": "unlimited"})
+        self.assertEqual(status, 400)
+
+    def test_provider_routes(self):
+        status, body = self._get_json("/api/engineering/providers")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["providers"][0]["name"], "local")
+        status, body = self._post_json("/api/engineering/providers", {
+            "name": "ollama", "kind": "ollama",
+            "base": "http://127.0.0.1:11434/v1",
+            "model": "qwen2.5-coder:1.5b"})
+        self.assertEqual(status, 200)
+        status, body = self._post_json(
+            "/api/engineering/providers/ollama/test", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["result"]["tool_calling"], "verified")
+        status, body = self._post_json(
+            "/api/engineering/providers/ollama/priority",
+            {"priority": 5})
+        self.assertEqual(status, 200)
+        status, body = self._post_json(
+            "/api/engineering/providers/ollama/delete", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["deleted"], "ollama")
+
+    def test_budgets_and_inference_routes(self):
+        status, body = self._get_json("/api/engineering/budgets")
+        self.assertEqual(status, 200)
+        self.assertIn("standard", body["presets"])
+        status, body = self._get_json("/api/engineering/inference")
+        self.assertEqual(status, 200)
+        self.assertIn("available", body)
+
+    def test_propose_criteria_route(self):
+        status, body = self._post_json(
+            "/api/engineering/propose-criteria",
+            {"goal": "fix the failing tests and write a report"})
+        self.assertEqual(status, 200)
+        criteria = [p["criterion"] for p in body["proposals"]]
+        self.assertIn("receipt", criteria)
+        status, _ = self._post_json(
+            "/api/engineering/propose-criteria", {"goal": ""})
+        self.assertEqual(status, 400)
+
+    def test_authorize_more_terminal_switch_routes(self):
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/authorize-more" % JOB_ID,
+            {"extra": {"max_calls": 20}})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["authorized"], {"max_calls": 20})
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/terminal" % JOB_ID,
+            {"command": "ls -la"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["actor"], "operator")
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/switch-model" % JOB_ID,
+            {"provider": "reasoner"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["provider"], "reasoner")
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/review" % JOB_ID, {})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["advisory_only"])
+        self.assertFalse(body["verified"])
 
     def test_status_unknown_and_invalid(self):
         status, _ = self._get_json("/api/engineering/jobs/" + "b" * 32)

@@ -603,6 +603,51 @@ class ConsoleBridge:
                 return jid
         return self._create_legacy(goal_text, prof, meta)
 
+    @staticmethod
+    def _validate_budgets(budget_preset, budgets):
+        """Bound operator budget input. Presets come from the
+        runtime when available; explicit budgets are numeric and
+        bounded. Returns (preset_name_or_None, budgets_or_None)."""
+        preset = None
+        if budget_preset is not None:
+            if not isinstance(budget_preset, str) \
+                    or budget_preset not in (
+                        "quick", "standard", "deep", "custom"):
+                raise ValueError(
+                    "budget_preset must be quick, standard, deep, "
+                    "or custom")
+            preset = budget_preset
+        clean = None
+        if budgets is not None:
+            if not isinstance(budgets, dict):
+                raise ValueError("budgets must be an object")
+            clean = {}
+            limits = {
+                "max_calls": 10000, "max_input_tokens": 100000000,
+                "max_output_tokens": 100000000, "max_seconds": 604800,
+                "max_tool_executions": 100000, "max_retries": 50,
+                "max_concurrent_workers": 16,
+            }
+            for key, cap in limits.items():
+                if key in budgets and budgets[key] is not None:
+                    value = budgets[key]
+                    if not isinstance(value, int) \
+                            or isinstance(value, bool) \
+                            or not 1 <= value <= cap:
+                        raise ValueError(
+                            "budgets.%s must be an integer 1-%d"
+                            % (key, cap))
+                    clean[key] = value
+            if budgets.get("max_cost") is not None:
+                value = budgets["max_cost"]
+                if not isinstance(value, (int, float)) \
+                        or isinstance(value, bool) \
+                        or not 0 <= value <= 100000:
+                    raise ValueError(
+                        "budgets.max_cost must be a number 0-100000")
+                clean["max_cost"] = float(value)
+        return preset, clean
+
     def _create_via_runtime(self, prof, meta):
         from .engineering.policy import CapabilityProfile
         capability = CapabilityProfile(
@@ -612,22 +657,45 @@ class ConsoleBridge:
         disclosure = "external_ok" if (
             prof.allow_external and prof.allow_private_data) \
             else "local_only"
-        budgets = {
-            "max_calls": prof.max_calls,
-            "max_output_tokens": prof.max_output * prof.max_calls,
-            "max_cost": prof.max_cost,
-        }
+        preset = meta.get("budget_preset")
+        explicit = meta.get("budgets")
+        if preset or explicit:
+            budgets = {}
+            presets = getattr(self._runtime, "BUDGET_PRESETS", None) \
+                or {}
+            try:
+                from .engineering.runtime import BUDGET_PRESETS
+                presets = BUDGET_PRESETS
+            except Exception:
+                pass
+            if preset and preset != "custom":
+                budgets.update(presets.get(preset) or {})
+            if explicit:
+                budgets.update(explicit)
+            budgets.setdefault("max_cost", prof.max_cost)
+        else:
+            budgets = {
+                "max_calls": prof.max_calls,
+                "max_output_tokens": prof.max_output * prof.max_calls,
+                "max_cost": prof.max_cost,
+            }
         # A git checkout becomes an isolated worktree workspace;
         # anything else starts from an empty workspace (copying a
         # tree into its own subdirectory would recurse).
         project_path = str(self.checkout) if (
             self.checkout / ".git").exists() else None
-        return self._runtime.create_job(
-            meta.get("goal_original") or "",
+        kwargs = dict(
             project_path=project_path,
             criteria=meta.get("acceptance_criteria") or [],
             budgets=budgets, disclosure_policy=disclosure,
             profile=capability, plan_with_provider=False)
+        try:
+            return self._runtime.create_job(
+                meta.get("goal_original") or "",
+                budget_preset=preset, **kwargs)
+        except TypeError:
+            return self._runtime.create_job(
+                meta.get("goal_original") or "", **kwargs)
 
     def _create_legacy(self, goal_text, prof, meta):
         import uuid
@@ -810,7 +878,7 @@ class ConsoleBridge:
     # ---- public job operations -------------------------------------------
 
     def start(self, goal, profile, acceptance_criteria=None,
-              project=None):
+              project=None, budget_preset=None, budgets=None):
         if not isinstance(goal, str) or not goal.strip() \
                 or len(goal) > 12000:
             raise ValueError("Goal must contain 1-12000 characters")
@@ -818,6 +886,8 @@ class ConsoleBridge:
             raise ValueError("Unknown operator-configured profile")
         prof = self.profiles[profile]
         criteria = self._validate_criteria(acceptance_criteria)
+        budget_preset, budgets = self._validate_budgets(
+            budget_preset, budgets)
         if project is not None:
             if not isinstance(project, str) \
                     or not _ID_RE.fullmatch(project):
@@ -834,6 +904,8 @@ class ConsoleBridge:
             "project": project or prof.project,
             "goal_original": goal.strip(),
             "acceptance_criteria": criteria,
+            "budget_preset": budget_preset,
+            "budgets": budgets,
             "created_at": time.time(), "launch_error": None,
         }
         with self._mutex:
@@ -1078,7 +1150,7 @@ class ConsoleBridge:
                 # tool_output events stream real command output to
                 # the TERMINAL tab.
                 result = str(data["output"])
-            events.append({
+            view = {
                 "seq": seq,
                 "time": event.get("time") or event.get("ts")
                 or event.get("created_at"),
@@ -1088,7 +1160,24 @@ class ConsoleBridge:
                                or event.get("tool") or "", 128),
                 "task_id": event.get("task_id") or None,
                 "result": _trunc(result, 2000),
-            })
+            }
+            # Allowlisted structured detail for the conversation
+            # view (provider switches, call metrics). Runtime data
+            # only; no free-form passthrough.
+            detail = {}
+            for key in ("provider", "model", "from", "to", "reason",
+                        "role", "ttft_s", "tokens_per_sec",
+                        "tool_call_source", "exit_code", "ok",
+                        "dimension", "actor", "command",
+                        "tool_calls", "escalation_reason",
+                        "tool_parse_failures"):
+                if key in data and isinstance(
+                        data[key], (str, int, float, bool)):
+                    detail[key] = _trunc(str(data[key]), 200) \
+                        if isinstance(data[key], str) else data[key]
+            if detail:
+                view["data"] = detail
+            events.append(view)
         events.sort(key=lambda e: e["seq"])
         return events
 
@@ -2060,6 +2149,16 @@ class ConsoleBridge:
                     "lease_expires_at": lease.get("expires_at"),
                     "worker_active": active,
                 }
+            last_call = {}
+            if job_id is not None:
+                _found, latest = self._call_any(("latest_usage",), job_id)
+                if isinstance(latest, dict):
+                    for key in ("ttft_s", "tokens_per_sec",
+                                "prompt_per_second", "prompt_ms",
+                                "latency_s", "tool_call_source",
+                                "role", "switched_from"):
+                        if latest.get(key) is not None:
+                            last_call[key] = latest[key]
             return {
                 "job_id": job_id,
                 "status": state,
@@ -2070,6 +2169,303 @@ class ConsoleBridge:
                 "usage": usage,
                 "cost": cost,
                 "heartbeat": heartbeat,
+                "inference": self._inference_telemetry(),
+                "last_call": last_call,
+                "budget": self._budget_telemetry(job_id),
+                "isolation": self._isolation_telemetry(),
+            }
+
+    # ---- live inference / budgets / isolation telemetry ---------------
+
+    def _inference_telemetry(self):
+        """Real inference-service state (chat/embed/ollama + GPU
+        backends). Unmeasured stays None with a reason; health never
+        claims readiness for an offline service."""
+        try:
+            from .engineering import inference as inf
+            health = inf.service_health()
+            llama = inf.detect_llama_server()
+            backends = inf.gpu_backends()
+            return {"available": True, "services": health,
+                    "llama": llama, "backends": backends}
+        except Exception as exc:
+            return {"available": False,
+                    "error": _trunc(str(exc), 200)}
+
+    def _budget_telemetry(self, job_id):
+        if job_id is None:
+            return {"presets": self.budget_presets()}
+        found, result = self._call_any(("budget_status",), job_id)
+        if found and isinstance(result, dict):
+            return result
+        return {"available": False,
+                "reason": "budget accounting unavailable"}
+
+    def _isolation_telemetry(self):
+        try:
+            from .engineering import executor as _exec
+            label = _exec.isolation_label()
+        except Exception:
+            label = None
+        probe = None
+        try:
+            from .engineering import sandbox as _sb
+            probe = _sb.probe_isolation()
+        except Exception:
+            probe = None
+        return {"label": label, "probe": probe}
+
+    def budget_presets(self):
+        try:
+            from .engineering.runtime import BUDGET_PRESETS
+            return {k: dict(v) for k, v in BUDGET_PRESETS.items()}
+        except Exception:
+            return {
+                "quick": {"max_calls": 15, "max_input_tokens": 60000,
+                          "max_output_tokens": 20000,
+                          "max_seconds": 900,
+                          "max_tool_executions": 40, "max_retries": 1,
+                          "max_concurrent_workers": 1},
+                "standard": {"max_calls": 60,
+                             "max_input_tokens": 400000,
+                             "max_output_tokens": 120000,
+                             "max_seconds": 7200,
+                             "max_tool_executions": 200,
+                             "max_retries": 3,
+                             "max_concurrent_workers": 2},
+                "deep": {"max_calls": 250,
+                         "max_input_tokens": 2000000,
+                         "max_output_tokens": 600000,
+                         "max_seconds": 28800,
+                         "max_tool_executions": 1000,
+                         "max_retries": 5,
+                         "max_concurrent_workers": 4},
+            }
+
+    def authorize_more(self, job_id, extra):
+        """Operator authorizes additional budget; counters are
+        never reset, limits only grow."""
+        if not isinstance(extra, dict) or not extra:
+            raise ValueError("extra budget object required")
+        _p, clean = self._validate_budgets(None, extra)
+        if not clean:
+            raise ValueError("no recognized budget dimensions")
+        with self._mutex:
+            self._load_job(job_id)
+            found, result = self._call_any(
+                ("authorize_more",), job_id, clean)
+            if not found:
+                raise RuntimeError(
+                    "budget authorization unavailable in this runtime")
+            return {"job_id": job_id, "authorized": clean,
+                    "budget": self._budget_telemetry(job_id)}
+
+    def model_review(self, job_id):
+        """Advisory model review (VERIFIER supplement). The review
+        can never mark work verified — only the deterministic
+        verifier produces verified_complete."""
+        with self._mutex:
+            self._load_job(job_id)
+            found, result = self._call_any(("model_review",), job_id)
+            if not found:
+                raise RuntimeError(
+                    "model review unavailable in this runtime")
+            return result
+
+    def switch_model(self, job_id, provider_name):
+        """Operator-forced mid-mission model switch. Task state and
+        identity carry over; the switch is recorded by the runtime."""
+        if not isinstance(provider_name, str) \
+                or not _ID_RE.fullmatch(provider_name or ""):
+            raise ValueError("Invalid provider name")
+        with self._mutex:
+            self._load_job(job_id)
+            found, result = self._call_any(
+                ("switch_model",), job_id, provider_name)
+            if not found:
+                raise RuntimeError(
+                    "model switching unavailable in this runtime")
+            return {"job_id": job_id, "provider": provider_name,
+                    "result": result}
+
+    # ---- provider manager ----------------------------------------------
+
+    def _provider_store(self):
+        from .engineering.providers import ProviderStore
+        path = os.path.join(str(self.root), "providers.json")
+        return ProviderStore(path)
+
+    def providers_public(self):
+        try:
+            store = self._provider_store()
+        except Exception as exc:
+            return {"available": False,
+                    "error": _trunc(str(exc), 200), "providers": []}
+        return {"available": True, "providers": store.public_list()}
+
+    def provider_upsert(self, record):
+        if not isinstance(record, dict):
+            raise ValueError("provider record must be an object")
+        store = self._provider_store()
+        saved = store.upsert(record)
+        return {"provider": saved}
+
+    def provider_delete(self, name):
+        if not isinstance(name, str) or not _ID_RE.fullmatch(name or ""):
+            raise ValueError("Invalid provider name")
+        store = self._provider_store()
+        store.delete(name)
+        return {"deleted": name}
+
+    def provider_priority(self, name, priority):
+        if not isinstance(name, str) or not _ID_RE.fullmatch(name or ""):
+            raise ValueError("Invalid provider name")
+        if not isinstance(priority, int) \
+                or isinstance(priority, bool) \
+                or not 0 <= priority <= 10000:
+            raise ValueError("priority must be an integer 0-10000")
+        store = self._provider_store()
+        store.set_priority(name, priority)
+        return {"provider": name, "priority": priority}
+
+    def provider_test(self, name):
+        if not isinstance(name, str) or not _ID_RE.fullmatch(name or ""):
+            raise ValueError("Invalid provider name")
+        store = self._provider_store()
+        result = store.test(name)
+        return {"provider": name, "result": result}
+
+    # ---- acceptance-criteria proposal -----------------------------------
+
+    def propose_criteria(self, goal, profile_name=None):
+        """Deterministic draft acceptance criteria for operator
+        review. Ordinary operators never hand-write verifier
+        syntax; proposals are drafts the operator confirms/edits,
+        and verification still runs the confirmed criteria
+        independently."""
+        if not isinstance(goal, str) or not goal.strip() \
+                or len(goal) > 12000:
+            raise ValueError("Goal must contain 1-12000 characters")
+        text = goal.lower()
+        proposals = []
+        test_cmd = self._detect_test_command()
+        if test_cmd:
+            proposals.append({
+                "criterion": "command:" + test_cmd,
+                "kind": "command",
+                "reason": "project test suite passes "
+                          "(detected in the checkout)"})
+        if any(w in text for w in ("fix", "bug", "failing", "broken",
+                                   "test", "repair", "debug")):
+            if not test_cmd:
+                proposals.append({
+                    "criterion": "command:python3 -m unittest "
+                                 "discover -s tests",
+                    "kind": "command",
+                    "reason": "goal mentions fixing/testing; "
+                              "run the test suite"})
+        if any(w in text for w in ("build", "compile", "image",
+                                   "kernel", "firmware")):
+            proposals.append({
+                "criterion": "file:artifacts/build-manifest.json",
+                "kind": "file",
+                "reason": "build work should leave a manifest "
+                          "artifact"})
+        if any(w in text for w in ("tablet", "android", "adb",
+                                   "hipstreet")):
+            proposals.append({
+                "criterion": "capability:adb",
+                "kind": "capability",
+                "reason": "tablet work needs ADB available"})
+            proposals.append({
+                "criterion": "file:artifacts/tablet-detection.json",
+                "kind": "file",
+                "reason": "device detection recorded as evidence"})
+        if any(w in text for w in ("report", "audit", "research",
+                                   "investigate", "analyze",
+                                   "analyse")):
+            proposals.append({
+                "criterion": "contains:artifacts/report.md:## ",
+                "kind": "contains",
+                "reason": "report artifact with structured sections"})
+        proposals.append({
+            "criterion": "file:artifacts/report.md",
+            "kind": "file",
+            "reason": "mission produces a written report artifact"})
+        proposals.append({
+            "criterion": "receipt",
+            "kind": "receipt",
+            "reason": "REGULA receipt chain verifies for the mission"})
+        seen = set()
+        unique = []
+        for item in proposals:
+            if item["criterion"] in seen:
+                continue
+            seen.add(item["criterion"])
+            unique.append(item)
+        return {"proposals": unique,
+                "note": "Drafts for operator review. Verification "
+                        "runs the confirmed criteria independently; "
+                        "model prose is never proof."}
+
+    def _detect_test_command(self):
+        root = self.checkout
+        try:
+            if (root / "tests").is_dir():
+                return "python3 -m unittest discover -s tests"
+            if (root / "package.json").is_file():
+                return "npm test"
+            if (root / "Cargo.toml").is_file():
+                return "cargo test"
+            if (root / "go.mod").is_file():
+                return "go test ./..."
+            makefile = root / "Makefile"
+            if makefile.is_file() and "test:" in makefile.read_text(
+                    errors="ignore"):
+                return "make test"
+        except Exception:
+            return None
+        return None
+
+    # ---- manual (operator) terminal --------------------------------------
+
+    def manual_terminal(self, job_id, command):
+        """Operator-run command in the job workspace. This is the
+        MANUAL terminal: the operator's own action, confined to
+        the workspace with the same executor controls, recorded
+        as an operator event — never an AI tool call."""
+        if not isinstance(command, str) or not command.strip() \
+                or len(command) > 2000:
+            raise ValueError("command must be 1-2000 characters")
+        with self._mutex:
+            job = self._load_job(job_id)
+            workspace = job.get("workspace") or str(
+                self._job_dir(job_id) / "workspace")
+            if not os.path.isdir(workspace):
+                raise ValueError("job workspace not available")
+            from .engineering import executor as _exec
+            kind = "powershell" if os.name == "nt" else "bash"
+            argv = _exec.shell_argv(command.strip(), kind)
+            if not argv:
+                raise RuntimeError(
+                    "no %s shell available on this host" % kind)
+            result = _exec.run_argv(
+                argv, cwd=workspace, timeout=60, max_output=20000,
+                allow_network=False)
+            output = ((result.get("stdout") or "")
+                      + (result.get("stderr") or ""))[:20000]
+            self._call_any(("add_event",), job_id, "manual_terminal", {
+                "command": command.strip()[:500],
+                "exit_code": result.get("exit_code"),
+                "actor": "operator"})
+            return {
+                "job_id": job_id, "actor": "operator",
+                "command": command.strip(),
+                "ok": bool(result.get("ok")),
+                "exit_code": result.get("exit_code"),
+                "output": output,
+                "isolation": result.get("isolation"),
+                "timed_out": bool(result.get("timed_out")),
             }
 
     def profiles_public(self):

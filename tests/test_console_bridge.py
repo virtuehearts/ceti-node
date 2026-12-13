@@ -545,6 +545,68 @@ class ConsoleBridgeTests(unittest.TestCase):
         verified = bridge.verify(j["id"])
         self.assertEqual(verified["status"], "unknown")
 
+    # ---- Phase A.1: budgets, criteria, terminal, telemetry --------
+
+    def test_budget_validation(self):
+        with self.assertRaises(ValueError):
+            self.bridge.start("audit", "local",
+                              budget_preset="unlimited")
+        with self.assertRaises(ValueError):
+            self.bridge.start("audit", "local",
+                              budgets={"max_calls": -1})
+        with self.assertRaises(ValueError):
+            self.bridge.start("audit", "local",
+                              budgets={"max_cost": "lots"})
+        preset, clean = self.bridge._validate_budgets(
+            "deep", {"max_calls": 90})
+        self.assertEqual(preset, "deep")
+        self.assertEqual(clean, {"max_calls": 90})
+
+    def test_budget_presets_shape(self):
+        presets = self.bridge.budget_presets()
+        for name in ("quick", "standard", "deep"):
+            self.assertIn(name, presets)
+            self.assertGreater(presets[name]["max_calls"], 0)
+
+    def test_propose_criteria(self):
+        out = self.bridge.propose_criteria(
+            "Fix the failing tests and write a report")
+        criteria = [p["criterion"] for p in out["proposals"]]
+        self.assertIn("receipt", criteria)
+        self.assertIn("file:artifacts/report.md", criteria)
+        self.assertTrue(any(c.startswith("command:")
+                            for c in criteria))
+        out = self.bridge.propose_criteria(
+            "Detect the Hipstreet tablet over ADB")
+        criteria = [p["criterion"] for p in out["proposals"]]
+        self.assertIn("capability:adb", criteria)
+        with self.assertRaises(ValueError):
+            self.bridge.propose_criteria("")
+
+    def test_manual_terminal_confined(self):
+        # manual_terminal runs a REAL sandboxed command through the
+        # executor, so only the job launch is mocked.
+        with patch("hub.console_bridge.subprocess.Popen") as popen:
+            popen.return_value.poll.return_value = 0
+            j = self.bridge.start("audit", "local")
+        out = self.bridge.manual_terminal(j["id"], "echo hello-manual")
+        self.assertEqual(out["actor"], "operator")
+        self.assertEqual(out["exit_code"], 0)
+        self.assertIn("hello-manual", out["output"])
+        with self.assertRaises(ValueError):
+            self.bridge.manual_terminal(j["id"], "")
+
+    def test_telemetry_phase_a1_shape(self):
+        tele = self.bridge.telemetry(None)
+        self.assertIn("inference", tele)
+        self.assertIn("budget", tele)
+        self.assertIn("isolation", tele)
+        self.assertIn("last_call", tele)
+        self.assertIn("presets", tele["budget"])
+        # Inference state is honest: a dict with availability, never
+        # a fabricated "ready" for offline services.
+        self.assertIn("available", tele["inference"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3030,6 +3030,16 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "engineering", "schedules"]:
                 self._send_json(bridge.list_schedules())
                 return
+            if parts == ["api", "engineering", "providers"]:
+                self._send_json(bridge.providers_public())
+                return
+            if parts == ["api", "engineering", "budgets"]:
+                self._send_json({"presets": bridge.budget_presets()})
+                return
+            if parts == ["api", "engineering", "inference"]:
+                self._send_json(bridge.telemetry(None).get(
+                    "inference") or {"available": False})
+                return
             if len(parts) >= 4 and parts[2] == "jobs":
                 jid = parts[3]
                 if len(parts) == 4:
@@ -3086,8 +3096,48 @@ class Handler(BaseHTTPRequestHandler):
                 status = bridge.start(
                     body.get("goal"), body.get("profile") or "local",
                     acceptance_criteria=body.get("acceptance_criteria"),
-                    project=body.get("project"))
+                    project=body.get("project"),
+                    budget_preset=body.get("budget_preset"),
+                    budgets=body.get("budgets"))
                 self._send_json(status)
+                return
+            if parts == ["api", "engineering", "providers"]:
+                # Provider records carry key_env NAMES only; the
+                # store rejects raw key material.
+                self._send_json(bridge.provider_upsert(body))
+                return
+            if len(parts) == 5 and parts[2] == "providers" \
+                    and parts[4] in ("test", "delete", "priority"):
+                if parts[4] == "test":
+                    self._send_json(bridge.provider_test(parts[3]))
+                elif parts[4] == "delete":
+                    self._send_json(bridge.provider_delete(parts[3]))
+                else:
+                    self._send_json(bridge.provider_priority(
+                        parts[3], body.get("priority")))
+                return
+            if parts == ["api", "engineering", "propose-criteria"]:
+                self._send_json(bridge.propose_criteria(
+                    body.get("goal"), body.get("profile")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "authorize-more":
+                self._send_json(bridge.authorize_more(
+                    parts[3], body.get("extra") or {}))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "terminal":
+                self._send_json(bridge.manual_terminal(
+                    parts[3], body.get("command")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "switch-model":
+                self._send_json(bridge.switch_model(
+                    parts[3], body.get("provider")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "review":
+                self._send_json(bridge.model_review(parts[3]))
                 return
             if len(parts) == 5 and parts[2] == "jobs" \
                     and parts[4] in ("resume", "pause", "cancel"):
