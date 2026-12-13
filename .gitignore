@@ -16,3 +16,6 @@ tts/data/output/*
 # Live-benchmark run workspaces + logs are evidence scratch, not source.
 benchmarks/live-coding/results/runs/
 benchmarks/live-coding/results/*.log
+
+# Tablet audit dry-run output is generated evidence scratch.
+audit-output/
