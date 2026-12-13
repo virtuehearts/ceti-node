@@ -532,11 +532,24 @@ passes with its assertions unchanged.
 ### Test counts
 
 Baseline history preserved: 333 original → 457 (Phase A) → 488
-(capability phase) → **634 after Phase A.1** (full
-`unittest discover`, 430 s): **OK, 1 skipped, 0 failures**. The
-one pre-existing failure (TTS bundle, above) is fixed; the skip
-is the Windows-only TTS.bat test. Live-model results are
-recorded separately from mocked tests in §7–§8.
+(capability phase) → **679 after Phase A.1** (full
+`unittest discover`, 98.8 s, QEMU integration tests included):
+**OK, 1 skipped, 0 failures**. Tablet suite: 35 OK. The one
+pre-existing failure (TTS bundle, above) is fixed; the skip is
+the Windows-only TTS.bat test. Live-model results are recorded
+separately from mocked tests in §7–§8.
+
+### Runtime resource consumption
+
+Measured separately from model inference (benchmark sampler,
+2 s cadence): CETI runtime (benchmark harness process) peak
+RSS **24–31 MB** across runs; llama-server peak RSS 1,309 MB
+(Qwen3.5-0.8B) and 3,057 MB (Qwen2.5-Coder-3B) — model
+weights + KV dominate, the CETI runtime itself is tens of MB.
+Hub process RSS measured live during the screenshot pass (see
+final report). VRAM: unavailable on this CPU-only sandbox;
+on the RTX 3060 workstation measure with `nvidia-smi`
+(runbook §8).
 
 ### Architecture + runbooks
 
