@@ -157,21 +157,126 @@ def defect_verdicts(per_test):
     return out
 
 
+def run_one(label, profiles, allow_escalation, run_root, budgets=None,
+            disclosure_policy="local_only", model_meta=None,
+            sampler_pids=(), context_capacity=None):
+    """Run the benchmark task once against ``profiles``.
+
+    Shared by the local modes below and by
+    scripts/benchmark_live.py (local GPU / OpenRouter / AMD /
+    NVIDIA). Same objective, criteria, hash-pinned held-out
+    tests, and independent verification for every provider.
+    Returns the result dict.
+    """
+    from hub.engineering import policy as _policy
+    from hub.engineering import router as _router
+    from hub.engineering import runtime as _runtime
+    from hub.engineering import store as _store
+
+    os.makedirs(RESULTS, exist_ok=True)
+    before_hashes = test_hashes()
+    store = _store.Store(run_root)
+    router = _router.Router(profiles=profiles, store=store)
+    cap_profile = _policy.CapabilityProfile(
+        allow_escalation=allow_escalation)
+    rt = _runtime.Runtime(store, data_dir=os.path.join(run_root, "regula"),
+                          provider=router, profile=cap_profile)
+
+    job_id = rt.create_job(OBJECTIVE, project_path=APP,
+                           criteria=CRITERIA,
+                           budgets=dict(budgets or BUDGETS),
+                           disclosure_policy=disclosure_policy,
+                           profile=cap_profile, plan_with_provider=True)
+    job = store.get_job(job_id)
+    workspace = job["workspace"]
+    print("job:", job_id, "workspace:", workspace, flush=True)
+
+    sampler = PeakSampler([os.getpid()] + list(sampler_pids))
+    sampler.start()
+    started = time.time()
+    job = rt.run_job(job_id)
+    wall = time.time() - started
+    sampler.stop_flag = True
+    sampler.join(timeout=5)
+
+    job = store.get_job(job_id)
+    usage = store.usage_totals(job_id)
+    journal = store.journal_list(job_id)
+    tool_calls = len(journal)
+    exit_codes = [r.get("exit_status") for r in journal]
+    from hub.engineering import receipts as _receipts
+    receipt_check = _receipts.verify_all(
+        store, os.path.join(run_root, "regula"), job_id)
+    switches = [
+        {"from": (e.get("data") or {}).get("from"),
+         "to": (e.get("data") or {}).get("to"),
+         "model": (e.get("data") or {}).get("model"),
+         "role": (e.get("data") or {}).get("role"),
+         "reason": (e.get("data") or {}).get("reason"),
+         "escalation_reason": (e.get("data") or {}).get(
+             "escalation_reason")}
+        for e in store.list_events(job_id)
+        if e.get("kind") == "model_switch"]
+
+    after_hashes = test_hashes()
+    tests_unchanged = before_hashes == after_hashes
+    held_exit, per_test, held_tail = run_heldout(workspace)
+    verdicts = defect_verdicts(per_test)
+    held_passed = sum(1 for v in per_test.values() if v == "ok")
+    held_total = len(per_test)
+    defects_fixed = sum(1 for k, v in verdicts.items()
+                        if k != "regressions" and v == "fixed")
+
+    result = {
+        "mode": label,
+        "job_id": job_id,
+        "job_status": job["status"],
+        "models": model_meta or {},
+        "context_capacity": context_capacity,
+        "wall_seconds": round(wall, 1),
+        "inference_calls": job.get("calls"),
+        "tool_calls": tool_calls,
+        "usage": usage,
+        "cost_usd": usage.get("cost"),
+        "exit_codes": exit_codes,
+        "peak_rss_mb": {str(k): v for k, v in sampler.peak.items()},
+        "vram": "unavailable (CPU-only sandbox)",
+        "receipts": receipt_check,
+        "switches": switches,
+        "tests_unchanged": tests_unchanged,
+        "heldout_exit_code": held_exit,
+        "heldout_passed": held_passed,
+        "heldout_total": held_total,
+        "defects": verdicts,
+        "defects_fixed": defects_fixed,
+        "per_test": per_test,
+        "verified": bool(tests_unchanged and held_exit == 0
+                         and job["status"] == "verified_complete"),
+    }
+    return result
+
+
+def _local_context_capacity(mode):
+    try:
+        import urllib.request
+        port = MODELS["worker" if mode != "reasoner" else "reasoner"]["port"]
+        with urllib.request.urlopen("http://127.0.0.1:%d/props" % port,
+                                    timeout=5) as r:
+            props = json.load(r)
+        return (props.get("default_generation_settings") or {}).get("n_ctx")
+    except Exception:
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["worker", "reasoner", "switch"],
                     required=True)
     ap.add_argument("--root", default=os.path.join(RESULTS, "runs"))
     args = ap.parse_args()
-    os.makedirs(RESULTS, exist_ok=True)
     os.makedirs(args.root, exist_ok=True)
 
-    from hub.engineering import policy as _policy
     from hub.engineering import router as _router
-    from hub.engineering import runtime as _runtime
-    from hub.engineering import store as _store
-
-    before_hashes = test_hashes()
 
     def profile(key, role, priority):
         m = MODELS[key]
@@ -195,85 +300,15 @@ def main():
         allow_escalation = True
 
     run_root = os.path.join(args.root, "%s-%d" % (args.mode, int(time.time())))
-    store = _store.Store(run_root)
-    router = _router.Router(profiles=profiles, store=store)
-    cap_profile = _policy.CapabilityProfile(
-        allow_escalation=allow_escalation)
-    rt = _runtime.Runtime(store, data_dir=os.path.join(run_root, "regula"),
-                          provider=router, profile=cap_profile)
-
-    job_id = rt.create_job(OBJECTIVE, project_path=APP,
-                           criteria=CRITERIA, budgets=dict(BUDGETS),
-                           disclosure_policy="local_only",
-                           profile=cap_profile, plan_with_provider=True)
-    job = store.get_job(job_id)
-    workspace = job["workspace"]
-    print("job:", job_id, "workspace:", workspace, flush=True)
-
-    pids = [os.getpid()] + [server_pid(m["port"]) for m in MODELS.values()]
-    sampler = PeakSampler(pids)
-    sampler.start()
-    started = time.time()
-    job = rt.run_job(job_id)
-    wall = time.time() - started
-    sampler.stop_flag = True
-    sampler.join(timeout=5)
-
-    job = store.get_job(job_id)
-    usage = store.usage_totals(job_id)
-    journal = store.journal_list(job_id)
-    tool_calls = len(journal)
-    exit_codes = [r.get("exit_status") for r in journal]
-    from hub.engineering import receipts as _receipts
-    receipt_check = _receipts.verify_all(
-        store, os.path.join(run_root, "regula"), job_id)
-
-    after_hashes = test_hashes()
-    tests_unchanged = before_hashes == after_hashes
-    held_exit, per_test, held_tail = run_heldout(workspace)
-    verdicts = defect_verdicts(per_test)
-    held_passed = sum(1 for v in per_test.values() if v == "ok")
-    held_total = len(per_test)
-
-    # context capacity from /props
-    n_ctx = None
-    try:
-        import urllib.request
-        port = MODELS["worker" if args.mode != "reasoner" else "reasoner"]["port"]
-        with urllib.request.urlopen("http://127.0.0.1:%d/props" % port,
-                                    timeout=5) as r:
-            props = json.load(r)
-        n_ctx = (props.get("default_generation_settings") or {}).get("n_ctx")
-    except Exception:
-        pass
-
-    result = {
-        "mode": args.mode,
-        "job_id": job_id,
-        "job_status": job["status"],
-        "models": {k: MODELS[k] for k in
-                   (["worker", "reasoner"] if args.mode == "switch"
-                    else [args.mode])},
-        "context_capacity": n_ctx,
-        "wall_seconds": round(wall, 1),
-        "inference_calls": job.get("calls"),
-        "tool_calls": tool_calls,
-        "usage": usage,
-        "exit_codes": exit_codes,
-        "peak_rss_mb": {str(k): v for k, v in sampler.peak.items()},
-        "vram": "unavailable (CPU-only sandbox)",
-        "receipts": receipt_check,
-        "tests_unchanged": tests_unchanged,
-        "heldout_exit_code": held_exit,
-        "heldout_passed": held_passed,
-        "heldout_total": held_total,
-        "defects": verdicts,
-        "per_test": per_test,
-        "verified": bool(tests_unchanged and held_exit == 0
-                         and job["status"] == "verified_complete"),
-    }
-    out_path = os.path.join(
-        RESULTS, "%s-%d.json" % (args.mode, int(started)))
+    started = int(time.time())
+    result = run_one(
+        args.mode, profiles, allow_escalation, run_root,
+        model_meta={k: MODELS[k] for k in
+                    (["worker", "reasoner"] if args.mode == "switch"
+                     else [args.mode])},
+        sampler_pids=[server_pid(m["port"]) for m in MODELS.values()],
+        context_capacity=_local_context_capacity(args.mode))
+    out_path = os.path.join(RESULTS, "%s-%d.json" % (args.mode, started))
     with open(out_path, "w") as f:
         json.dump(result, f, indent=2, default=str)
     print(json.dumps(result, indent=2, default=str)[:6000])
