@@ -764,6 +764,154 @@ for task-relevance gating; changing it mid-comparison
 would break 3B/Gemma comparability, so it is recorded as
 a finding, not changed here.
 
+### 4. Conversational layer: jobs queue, job chat, interrupt, clarification
+
+Jero (2026-12-13 14:30): the console becomes interactive like
+Antigravity/Muse — talk to it about the work while it
+works — and "we can keep this automated thing as a jobs
+queue". Built on the existing mission system; no new
+scheduler, no competing stack.
+
+**Jobs queue (explicit).** The left panel is now a grouped
+jobs queue — Running / Waiting on you (approvals +
+clarification) / Queued with FIFO positions (#1, #2…) / Held
+(paused, cancelling, worker-exited, launch errors) /
+Completed — click any row to attach (watch, steer, chat).
+Submitting while a worker runs queues the mission
+(submit-and-forget) instead of the old 409. Dispatch is
+opportunistic: the bridge launches the next queued job when
+it observes a free slot on its own activity (start, resume,
+pause, cancel, status, list, interrupt, clarify-answer) —
+there is no daemon, so a queued job starts on the next
+bridge call after the slot frees, which in the console is
+within one poll cycle. Jobs whose worker died
+(`worker_exited`) or whose launch failed are skipped by
+dispatch; Resume is the explicit retry. Dead workers are
+tracked per bridge process, so a crashed worker is never
+misread as an external runner from a fresh lease.
+
+**Job chat (grounded, cited).** A "Talk to this job" pane
+under the session stream: quick prompts ("Why this
+approach?", "What failed?", "What's left?", "Explain the
+latest diff") plus free text. Answers are built from an
+evidence pack assembled from the job's real store state —
+job/budget state, acceptance criteria, task graph,
+verification records, recent events, worktree diff, tool
+journal, REGULA receipts, pending approvals, errors, and
+targeted code excerpts — tagged [E1]…[En]. The REASONER
+role (existing router, local-first) must cite those tags or
+answer with the exact sentence "The job state doesn't answer
+that."; invented tags are dropped and counted, never shown.
+Citation chips render with real labels ("[E3] Task: Detect
+host environment (verified_complete)") and click through to
+the file or task. Q&A counts against the job's call/token
+budgets (budget gate before the call, usage recorded after).
+On provider failure, privacy block, or budget exhaustion the
+answer is a deterministic summary of recorded state,
+labelled as such — never a confabulation dressed as the
+model. Report prose is included in evidence only as a
+labelled claim, not as fact.
+
+**Chat steering (confirmation gate).** Steering intents in
+chat ("stop and write the tests first", "steer: …") are
+extracted deterministically and shown back as a proposed
+steering card — nothing changes until the operator clicks
+Confirm (applies at the next step boundary) or Interrupt &
+apply. Confirmation writes a `chat_steering` REGULA receipt.
+A confirmed steering message is only a steering message:
+every tool call it inspires still passes policy and the
+approval gate (tested: confirmed steering + `fetch_url`
+still parks at `waiting_approval`). Questions are not
+steering ("why did you use X?" is answered, not obeyed),
+and pure-steering messages get a deterministic acknowledgement
+with no model call and no budget spent.
+
+**Mid-step interrupt.** Interrupt (button, or Interrupt &
+apply on a proposal) stops the in-flight step and pauses the
+job with an optional redirect, which lands as steering for
+the resume. It rides the crash-recovery rails: the tool
+journal marks the in-flight call `interrupted` (outcome
+unknown), the pending tool group is persisted for
+re-authorization on resume, non-idempotent interrupted tools
+are never replayed (the model is told the outcome is
+unknown), an in-flight provider turn is discarded without
+burning a retry, and budgets/receipts stay consistent — the
+interrupt itself is receipted (`operator_interrupt`).
+Through the bridge, interrupt terminates the worker process
+and settles immediately; in-process runs settle at the next
+task/step boundary, post-provider-call, or tool-cancel check.
+Interrupting a queued job pauses it so dispatch cannot
+relaunch it. A deterministic pre-step cannot be interrupted
+mid-step; it settles at the task boundary.
+
+**Clarification questions.** When a mission's scope is
+ambiguous (deterministic rules: vague improvement verbs with
+no named target, very short objective, no acceptance
+criteria and no concrete deliverable), the job is held in
+`waiting_clarification` before planning and the planner asks
+up to 3 questions (REASONER role; template fallback when the
+provider is unavailable). Answers amend the objective under
+"Operator clarifications" and merge into acceptance criteria
+only when written in explicit criterion syntax
+(`file:…`, `contains:…`, …) — prose answers inform the plan
+but never silently become pass/fail checks. "Just proceed"
+always works; precise goals are never held. Clarification is
+on by default in the console (checkbox), off for schedules
+and delegation.
+
+**Tests.** `tests/test_engineering_conversation.py` (22
+tests): chat answers cite real store records and count
+budget; invented citations dropped; provider-failure and
+budget-exhausted fallbacks labelled; steering gate
+(unconfirmed/dismissed changes nothing, confirmed reaches
+model context at the boundary); chat cannot bypass an
+approval gate; interrupt integrity mid-tool and
+mid-provider-call (journal `interrupted`, receipts verify,
+retries unburned, resume completes, redirect applied);
+interrupt of a queued job; clarification fold-in, skip,
+precise-goal bypass, template fallback; bridge round-trips.
+Bridge/web suites updated for the queue contract and new
+routes (cross-origin POSTs still denied). Full repo suite:
+**712 OK (skipped=1)**. One real test-infrastructure bug
+found and fixed on the way: raw `MagicMock` Popen in bridge
+tests poisoned the executor's sandbox-probe cache
+(`hub.console_bridge.subprocess` is the subprocess module),
+misrouting `manual_terminal` into the QEMU guest whenever it
+ran after `test_approvals_roundtrip`; all Popen mocks now
+delegate non-worker spawns to the real Popen.
+
+**Browser evidence** (Chromium 1440×900,
+`scripts/capture_conversation_shots.py` +
+`capture_clarify_finish.py`): `11-jobs-queue` (running +
+queued #1), `12-job-chat` (chat about the running mission,
+labelled citations), `13a-steering-proposal`,
+`13-interrupt-redirect` (paused; queued mission dispatched
+into the freed slot), `14-clarification` (hold with answers
+typed), `14b-clarification-launched`. 14/14 capture checks
+pass across the two scripts. Two UI races were found by the
+capture and fixed: control buttons now disable synchronously
+when an action starts (a click during an in-flight action
+silently no-opped), and the clarification card no longer
+rebuilds on every poll render (typed answers were wiped
+every few seconds). **Provider honesty:** the box's model
+slot was busy with the LoRA/tool-usage tracks during capture,
+so the screenshots ran against a deterministic scripted
+provider (`scripts/scripted_provider_shim.py`, 10 s/call so
+missions stay observable mid-flight) — the UI, queue, chat
+grounding, interrupt, and clarification paths are the real
+ones; the model's words are scripted. Chat quality with the
+local 3B as REASONER (vs a cloud REASONER) is therefore
+unmeasured in-browser; the grounding/citation/budget
+mechanics are model-independent and unit-tested. Q&A token
+cost counts against job budgets, so heavy chatting on a
+tight mission budget trades against execution calls.
+
+Checkpoints: `aa89075` (core), `43bfabb` (bridge+routes),
+`cda43cf` (UI), `41a3966` (tests+tooling), `c2504df`
+(evidence + UI races), `fd86e3f` (probe-mock fix). A fresh
+page load is needed to see the console changes. Merge to
+main still awaits Jero's separate word.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the
