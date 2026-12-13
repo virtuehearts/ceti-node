@@ -683,6 +683,87 @@ default, and the NIC-guarded network bring-up; integration
 tests compile+run C and build a cmake project in-guest
 and assert network-off fetch denial.
 
+### 3. Tool-usage test suite for small local models
+
+Jero: simple graduated tests of tool usage for the local
+3B (Gemma comparison allowed). Phase A.1 showed the 3B at
+0/6 on a hard multi-defect task; this suite finds the
+boundary between "cannot use tools" and "cannot do hard
+tasks" with tasks a competent tool user passes trivially.
+
+**Suite built** (`benchmarks/tool-usage/`, entry point
+`run_tool_usage.py --model <gguf> --label <name>`, stable
+for the LoRA track's base-vs-LoRA eval): 12 tasks — level 1
+(list-files, read-value, write-file, edit-line,
+search-string, run-python, shell-command, distractor) and
+level 2 (git-status, fix-one-defect, find-and-fix,
+script-from-spec). Each task: objective, CETI criteria,
+workspace setup, an independent deterministic verifier,
+hash-pinned held-out tests where applicable, expected
+first/key tools. Budgets per task: 12 calls, 150k input
+tokens (capability-relevant limits identical across
+models; wall/transport budgets raised for CPU-sandbox
+latency, recorded in results). Per task the runner records
+tool sequence, failed/malformed tool calls, loop
+corrections, first-tool correctness, tokens, wall time,
+receipt verification; the summary reports pass rate by
+level, tool-reliability rates, and the difficulty cliff
+(first failing task in ladder order). Self-checks
+(`tests/test_tool_usage_tasks.py`, 3 tests): every
+verifier rejects the untouched workspace and accepts a
+programmatic solution; held-out tests fail on broken code
+and pass on fixed code. A stale-bytecode flake in those
+checks (same-size edit inside one mtime second leaves a
+valid-looking .pyc) was found and fixed by purging
+`__pycache__` + `PYTHONDONTWRITEBYTECODE=1` in all
+verifier/held-out runners — the same fix protects model
+runs from false held-out failures after same-size edits.
+
+**Gemma template finding (adapter coverage):** Gemma 3 4B
+(Q4_K_M, hash-verified) cannot do tool calls through
+llama.cpp with its stock GGUF template: the template's
+`raise_exception` alternation check breaks llama.cpp's
+automatic tool-parser generation (HTTP 400 on every
+tool-bearing request), and Gemma's native Python-style
+`tool_code` calls then fail the generated PEG parser
+(HTTP 500; the model's emitted call was correct —
+`read_file(path="notes.txt")` — llama.cpp's parser modes
+are JSON-based). The suite ships a tool-capable Gemma
+template (`gemma3-tool-template.jinja`: Gemma turn tokens,
+JSON `<tool_call>` shape) passed via the runner's new
+`--server-args` option (recorded in results); with it,
+Gemma returns structured tool calls and completes the
+tool-result turn correctly (direct probe verified).
+
+**Gemma leg — partial (box contention):** t01 list-files
+**FAIL** (1247 s, 3 calls, 7,532 tokens in): Gemma's first
+worker turn emitted seven `install_capability` calls
+(adb, arm_cross_gcc, venv, … — it fixated on provisioning
+every missing capability from the host-detection context
+instead of listing files), then requested an
+approval-gated host install and parked at
+`waiting_approval`. Tool-call mechanics were flawless
+(structured calls, 0 parse failures, 0 loops); tool
+*selection* was the failure — 5/7 calls errored
+(approval-gated installs), first-tool incorrect, key
+tools absent. Difficulty cliff so far: **t01** (the first
+ladder rung). The remaining 11 tasks are pending a quiet
+box: a sandbox reboot killed the first leg run after t01
+(results JSON survived), and the resumed run was stopped
+when load hit 8.5 (NetBSD build + LoRA-track data
+generation + model server on 1.5 CPUs; probe timed out,
+planner crawling — timeouts would measure the box, not
+the model). The 3B leg runs with the LoRA track
+(base-vs-LoRA on this suite); its numbers land there.
+WORKER-role reading so far: Gemma 3 4B as-is is not a
+viable WORKER under the current worker prompt — not for
+format reasons (structured calls work with the template)
+but for judgment: it provisions instead of working. The
+capability context in the worker prompt is a candidate
+for task-relevance gating; changing it mid-comparison
+would break 3B/Gemma comparability, so it is recorded as
+a finding, not changed here.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the

@@ -17,6 +17,9 @@ tts/data/output/*
 benchmarks/live-coding/results/runs/
 benchmarks/live-coding/results/crash-[0-9]*/
 benchmarks/live-coding/results/*.log
+# Tool-usage suite run workspaces + logs likewise (results JSON stays).
+benchmarks/tool-usage/results/runs/
+benchmarks/tool-usage/results/*.log
 
 # Tablet audit dry-run output is generated evidence scratch.
 audit-output/
