@@ -515,6 +515,41 @@ class ContextOverflowRecoveryTests(unittest.TestCase):
         self.assertIn("context_overflow", kinds)
         self.assertIn("context_compacted", kinds)
 
+    def test_provider_config_error_fails_fast_without_burning_retries(self):
+        # Found by the Deliverable-B cloud validation: OpenRouter
+        # answered HTTP 404 "No endpoints found that support tool
+        # use" for the configured model; the runtime retried the
+        # unhealable configuration error until the retry budget
+        # exhausted. Configuration statuses now fail fast.
+        def transport(profile, payload):
+            if "tools" not in payload:
+                return {"choices": [{"message": {"content": "no plan"}}],
+                        "usage": {"prompt_tokens": 1,
+                                  "completion_tokens": 1,
+                                  "total_tokens": 2}}
+            raise ProviderError(
+                "provider HTTP 404: No endpoints found that "
+                "support tool use", status=404)
+
+        worker = local_worker()
+        router = Router([worker], transport=transport, store=self.store)
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=router,
+                          profile=policy.CapabilityProfile(
+                              allow_escalation=True))
+        job_id = runtime.create_job(
+            "write out.txt",
+            criteria=[{"type": "file_contains", "path": "out.txt",
+                       "text": "done"}],
+            budgets={"max_retries": 3})
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("provider configuration error", job["error"])
+        status = self.store.budget_status(job_id)
+        self.assertEqual(status["used"]["retries"], 0)
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("provider_config_error", kinds)
+
 
 class ModelReviewTests(unittest.TestCase):
     def setUp(self):

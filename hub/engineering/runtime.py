@@ -1340,6 +1340,26 @@ class Runtime:
                     job_id, "provider_error",
                     _policy.redact_text(str(e))[:300] or type(e).__name__,
                     task_id=task_id)
+                if getattr(e, "status", None) in (400, 401, 403, 404) \
+                        and not _is_context_overflow(str(e)):
+                    # Configuration-class provider failure (bad
+                    # model id, no tool-capable endpoint, auth):
+                    # retrying cannot heal it and only burns the
+                    # retry budget. Fail fast with the provider's
+                    # own error so the operator can fix the
+                    # profile. 429/5xx/network stay retryable, and
+                    # context-overflow 400s keep the compaction
+                    # recovery below.
+                    self.store.add_event(
+                        job_id, "provider_config_error",
+                        "HTTP %s: %s" % (e.status, str(e)[:300]),
+                        task_id=task_id)
+                    self.store.set_status(
+                        job_id, "failed",
+                        error="provider configuration error: %s"
+                              % str(e)[:300])
+                    self.store.update_task(task_id, status="failed")
+                    return {"status": "failed", "messages": messages}
                 if _is_context_overflow(str(e)):
                     # The server rejected the prompt as too large.
                     # Retrying the same oversized context only

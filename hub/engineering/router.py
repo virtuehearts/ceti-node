@@ -71,7 +71,13 @@ class PrivacyBlocked(Exception):
 
 
 class ProviderError(Exception):
-    pass
+    """Provider call failure. ``status`` carries the HTTP status
+    when the failure came from an HTTP response; configuration
+    statuses (400/401/403/404) will not heal on retry."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def escalation_triggered(signals):
@@ -584,7 +590,7 @@ def _http_error(e):
     # context-overflow rejections; it never carries our key.
     detail = _policy.redact_text(detail)[:300] if detail else ""
     return ProviderError("provider HTTP %s%s" % (
-        e.code, (": " + detail) if detail else ""))
+        e.code, (": " + detail) if detail else ""), status=e.code)
 
 
 def http_transport(profile, payload, timeout=180):

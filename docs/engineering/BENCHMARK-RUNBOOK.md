@@ -21,7 +21,7 @@ unchanged, and the mission itself reaches
 | Provider | Endpoint | Key env var | Default model |
 |---|---|---|---|
 | `local` | `CETI_LOCAL_BASE` (default `http://127.0.0.1:11450/v1`) | — | from `/props` or `--local-model` |
-| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `qwen/qwen-2.5-coder-32b-instruct` |
+| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `qwen/qwen3-coder-next` |
 | `amd` | `https://api.tokenlab.amd.com/v1` | `AMD_API_KEY` or `TOKENLAB_API_KEY` | `DeepSeek-V4.1-Flash` |
 | `nvidia` | `https://integrate.api.nvidia.com/v1` | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-lightning-30b-a3b` (verified in the NVIDIA model list; no Qwen coder model is listed there) |
 

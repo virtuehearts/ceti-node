@@ -48,7 +48,10 @@ AMD_BASE = "https://api.tokenlab.amd.com/v1"
 NVIDIA_BASE = "https://integrate.api.nvidia.com/v1"
 
 DEFAULT_MODELS = {
-    "openrouter": "qwen/qwen-2.5-coder-32b-instruct",
+    # qwen/qwen-2.5-coder-32b-instruct has no tool-capable
+    # OpenRouter endpoint (HTTP 404 at validation time);
+    # qwen3-coder-next advertises tool support.
+    "openrouter": "qwen/qwen3-coder-next",
     "amd": "DeepSeek-V4.1-Flash",
     # Verified against GET /v1/models on integrate.api.nvidia.com
     # (2026-12-13): no Qwen coder model is listed; the Nemotron
@@ -170,7 +173,11 @@ def main():
                 print("%s: %s" % (kind, meta))
                 results.append({"provider": kind, "skipped": meta})
                 continue
-            disclosure = "operator_benchmark"
+            # The router's privacy gate permits external calls
+            # carrying workspace data only under these disclosure
+            # policies; --allow-cloud-data is the operator's
+            # explicit decision for this synthetic workspace.
+            disclosure = "allow_private_external"
         else:
             print("%s: unknown provider, skipped" % kind)
             continue
