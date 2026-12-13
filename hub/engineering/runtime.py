@@ -900,6 +900,26 @@ class Runtime:
         # Elapsed budget time accumulates across run segments and
         # restarts; the segment closes however this run ends.
         self.store.begin_runtime_segment(job_id)
+        # A single provider call on slow local hardware can run
+        # for many minutes; step-boundary heartbeats alone let
+        # the lease lapse mid-call and the console reports
+        # WORKER_EXITED for a live mission. A lightweight thread
+        # keeps the lease fresh (liveness only — zero inference
+        # tokens, as required).
+        import threading as _threading
+        stop_beat = _threading.Event()
+
+        def _beat():
+            while not stop_beat.wait(30):
+                try:
+                    self.store.heartbeat(job_id, self.owner,
+                                         ttl_s=self.lease_ttl_s)
+                except Exception:
+                    pass
+
+        beat_thread = _threading.Thread(target=_beat, daemon=True,
+                                        name="ceti-heartbeat")
+        beat_thread.start()
         try:
             return self._run_job_inner(job_id, started_at)
         except _router.PrivacyBlocked as e:
@@ -910,6 +930,7 @@ class Runtime:
                                   error=type(e).__name__)
             return self.store.get_job(job_id)
         finally:
+            stop_beat.set()
             self.store.end_runtime_segment(job_id)
             self.store.release_lease(job_id, self.owner)
 
