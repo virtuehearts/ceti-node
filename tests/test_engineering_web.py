@@ -962,8 +962,7 @@ class ConsoleUiStaticTest(unittest.TestCase):
                        "eng-right", "MYA ENGINEERING SESSION",
                        "Enter mission or terminal instruction...",
                        "TERMINAL", "ARTIFACTS", "TELEMETRY",
-                       "APPROVALS", "ceti-node/", "AGENTS.md",
-                       "SECURITY.md", "engTokPerVerified",
+                       "APPROVALS", "engTokPerVerified",
                        "engExcerpts", "engCompactions",
                        "engCriteria", "contains:path:text",
                        "engSaveFile", "Save editor file"):

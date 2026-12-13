@@ -912,6 +912,98 @@ Checkpoints: `aa89075` (core), `43bfabb` (bridge+routes),
 page load is needed to see the console changes. Merge to
 main still awaits Jero's separate word.
 
+### 5. Workspace file browser: real file management + viewers
+
+Jero's order (2026-12-13 17:15): "Workspace files should be
+like a file browser. We can open, rename, delete etc. like a
+file browser. Can view images and .Md files open in editor
+like GitHub. Edit html and code files etc."
+
+**Operations** (bridge + routes, all workspace-confined via
+the same `confined_path` discipline as the AI file tools —
+no `..`, no absolute escape, no symlinked components; these
+are operator routes and do not widen AI tool permissions):
+folder listing with breadcrumbs, open, rename/move (no
+clobbering — destination exists is a 409), delete (folders
+recursive; the UI requires an explicit "Delete permanently"
+confirmation), create file/folder, upload (raw body, 8 MiB
+cap enforced on the Content-Length header before the body is
+read, overwrite behind a confirmation, upload through a
+symlink refused), download. Rename/delete act on a symlink
+itself (lstat semantics — the link moves/unlinks, its target
+is never followed); content operations refuse symlinks
+outright. Every mutation records an operator event on the
+job with path/kind/size and, for deletes, the file's
+SHA-256 (files ≤16 MiB) — auditable in the event log; no
+REGULA receipt is fabricated for operator file management.
+UI shape is highlight-and-panel: click selects, the options
+panel below carries Open / Rename / Delete / New file /
+New folder / Upload / Download; arrows/Enter/Backspace work
+in the list. Polling no longer rebuilds the browser, so
+selection and inline forms survive refreshes.
+
+**Viewers** (kind-aware `GET /file`): code/text in the
+existing highlighted editor; **markdown** GitHub-style —
+server-rendered reading view with an Edit toggle;
+**images** inline from the confined raw route with
+dimensions; **HTML** in the editor with a Preview toggle
+into a sandboxed iframe (`sandbox="allow-scripts"`, opaque
+origin; the raw route adds CSP `sandbox allow-scripts` and
+nosniff, so even direct navigation cannot reach the console
+origin); **binary** files (NUL-byte detection) are
+download-only, never dumped into the editor; text over
+256 KiB views truncated with a marker and saving disabled
+(the rest of the file cannot be clobbered by a partial
+edit). Relative markdown links open their target in the
+viewer; relative images resolve through the confined raw
+route.
+
+**Markdown sanitization:** the renderer
+(`hub/engineering/markdown_render.py`) is escape-first — all
+source text is HTML-escaped before markup generation and
+only allowlisted tags are emitted, so raw HTML in a `.md`
+file (`<script>`, `<img onerror=...>`) renders as inert
+visible text. URL schemes are allowlisted (http/https/
+mailto + workspace-relative); `javascript:` degrades to
+plain text; image alt text is attribute-escaped. The
+markdown pane is the one console surface fed by innerHTML,
+and only from the server-sanitized `markdown_html` field.
+Subset honesty: headings, paragraphs, emphasis, code
+spans/fences, links, images, lists (one nesting level, task
+items), blockquotes, rules, and GFM tables render; anything
+outside the subset degrades to escaped text.
+
+**Tests:** 21 new bridge/renderer tests
+(`tests/test_engineering_files.py` — confinement escapes,
+symlink denial + link-itself rename/delete, clobber 409s,
+delete hash audit, upload caps/overwrite/symlink refusal,
+view kinds + truncation, sanitization payloads) and 5 new
+route tests (listing/raw content types + CSP headers,
+rename/delete/create, upload + 413-by-header + cross-origin
+403) plus file-browser UI markers. Full suite: **738 OK
+(skipped=1)** (712 baseline + 26).
+
+**Browser evidence** (Chromium 1440×900,
+`scripts/capture_file_browser_shots.py`, deterministic —
+seeded paused job, no model server): `15-file-browser`
+(tree + highlighted selection + options panel),
+`16-markdown-rendered` (table/fence/tasks/image; payload
+inert), `17-markdown-edit`, `18-image-viewer`,
+`19-html-preview` (probe page reports "script ran; parent
+access: blocked"), `20-rename`, `21-delete-confirm`
+(binary pane + explicit confirmation). 24/24 capture checks
+pass, including `window.__fbPwned` never set by the
+malicious markdown and the console title untouched by the
+previewed page.
+
+**Limits:** upload cap 8 MiB; editor save cap stays
+256 KiB; listings cap at 1000 entries (flagged); the
+browser scopes to the job workspace directory (artifacts
+keep their own pane); markdown subset as above. Checkpoints:
+`87ce92b` (backend), `acf1f20` (UI + evidence). A fresh
+page load is needed to see the console changes. Merge to
+main still awaits Jero's separate word.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the
