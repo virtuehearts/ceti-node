@@ -145,6 +145,12 @@ def _diagnose_error(error_text):
         return ("That binary is not available. Use an available "
                 "interpreter or tool instead (for example python3, "
                 "or a dedicated tool such as run_tests/read_file).")
+    if "not valid json" in low or "truncated" in low:
+        return ("The tool call's arguments were cut off. Split "
+                "large content into several smaller calls: write "
+                "the file in parts (an initial write_file, then "
+                "edit_file appends), each well under the output "
+                "limit.")
     if "path escapes workspace" in low or "symlink not permitted" in low:
         return ("That path is outside the job workspace or uses "
                 "a form the workspace rejects. Use a "
@@ -1687,6 +1693,29 @@ class Runtime:
                         args = {"_raw": args}
                 except Exception:
                     args = {"_raw": fn.get("arguments") or ""}
+            if set(args) == {"_raw"}:
+                # Arguments never became a JSON object (commonly
+                # truncated at the output-token cap mid-string).
+                # Passing _raw into tool validation yields a
+                # misleading "missing required argument"; say
+                # what actually happened so the model splits
+                # the call instead of repeating it.
+                result = {"ok": False,
+                          "error": "tool call arguments were not "
+                                   "valid JSON (possibly truncated "
+                                   "at the output limit); split "
+                                   "large content into smaller "
+                                   "calls (write the file in parts)"}
+                messages.append({"role": "tool",
+                                 "tool_call_id": call.get("id"),
+                                 "content": _tool_content(name, result)})
+                self.store.update_job(job_id, messages=messages,
+                                      pending=[])
+                signatures.append("%s:%s" % (name, _result_hash(args)))
+                result_hashes.append(_result_hash(result))
+                negative = True
+                error_text = result["error"]
+                continue
             decision = _policy.authorize(
                 name, args, job_id, profile, store=self.store,
                 isolation=_executor.isolation_label())
