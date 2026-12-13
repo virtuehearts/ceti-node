@@ -446,7 +446,21 @@ the 7B on GPU. The 3B (2.10 GB) emits content-parsed tool
 calls the harness handles (~1.9 tok/s decode, ~17 tok/s
 prompt on this 1.5-core sandbox).
 
-<!-- REASONER + SWITCH RESULTS: filled after the runs complete -->
+Final reasoner run: **0/6 defects, held-out 13/26, 23 calls,
+budget_exhausted (seconds), receipts 25/25** — looped on an
+edit whose old_text never matched; after the embedded-timing
+loop-hash fix the correction fired and the model changed
+approach but never landed an edit. The run survived two
+sandbox restarts via recover + resume with calls/budgets/
+receipts preserved.
+
+**Switch run (worker 0.8B → reasoner 3B):** five
+`model_switch` events — per-call loop detection fired the
+correction and escalated mid-task with state/budgets/context
+preserved; receipts 32/32; final 0/6 at 40 calls.
+Switching between these two local models did not improve
+verified completion. Full tables:
+`benchmarks/live-coding/results/RESULTS.md`.
 
 **Cloud validation (Deliverable B, `scripts/benchmark_live.py`):**
 same task/budget/verifier across providers. Quick preset:
@@ -464,13 +478,31 @@ OpenRouter default), verify_task success misclassified as
 error, missing finish guidance, truncated tool-arg JSON,
 verification-failure feedback, planner criteria sanitization.
 Full tables: `benchmarks/live-coding/results/live-benchmark-*.md`.
+Final round (validation 6): OpenRouter and AMD both reached
+mission-level `verified_complete` (the verification-feedback
+loop recovered failed claims in both); all three providers
+3/6 defects, held-out 21/26, receipts 100%. Benchmark
+`verified=False` everywhere: held-out edge cases remain the
+bar no provider cleared.
 
 ### 8. Crash recovery
 
 `benchmarks/live-coding/crash_recovery_test.py` kills the worker
-mid-mission and restarts on the same store.
+mid-mission (SIGKILL to the process group) and restarts on the
+same store. Results (`crash-recovery-1797151717.json`):
 
-<!-- CRASH RECOVERY RESULTS: filled after the test runs -->
+- Pre-kill: status running, calls 3, journal 4 rows, usage
+  13,556 tokens, tasks 5. Post-restart: **identical numbers**,
+  status reconciled to `interrupted` after lease expiry.
+- No orphan workers after the kill (process-group kill).
+- Completed operations not repeated (idempotency keys);
+  uncertain rows reconciled, never blindly replayed.
+- Receipt chain valid after resume: **23/23 verified**.
+- Mission resumed and ran to 12 calls, pausing on the loop
+  guard's second trip (a legitimate resumed outcome).
+- Supplementary: three sandbox restarts during A.1 killed live
+  benchmark missions; SQLite state survived intact each time
+  and missions resumed via recover + resume.
 
 ### 9. Hipstreet (software side)
 
