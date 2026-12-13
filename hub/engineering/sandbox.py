@@ -611,6 +611,20 @@ def probe_isolation(force=False):
             "bubblewrap": {"available": False, "reason": reason},
             "windows_job_object": _probe_job_object(),
             "label": "restricted_subprocess", "genuine": False}
+        try:
+            from . import qemu_sandbox as _qemu
+            result["qemu"] = _qemu.probe_qemu()
+            if result["qemu"]["available"]:
+                # QEMU guest confinement is genuine isolation on
+                # Windows too (9p workspace share + no NIC).
+                result["label"] = _qemu.isolation_label(
+                    result["qemu"]["accel"])
+                result["genuine"] = True
+        except Exception as e:
+            result["qemu"] = {"available": False, "binary": None,
+                              "accel": None,
+                              "reason": "qemu probe failed: %s"
+                                        % type(e).__name__}
         _PROBE_CACHE = result
         return result
     import tempfile
@@ -676,6 +690,14 @@ def probe_isolation(force=False):
         label = "restricted_subprocess"
     result = {"landlock": landlock, "netns": netns, "seccomp": seccomp,
               "bubblewrap": bubblewrap, "label": label, "genuine": genuine}
+    try:
+        from . import qemu_sandbox as _qemu
+        result["qemu"] = _qemu.probe_qemu()
+    except Exception as e:
+        result["qemu"] = {"available": False, "binary": None,
+                          "accel": None,
+                          "reason": "qemu probe failed: %s"
+                                    % type(e).__name__}
     _PROBE_CACHE = result
     return result
 
@@ -702,6 +724,8 @@ def isolation_is_genuine(label=None):
     if label is None:
         return bool(probe_isolation()["genuine"])
     text = str(label).strip().lower()
+    if text.startswith("qemu"):
+        return True
     if text == "bubblewrap":
         return True
     if text.startswith("landlock+"):

@@ -320,6 +320,11 @@ def isolation_is_genuine(isolation):
     in ``sandbox.py``), never from model or project text.
     """
     text = str(isolation or "").strip().lower()
+    if text.startswith("qemu"):
+        # Guest-VM confinement: filesystem limited to the 9p
+        # workspace share, network absent unless the operator
+        # enabled it for that execution.
+        return True
     if text == "bubblewrap":
         return True
     if text.startswith("landlock+"):

@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -116,6 +117,14 @@ class WindowsPlatformTests(unittest.TestCase):
         self._saved_linux = sandbox._IS_LINUX
         sandbox._IS_LINUX = False
         sandbox._PROBE_CACHE = None
+        # These tests cover Windows WITHOUT QEMU installed:
+        # point the QEMU probe at a nonexistent binary so the
+        # fail-closed path is what is exercised. (Windows WITH
+        # QEMU is covered by test_win32_qemu_provides_isolation.)
+        self._env_patch = mock.patch.dict(
+            os.environ, {"CETI_QEMU_BIN": "/nonexistent/qemu"})
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
         self.addCleanup(self._restore)
 
     def _restore(self):
@@ -179,6 +188,21 @@ class WindowsPlatformTests(unittest.TestCase):
             self.assertEqual(decision.category, category)
             self.assertFalse(decision.allowed, category)
             self.assertFalse(decision.needs_approval, category)
+
+    def test_win32_qemu_provides_genuine_isolation(self):
+        # Windows WITH QEMU + a verified guest: the probe
+        # reports genuine qemu isolation (the Windows strategy).
+        from hub.engineering import qemu_sandbox
+        fake = {"available": True, "binary": "qemu.exe",
+                "accel": "whpx", "guest": {"ready": True},
+                "reason": "qemu whpx accel, guest verified"}
+        with patch.object(qemu_sandbox, "probe_qemu",
+                          return_value=fake):
+            sandbox._PROBE_CACHE = None
+            probe = sandbox.probe_isolation(force=True)
+        self.assertTrue(probe["genuine"])
+        self.assertEqual(probe["label"], "qemu+whpx")
+        self.assertTrue(sandbox.isolation_is_genuine(probe["label"]))
 
     def test_job_object_is_containment_not_isolation(self):
         limits = executor.job_object_limits()
@@ -331,8 +355,12 @@ class SandboxEnforcementTests(unittest.TestCase):
             "bubblewrap": {"available": False, "reason": "forced"},
             "label": "restricted_subprocess", "genuine": False}
         marker = os.path.join(self.workspace, "should-not-exist.txt")
+        # "Unavailable" must cover every genuine backend,
+        # including QEMU (present on this dev box).
         with patch.object(sandbox, "probe_isolation",
-                          return_value=fake_probe):
+                          return_value=fake_probe), \
+                mock.patch.dict(os.environ,
+                                {"CETI_QEMU_BIN": "/nonexistent/qemu"}):
             denied = self._python(
                 "open('should-not-exist.txt','w').write('x')",
                 require_isolation=True)

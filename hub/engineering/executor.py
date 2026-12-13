@@ -55,9 +55,13 @@ def isolation_label():
     """Composed isolation label from real enforcement probes.
 
     Examples: ``landlock+netns+seccomp``, ``landlock+netns``,
-    ``bubblewrap``, ``restricted_subprocess``. Never claims a
-    mechanism whose probe failed.
+    ``bubblewrap``, ``qemu+whpx``, ``qemu+tcg``,
+    ``restricted_subprocess``. Never claims a mechanism whose
+    probe failed. Reflects the backend executions will use.
     """
+    if selected_backend() == "qemu":
+        from . import qemu_sandbox as _qemu
+        return _qemu.isolation_label(_qemu.probe_qemu()["accel"])
     return _sandbox.probe_isolation()["label"]
 
 
@@ -398,9 +402,83 @@ def _rlimits():
         return None
 
 
+_QEMU_GUESTS = {}
+
+
+def selected_backend(backend=None):
+    """Resolve the sandbox backend for one execution.
+
+    ``backend`` explicit wins; else CETI_SANDBOX env
+    (auto|landlock|qemu|restricted); auto prefers Landlock
+    genuine isolation, then QEMU, then restricted subprocess.
+    """
+    choice = str(backend or os.environ.get("CETI_SANDBOX") or "auto").lower()
+    if choice in ("landlock", "qemu", "restricted"):
+        return choice
+    probe = _sandbox.probe_isolation()
+    label = str(probe.get("label") or "")
+    if probe["genuine"] and (label.startswith("landlock")
+                             or label == "bubblewrap"):
+        return "landlock"
+    from . import qemu_sandbox as _qemu
+    if _qemu.probe_qemu()["available"]:
+        return "qemu"
+    return "restricted"
+
+
+def _run_argv_qemu(argv, cwd, timeout, max_output, env_extra,
+                   allow_network, require_isolation):
+    from . import qemu_sandbox as _qemu
+    probe = _qemu.probe_qemu()
+    if not probe["available"]:
+        error = "isolation unavailable: qemu sandbox: %s" % probe["reason"]
+        return {"ok": False, "exit_code": None, "stdout": "",
+                "stderr": error, "error": error,
+                "sandbox_error": probe["reason"],
+                "timed_out": False, "cancelled": False,
+                "isolation": "restricted_subprocess", "duration_s": 0.0}
+    # Guest share root: the cwd of the first call for a workspace
+    # tree; later calls inside that tree reuse the warm guest.
+    share = None
+    for (root, _net) in list(_QEMU_GUESTS):
+        if os.path.commonpath([cwd, root]) == root:
+            share = root
+            break
+    if share is None:
+        share = cwd
+    key = (share, bool(allow_network))
+    guest = _QEMU_GUESTS.get(key)
+    if guest is None or not guest.alive():
+        guest = _qemu.QemuGuest(share, allow_network=allow_network)
+        _QEMU_GUESTS[key] = guest
+    cwd_rel = os.path.relpath(cwd, share)
+    env = {}
+    for k, v in (env_extra or {}).items():
+        env[str(k)] = str(v)
+    try:
+        return guest.run(argv, cwd_rel=cwd_rel, env=env,
+                         timeout=timeout, max_output=max_output)
+    except Exception as e:
+        error = "isolation unavailable: qemu guest failed: %s" % e
+        return {"ok": False, "exit_code": None, "stdout": "",
+                "stderr": error, "error": error,
+                "sandbox_error": str(e),
+                "timed_out": False, "cancelled": False,
+                "isolation": guest.label, "duration_s": 0.0}
+
+
+def stop_qemu_guests():
+    for guest in list(_QEMU_GUESTS.values()):
+        try:
+            guest.stop()
+        except Exception:
+            pass
+    _QEMU_GUESTS.clear()
+
+
 def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
              cancel_check=None, allow_network=False, path_dirs=None,
-             require_isolation=False):
+             require_isolation=False, backend=None):
     """Run one argv command, shell=False, confined cwd.
 
     Returns {ok, exit_code, stdout, stderr, timed_out, cancelled,
@@ -424,6 +502,13 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
     cwd = os.path.abspath(str(cwd))
     if not os.path.isdir(cwd):
         raise ValueError("cwd is not a directory: %s" % cwd)
+    if selected_backend(backend) == "qemu":
+        # The guest resolves executables against its own PATH;
+        # host path_dirs (capability installs) do not exist in
+        # the guest and are ignored here.
+        return _run_argv_qemu(argv, cwd, timeout, max_output,
+                              env_extra, allow_network,
+                              require_isolation)
     exe = resolve_exe(argv[0], path_dirs)
     if not exe or not os.path.exists(exe):
         hint = ""

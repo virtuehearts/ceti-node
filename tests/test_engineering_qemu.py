@@ -1,0 +1,189 @@
+"""Phase A.1 QEMU sandbox backend tests.
+
+Unit tests cover platform selection (win32 WHPX, fail-closed
+without QEMU, policy genuineness). Integration tests boot the
+real guest when QEMU + a built guest image are present and
+verify confinement from inside the VM; they skip honestly
+otherwise.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+
+from hub.engineering import executor, policy, qemu_sandbox as qemu
+
+
+class QemuProbeTests(unittest.TestCase):
+    def test_missing_binary_unavailable(self):
+        with mock.patch.dict(os.environ,
+                             {"CETI_QEMU_BIN": "/nonexistent/qemu"}):
+            probe = qemu.probe_qemu()
+        self.assertFalse(probe["available"])
+        self.assertIn("not found", probe["reason"])
+
+    def test_guest_hash_tamper_detected(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("vmlinuz-virt", "initramfs-ceti.gz"):
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(b"x")
+            with open(os.path.join(d, "manifest.json"), "w") as f:
+                f.write('{"kernel": {"sha256": "0"},'
+                        ' "initramfs": {"sha256": "0"}}')
+            status = qemu.guest_status(d)
+        self.assertFalse(status["ready"])
+        self.assertIn("hash mismatch", status["reason"])
+
+    def test_guest_missing_files_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            status = qemu.guest_status(d)
+        self.assertFalse(status["ready"])
+        self.assertIn("build_qemu_guest", status["reason"])
+
+
+class AccelSelectionTests(unittest.TestCase):
+    def _fake_binary(self, directory, accels):
+        path = os.path.join(directory, "qemu-system-x86_64")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\necho 'Accelerators supported in "
+                    "QEMU binary:'\n")
+            for a in accels:
+                f.write("echo %s\n" % a)
+        os.chmod(path, 0o755)
+        return path
+
+    def test_windows_whpx_preferred(self):
+        with tempfile.TemporaryDirectory() as d:
+            binary = self._fake_binary(d, ["tcg", "whpx"])
+            with mock.patch.object(qemu, "_is_windows",
+                                   return_value=True):
+                self.assertEqual(qemu.detect_accel(binary), "whpx")
+
+    def test_windows_tcg_fallback(self):
+        with tempfile.TemporaryDirectory() as d:
+            binary = self._fake_binary(d, ["tcg"])
+            with mock.patch.object(qemu, "_is_windows",
+                                   return_value=True):
+                self.assertEqual(qemu.detect_accel(binary), "tcg")
+
+    def test_linux_no_kvm_device_tcg(self):
+        with tempfile.TemporaryDirectory() as d:
+            binary = self._fake_binary(d, ["tcg", "kvm"])
+            with mock.patch.object(qemu, "_is_windows",
+                                   return_value=False), \
+                    mock.patch.object(os.path, "exists",
+                                      return_value=False):
+                self.assertEqual(qemu.detect_accel(binary), "tcg")
+
+    def test_windows_binary_search_paths(self):
+        with mock.patch.object(qemu, "_is_windows",
+                               return_value=True), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CETI_QEMU_BIN", None)
+            with mock.patch.object(
+                    qemu.shutil, "which", return_value=None), \
+                    mock.patch.object(
+                        os.path, "exists",
+                        side_effect=lambda p: p.startswith(
+                            "C:\\Program Files\\qemu")):
+                found = qemu.find_qemu_binary()
+        self.assertEqual(found,
+                         r"C:\Program Files\qemu\qemu-system-x86_64.exe")
+
+
+class QemuPolicyTests(unittest.TestCase):
+    def test_qemu_label_genuine(self):
+        self.assertTrue(policy.isolation_is_genuine("qemu+whpx"))
+        self.assertTrue(policy.isolation_is_genuine("qemu+tcg"))
+        self.assertTrue(policy.isolation_is_genuine("qemu+kvm"))
+
+    def test_run_python_allowed_under_qemu(self):
+        profile = policy.CapabilityProfile()
+        decision = policy.authorize(
+            "run_python", {"code": "print(1)"}, "job-1",
+            profile=profile, isolation="qemu+whpx")
+        self.assertTrue(decision.allowed, decision.reason)
+
+    def test_backend_selection_explicit_qemu(self):
+        self.assertEqual(executor.selected_backend("qemu"), "qemu")
+        self.assertEqual(executor.selected_backend("landlock"),
+                         "landlock")
+
+    def test_qemu_backend_fails_closed_without_qemu(self):
+        with tempfile.TemporaryDirectory() as ws:
+            marker = os.path.join(ws, "marker.txt")
+            with mock.patch.dict(os.environ,
+                                 {"CETI_QEMU_BIN": "/nonexistent/qemu"}):
+                result = executor.run_argv(
+                    ["python3", "-c",
+                     "open(%r,'w').write('x')" % marker],
+                    cwd=ws, backend="qemu", require_isolation=True)
+            self.assertFalse(result["ok"])
+            self.assertIn("isolation unavailable", result["error"])
+            self.assertFalse(os.path.exists(marker))
+
+
+def _qemu_ready():
+    return qemu.probe_qemu()["available"]
+
+
+@unittest.skipUnless(_qemu_ready(),
+                     "qemu + built guest image required")
+class QemuGuestIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ws = tempfile.mkdtemp(prefix="ceti-qemu-test-")
+        with open(os.path.join(cls.ws, "hello.txt"), "w") as f:
+            f.write("from host\n")
+        cls.guest = qemu.QemuGuest(cls.ws)
+        cls.guest.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.guest.stop()
+
+    def test_boot_measured(self):
+        self.assertIsNotNone(self.guest.boot_s)
+        self.assertGreater(self.guest.boot_s, 0)
+
+    def test_workspace_read_write(self):
+        result = self.guest.run(["/bin/cat", "hello.txt"], timeout=60)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("from host", result["stdout"])
+        result = self.guest.run(
+            ["python3", "-c",
+             "open('guest.txt','w').write('guest')"], timeout=60)
+        self.assertTrue(result["ok"], result)
+        with open(os.path.join(self.ws, "guest.txt")) as f:
+            self.assertEqual(f.read(), "guest")
+
+    def test_host_paths_do_not_exist(self):
+        result = self.guest.run(
+            ["/bin/cat", os.path.expanduser("~/MEMORY.md")],
+            timeout=60)
+        self.assertFalse(result["ok"])
+        self.assertNotIn("Mya Memory", result["stdout"])
+
+    def test_network_unreachable(self):
+        result = self.guest.run(
+            ["python3", "-c",
+             "import socket; s=socket.socket(); s.settimeout(5);"
+             " s.connect(('1.1.1.1',53)); print('connected')"],
+            timeout=60)
+        self.assertNotIn("connected", result["stdout"])
+
+    def test_executor_qemu_backend(self):
+        result = executor.run_argv(
+            ["python3", "-c", "print(2+2)"], cwd=self.ws,
+            backend="qemu", require_isolation=True, timeout=120)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("4", result["stdout"])
+        self.assertTrue(result["isolation"].startswith("qemu"))
+
+
+if __name__ == "__main__":
+    unittest.main()

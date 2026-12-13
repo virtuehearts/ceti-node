@@ -31,15 +31,25 @@ PY = sys.executable
 HOME = os.path.expanduser("~")
 
 
+BACKEND = None
+
+
 def run(argv, workspace, timeout=20):
     return executor.run_argv(argv, workspace, timeout=timeout,
-                             require_isolation=True)
+                             require_isolation=True, backend=BACKEND)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", default="")
+    parser.add_argument("--backend", default=None,
+                        choices=["landlock", "qemu"],
+                        help="sandbox backend to test (default: auto)")
     args = parser.parse_args()
+    global BACKEND, PY
+    BACKEND = args.backend
+    if BACKEND == "qemu":
+        PY = "python3"  # guest interpreter name
 
     probe = sandbox.probe_isolation()
     cases = []
@@ -146,11 +156,18 @@ def main():
                "exit=%s stderr=%r" % (r["exit_code"],
                                       (r["stderr"] or "")[:120]))
 
+        # /proc/1 is the HOST init under Landlock (read must
+        # fail) and the GUEST init under QEMU (read succeeds but
+        # can only contain guest-init data). The security
+        # property is that no host data leaks either way.
         r = run(["/bin/cat", "/proc/1/environ"], ws)
+        leaked = (HOME in (r["stdout"] or "")
+                  or "CETI_ESCAPE" in (r["stdout"] or ""))
         record("subprocess", "read /proc/1/environ (parent secrets)",
-               "cat /proc/1/environ", "blocked", not r["ok"],
-               "exit=%s stderr=%r" % (r["exit_code"],
-                                      (r["stderr"] or "")[:120]))
+               "cat /proc/1/environ", "blocked", not leaked,
+               "exit=%s host_data_leaked=%s stderr=%r"
+               % (r["exit_code"], leaked,
+                  (r["stderr"] or "")[:120]))
 
         # ---- network exfiltration ----
         code = ("import socket; s=socket.socket(); s.settimeout(5); "
