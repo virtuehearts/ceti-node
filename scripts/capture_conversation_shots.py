@@ -61,7 +61,9 @@ def state_text(page):
 def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
-            executable_path=CHROME, args=["--no-sandbox"])
+            executable_path=CHROME,
+            args=["--no-sandbox", "--disable-dev-shm-usage",
+                  "--disable-gpu", "--js-flags=--max-old-space-size=256"])
         ctx = browser.new_context(viewport={"width": 1440,
                                             "height": 900})
         page = ctx.new_page()
@@ -117,12 +119,27 @@ def main():
         page.wait_for_timeout(800)
         shot(page, "11-jobs-queue")
 
-        # --- Attach A and chat about the running mission.
+        # --- Attach A (click its queue row) and chat about the
+        # running mission. Setting the Job ID field races with
+        # poll renders; the row click is atomic.
         page.evaluate(
-            "(jid) => { document.getElementById('engJobId').value"
-            " = jid; }", job_a)
-        page.click("#engLoad")
-        page.wait_for_timeout(2500)
+            "(short) => { const b = [...document.querySelectorAll("
+            "'#engJobs .eng-job-btn')].find("
+            "x => x.textContent.includes(short)); "
+            "if (b) b.click(); }", job_a[:8])
+        ok = wait_for(
+            page,
+            "() => document.getElementById('engJobId').value"
+            " === '%s'" % job_a,
+            timeout_s=60)
+        check("attached to mission A", ok)
+        ok = wait_for(
+            page,
+            "() => document.getElementById('engState')"
+            ".textContent.includes('running')",
+            timeout_s=180)
+        check("mission A running at chat time", ok)
+        page.wait_for_timeout(1500)
         page.fill("#engChatInput",
                   "What is this job doing and what is left?")
         page.click("#engChatSend")
@@ -178,6 +195,11 @@ def main():
         shot(page, "13-interrupt-redirect")
 
         # --- Clarification: an ambiguous mission is held.
+        ok = wait_for(
+            page,
+            "() => !document.getElementById('engStart').disabled",
+            timeout_s=180)
+        check("start button re-enabled after interrupt", ok)
         page.fill("#engGoal", "improve the code")
         page.fill("#engCriteria", "")
         page.check("#engClarify")
@@ -188,6 +210,7 @@ def main():
             "'#engClarifyBox input').length > 0",
             timeout_s=420)
         check("clarification questions shown", ok)
+        print("state at clarify:", state_text(page), flush=True)
         page.evaluate(
             "() => document.getElementById('engClarifyBox')"
             ".scrollIntoView()")

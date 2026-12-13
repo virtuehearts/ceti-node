@@ -5130,6 +5130,7 @@ async function engRefreshJobs(){
 async function engAct(fn){
   if(engBusy) return;
   engBusy=true;
+  engRenderButtons();
   try{ await fn(); }
   catch(e){ engSet('engState', e.message); }
   finally{ engBusy=false; engRenderButtons(); }
@@ -5394,10 +5395,15 @@ async function engDismissSteer(pid){
 function engRenderClarify(){
   const box=$('engClarifyBox');
   if(!box) return;
-  box.textContent='';
   const clar=(engChatData && engChatData.clarification) ||
     (engJob && engJob.clarification) || null;
-  if(!clar || clar.status!=='asked') return;
+  if(!clar || clar.status!=='asked'){ box.textContent=''; box.dataset.sig=''; return; }
+  // Poll renders must not wipe answers the operator is typing:
+  // rebuild only when the question set actually changes.
+  const sig=engJobId + ':' + (clar.questions||[]).map(function(q){ return q.id; }).join(',');
+  if(box.dataset.sig===sig && box.querySelector('.eng-clarify')) return;
+  box.dataset.sig=sig;
+  box.textContent='';
   const card=engEl('div','eng-clarify');
   card.appendChild(engEl('div','small','The planner needs a little more scope before executing. Answer what you can, or just proceed.'));
   (clar.reasons||[]).forEach(function(r){
