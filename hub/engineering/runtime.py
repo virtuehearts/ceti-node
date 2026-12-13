@@ -17,6 +17,7 @@ import time
 import uuid
 
 from . import context as _context
+from . import conversation as _conversation
 from . import executor as _executor
 from . import planner as _planner
 from . import policy as _policy
@@ -218,7 +219,8 @@ class Runtime:
                    budgets=None, disclosure_policy="local_only",
                    parent_job_id="", depth=0, profile=None,
                    plan_with_provider=True,
-                   budget_preset=DEFAULT_BUDGET_PRESET):
+                   budget_preset=DEFAULT_BUDGET_PRESET,
+                   clarify=False):
         profile = profile or self.profile
         criteria = _verifier.normalize_criteria(criteria)
         preset_name, merged_budgets = resolve_budgets(budget_preset,
@@ -246,7 +248,43 @@ class Runtime:
                                                      len(pre["test_files"])),
                              data={"retrieved_bytes": pre["retrieval"]["retrieved_bytes"],
                                    "retrieved_files": pre["retrieval"]["retrieved_files"]})
-        guidance = _context.load_project_guidance(workspace, project_path)
+        if clarify:
+            ambiguous, reasons = _conversation.assess_ambiguity(
+                goal, criteria)
+            if ambiguous:
+                questions, source = \
+                    _conversation.clarification_questions(
+                        self, job_id, goal, criteria,
+                        _context.format_excerpts(pre["retrieval"]),
+                        profile, disclosure_policy)
+                self.store.set_clarification(job_id, {
+                    "status": "asked", "questions": questions,
+                    "reasons": reasons, "source": source,
+                    "asked_at": time.time(), "answers": {},
+                    "plan_with_provider": bool(plan_with_provider)})
+                self.store.add_event(
+                    job_id, "clarification_asked",
+                    "; ".join(q["text"] for q in questions)[:500],
+                    data={"questions": questions, "source": source,
+                          "reasons": reasons})
+                self.store.set_status(job_id, "waiting_clarification")
+                return job_id
+        self._finalize_plan(job_id, goal, criteria, profile,
+                            disclosure_policy, pre, plan_with_provider)
+        return job_id
+
+    def _finalize_plan(self, job_id, goal, criteria, profile,
+                       disclosure_policy, pre, plan_with_provider):
+        """Plan the task graph and seed the conversation.
+
+        Runs at creation, or after clarification answers fold into
+        the objective. Deterministic prerequisites are guaranteed
+        by the planner on both paths.
+        """
+        job = self.store.get_job(job_id)
+        workspace = job["workspace"]
+        guidance = _context.load_project_guidance(
+            workspace, job.get("project_path"))
         system_prompt = _context.build_system_prompt(guidance)
         provider_complete = None
         if plan_with_provider and self.provider is not None:
@@ -287,7 +325,100 @@ class Runtime:
         messages = [{"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_content}]
         self.store.update_job(job_id, messages=messages)
-        return job_id
+
+    def _clarification_context(self, job_id):
+        job = self.store.get_job(job_id)
+        config = job["config"] or {}
+        profile = _policy.CapabilityProfile.from_dict(
+            config.get("profile") or {})
+        disclosure = config.get("disclosure_policy") or "local_only"
+        pre = _context.deterministic_pre_steps(
+            self.store, job_id, job["workspace"], job["goal"])
+        record = self.store.get_clarification(job_id)
+        return job, profile, disclosure, pre, record
+
+    def answer_clarification(self, job_id, answers):
+        """Fold operator answers into the plan and criteria.
+
+        Answers amend the objective the planner sees; explicit
+        criterion syntax in answers (file:path, command:...,
+        receipt) merges into the job's acceptance criteria. The
+        job then queues for execution.
+        """
+        job = self.store.get_job(job_id)
+        if job is None:
+            return {"ok": False, "error": "job not found"}
+        if job["status"] != "waiting_clarification":
+            return {"ok": False,
+                    "error": "job is not waiting for clarification"}
+        if not isinstance(answers, dict):
+            return {"ok": False, "error": "answers must be an object"}
+        job, profile, disclosure, pre, record = \
+            self._clarification_context(job_id)
+        questions = record.get("questions") or []
+        clean = {}
+        for question in questions:
+            qid = question.get("id")
+            text = str(answers.get(qid) or "").strip()[:2000]
+            if text:
+                clean[qid] = text
+        lines = []
+        for question in questions:
+            if question.get("id") in clean:
+                lines.append("- Q: %s\n  A: %s" % (
+                    question.get("text"), clean[question["id"]]))
+        goal = job["goal"]
+        if lines:
+            goal = goal + "\n\nOperator clarifications:\n" + \
+                "\n".join(lines)
+        criteria = list(job.get("criteria") or [])
+        existing = {json.dumps(c, sort_keys=True, default=str)
+                    for c in criteria}
+        for criterion in _conversation.criteria_from_answers(clean):
+            key = json.dumps(criterion, sort_keys=True, default=str)
+            if key not in existing:
+                criteria.append(criterion)
+                existing.add(key)
+        self.store.update_job(job_id, criteria=criteria)
+        record = dict(record)
+        record["status"] = "answered"
+        record["answers"] = clean
+        record["answered_at"] = time.time()
+        self.store.set_clarification(job_id, record)
+        self.store.add_event(
+            job_id, "clarification_answered",
+            "; ".join("%s: %s" % (k, v[:120])
+                      for k, v in clean.items())[:500],
+            data={"answers": clean})
+        self._finalize_plan(
+            job_id, goal, criteria, profile, disclosure, pre,
+            bool(record.get("plan_with_provider", True)))
+        self.store.set_status(job_id, "queued")
+        return {"ok": True, "job_id": job_id, "status": "queued",
+                "answers": clean, "criteria": criteria}
+
+    def skip_clarification(self, job_id):
+        """Proceed without answers; the original objective stands."""
+        job = self.store.get_job(job_id)
+        if job is None:
+            return {"ok": False, "error": "job not found"}
+        if job["status"] != "waiting_clarification":
+            return {"ok": False,
+                    "error": "job is not waiting for clarification"}
+        job, profile, disclosure, pre, record = \
+            self._clarification_context(job_id)
+        record = dict(record)
+        record["status"] = "skipped"
+        record["answered_at"] = time.time()
+        self.store.set_clarification(job_id, record)
+        self.store.add_event(job_id, "clarification_skipped",
+                             "operator chose to proceed")
+        self._finalize_plan(
+            job_id, job["goal"], job.get("criteria") or [], profile,
+            disclosure, pre,
+            bool(record.get("plan_with_provider", True)))
+        self.store.set_status(job_id, "queued")
+        return {"ok": True, "job_id": job_id, "status": "queued"}
 
     # ---- provider plumbing ---------------------------------------------
     def _current_provider_for(self, job_id):
@@ -731,6 +862,138 @@ class Runtime:
     def steer(self, job_id, message):
         return self.store.add_steering(job_id, message)
 
+    # ---- conversational layer -------------------------------------------
+    def chat(self, job_id, message):
+        """Answer an operator chat message about a job (grounded,
+        cited, budget-counted). See hub.engineering.conversation."""
+        return _conversation.chat(self, job_id, message)
+
+    def confirm_steer(self, job_id, proposal_id, interrupt=False):
+        return _conversation.confirm_proposal(
+            self, job_id, proposal_id, interrupt=interrupt)
+
+    def dismiss_steer(self, job_id, proposal_id):
+        return _conversation.dismiss_proposal(
+            self.store, job_id, proposal_id)
+
+    def chat_history(self, job_id):
+        return _conversation.chat_history(self.store, job_id)
+
+    # ---- mid-step interrupt ----------------------------------------------
+    def interrupt(self, job_id, redirect=""):
+        """Operator mid-step interrupt.
+
+        Records a durable interrupt request. When a live worker
+        loop owns the job (fresh lease), the loop settles at the
+        next check — step boundary, after the in-flight provider
+        call returns (its turn is discarded before any tool runs),
+        or mid-tool-execution via the cancel check. The bridge
+        additionally terminates the worker process so an in-flight
+        provider call is cancelled immediately, then calls
+        settle_interrupt. When no live loop owns the job, the
+        interrupt settles here. Either way the settle is the same:
+        journal rows marked interrupted, checkpoint written, job
+        paused (or left queued/waiting), receipt issued, redirect
+        steering queued for resume. Budgets and the receipt chain
+        stay intact; an interrupted step never consumes a retry.
+        """
+        job = self.store.get_job(job_id)
+        if job is None:
+            return {"ok": False, "error": "job not found"}
+        if job["status"] in ("cancelled", "verified_complete",
+                             "reported", "failed",
+                             "budget_exhausted"):
+            return {"ok": False, "error": "job already finished"}
+        record = self.store.request_interrupt(job_id, redirect)
+        lease = self.store.get_lease(job_id) or {}
+        expires = lease.get("expires_at")
+        live = job["status"] in ("running", "cancelling") and \
+            isinstance(expires, (int, float)) and expires > time.time()
+        if live:
+            return {"ok": True, "pending": True, "interrupt": record}
+        return self._settle_interrupt(job_id, phase="operator_request")
+
+    def settle_interrupt(self, job_id, phase="worker_terminated"):
+        """Settle a pending interrupt (bridge path, after the
+        worker process has been terminated)."""
+        return self._settle_interrupt(job_id, phase=phase)
+
+    def _settle_interrupt(self, job_id, phase="", task_id=None,
+                          step=None, messages=None):
+        job = self.store.get_job(job_id)
+        if job is None:
+            return {"ok": False, "error": "job not found"}
+        record = self.store.interrupt_record(job_id)
+        if record.get("settled_at") and \
+                not self.store.interrupt_requested(job_id):
+            return {"ok": True, "already_settled": True,
+                    "interrupt": record,
+                    "status": job["status"]}
+        if not record.get("requested_at"):
+            record = self.store.request_interrupt(job_id, "")
+        interrupted_rows = self.store.journal_interrupt(job_id)
+        interrupted_tools = [r.get("tool") for r in interrupted_rows]
+        tasks = self.store.list_tasks(job_id)
+        running_task = next(
+            (t for t in tasks if t.get("status") == "running"), None)
+        settle_task_id = task_id or (
+            running_task["id"] if running_task else "")
+        if step is None:
+            latest = self.store.latest_checkpoint(job_id)
+            step = int((latest or {}).get("step") or 0)
+        if messages is None:
+            messages = list(job.get("messages") or [])
+        try:
+            self._checkpoint(job_id, settle_task_id, step, messages)
+        except Exception:
+            pass
+        status = job["status"]
+        if status in ("running", "cancelling", "queued"):
+            # Queued pauses too: an interrupt is an explicit stop,
+            # and a queued job left queued would be relaunched by
+            # queue dispatch. Resume is the explicit restart; the
+            # redirect steering applies then. waiting_approval /
+            # waiting_clarification keep their state (the pending
+            # operator decision is still the next action).
+            self.store.set_status(job_id, "paused")
+            status = "paused"
+            if running_task:
+                self.store.update_task(running_task["id"],
+                                       status="paused")
+        redirect = str(record.get("redirect") or "")
+        try:
+            _receipts.issue_receipt(
+                self.store, self.data_dir, job_id,
+                "%s:interrupt:%s" % (job_id, record.get("requested_at")),
+                tool="operator_interrupt", task_id=settle_task_id,
+                step=step, provider="", model="",
+                policy_decision={"category": "operator",
+                                 "allowed": True,
+                                 "reason": "operator mid-step "
+                                           "interrupt"},
+                exit_status="interrupted",
+                detail="phase=%s tools=%s redirect=%s" % (
+                    phase, ",".join(interrupted_tools) or "none",
+                    redirect[:200]))
+        except Exception:
+            self.store.add_event(job_id, "receipt_failed",
+                                 "operator_interrupt",
+                                 task_id=settle_task_id)
+        self.store.add_event(
+            job_id, "interrupted",
+            "interrupted at %s; tools interrupted: %s" % (
+                phase or "operator request",
+                ", ".join(interrupted_tools) or "none"),
+            task_id=settle_task_id,
+            data={"phase": phase, "tools": interrupted_tools,
+                  "redirect": bool(redirect)})
+        if redirect:
+            self.store.add_steering(job_id, redirect)
+        settled = self.store.settle_interrupt(job_id, phase=phase)
+        return {"ok": True, "interrupt": settled, "status": status,
+                "tools_interrupted": interrupted_tools,
+                "redirect_queued": bool(redirect)}
+
     def approve(self, approval_id, approved=True):
         return self.store.decide_approval(approval_id, approved)
 
@@ -912,6 +1175,10 @@ class Runtime:
             return job
         if job["status"] == "reported":
             return job
+        if job["status"] == "waiting_clarification":
+            # The plan is not finalized until the operator answers
+            # or skips; never run an unplanned job.
+            return job
         if not self.store.acquire_lease(job_id, self.owner,
                                         ttl_s=self.lease_ttl_s):
             self.store.add_event(job_id, "lease_denied",
@@ -988,6 +1255,14 @@ class Runtime:
             task = task_by_id[order_entry["id"]]
             if task["status"] == "verified_complete":
                 continue
+            if self.store.interrupt_requested(job_id):
+                # Interrupt during a deterministic step settles at
+                # the task boundary (deterministic steps are short
+                # harness mechanics; model steps interrupt mid-step).
+                self._settle_interrupt(job_id, phase="task_boundary",
+                                       task_id=task["id"],
+                                       messages=messages)
+                return self.store.get_job(job_id)
             outcome = self._run_task(job_id, task, messages, profile,
                                      disclosure, started_at)
             messages = outcome["messages"]
@@ -1328,6 +1603,11 @@ class Runtime:
                 job_id, task, pending, messages, profile, 1,
                 {"provider": "", "model": ""})
             messages = outcome["messages"]
+            if outcome["status"] == "interrupted":
+                self._settle_interrupt(job_id, phase="tool_execution",
+                                       task_id=task_id, step=1,
+                                       messages=messages)
+                return {"status": "paused", "messages": messages}
             if outcome["status"] == "waiting_approval":
                 self.store.set_status(job_id, "waiting_approval")
                 self.store.update_task(task_id, status="waiting_approval")
@@ -1346,6 +1626,11 @@ class Runtime:
                 return {"status": "cancelled", "messages": messages}
             if job["status"] == "paused":
                 self.store.update_task(task_id, status="paused")
+                return {"status": "paused", "messages": messages}
+            if self.store.interrupt_requested(job_id):
+                self._settle_interrupt(job_id, phase="step_boundary",
+                                       task_id=task_id, step=step,
+                                       messages=messages)
                 return {"status": "paused", "messages": messages}
             self.store.heartbeat(job_id, self.owner, ttl_s=self.lease_ttl_s)
             # Steering applies at step boundaries only.
@@ -1462,6 +1747,23 @@ class Runtime:
                 task_role = "reasoner"
             message = result["message"]
             calls = message.get("tool_calls") or []
+            if self.store.interrupt_requested(job_id):
+                # The operator interrupted during the provider
+                # call. The call's usage is recorded (the provider
+                # did the work), but its turn is discarded before
+                # any tool executes; resume re-decides with the
+                # redirect steering in context. No retry is burned.
+                self.store.add_event(
+                    job_id, "turn_interrupted",
+                    str(message.get("content") or "")[:1000],
+                    task_id=task_id,
+                    data={"tool_calls": len(calls),
+                          "provider": result.get("provider") or "",
+                          "model": result.get("model") or ""})
+                self._settle_interrupt(job_id, phase="provider_call",
+                                       task_id=task_id, step=step,
+                                       messages=messages)
+                return {"status": "paused", "messages": messages}
             if len(calls) > MAX_TOOL_CALLS_PER_TURN:
                 self.store.set_status(job_id, "failed",
                                       error="too many tool calls in one response")
@@ -1594,6 +1896,11 @@ class Runtime:
             tool_outcome = self._execute_tool_group(
                 job_id, task, calls, messages, profile, step, result)
             messages = tool_outcome["messages"]
+            if tool_outcome["status"] == "interrupted":
+                self._settle_interrupt(job_id, phase="tool_execution",
+                                       task_id=task_id, step=step,
+                                       messages=messages)
+                return {"status": "paused", "messages": messages}
             if tool_outcome["status"] == "waiting_approval":
                 self.store.set_status(job_id, "waiting_approval")
                 self.store.update_task(task_id, status="waiting_approval")
@@ -1726,6 +2033,16 @@ class Runtime:
         for call_index, call in enumerate(calls):
             fn = call.get("function") or {}
             name = fn.get("name") or ""
+            if self.store.interrupt_requested(job_id):
+                # Operator interrupt between calls: remaining calls
+                # persist as pending and re-authorize on resume.
+                self.store.update_job(job_id,
+                                      pending=calls[call_index:],
+                                      messages=messages)
+                return {"status": "interrupted", "messages": messages,
+                        "signature": "", "result_hash": "",
+                        "had_error": False, "error_text": "",
+                        "capability_missing": capability_missing}
             try:
                 args = json.loads(fn.get("arguments") or "{}")
                 if not isinstance(args, dict):
@@ -1838,13 +2155,22 @@ class Runtime:
                 signatures.append("%s:%s" % (name, _result_hash(args)))
                 result_hashes.append(journal["result_hash"])
                 continue
-            if not created and journal["status"] in ("started", "unknown"):
-                # Crash left this call unfinished. Never blindly
-                # replay a non-idempotent action.
+            if not created and journal["status"] in (
+                    "started", "unknown", "interrupted"):
+                # Crash (or an operator interrupt) left this call
+                # unfinished. Never blindly replay a non-idempotent
+                # action.
                 if not decision.idempotent:
+                    interrupted = journal["status"] == "interrupted"
                     result = {"ok": False, "unknown": True,
-                              "error": "previous execution outcome unknown; "
-                                       "non-idempotent tool not replayed"}
+                              "interrupted": interrupted,
+                              "error": "interrupted by operator; "
+                                       "execution outcome unknown; "
+                                       "non-idempotent tool not "
+                                       "replayed" if interrupted else
+                                       "previous execution outcome "
+                                       "unknown; non-idempotent tool "
+                                       "not replayed"}
                     self.store.add_event(job_id, "tool_unknown_not_replayed",
                                          name, task_id=task["id"])
                     messages.append({"role": "tool",
@@ -1862,7 +2188,10 @@ class Runtime:
                     workspace, store=self.store, job_id=job_id,
                     task_id=task["id"], step=step, data_dir=self.data_dir,
                     profile=profile,
-                    cancel_check=lambda: (self.store.get_job(job_id) or {}).get("status") == "cancelling",
+                    cancel_check=lambda: (
+                        (self.store.get_job(job_id) or {}).get(
+                            "status") == "cancelling"
+                        or self.store.interrupt_requested(job_id)),
                     approval_consumed=bool(approval_consumed),
                     delegate=lambda a: (
                         self.delegate_to_worker(
@@ -1910,11 +2239,29 @@ class Runtime:
                     outcome = {"ok": False, "harness_error": True,
                                "error": "%s: %s" % (type(e).__name__, e)}
                 outcome = _policy.redact_value(outcome)
-                status_text = "ok" if outcome.get("ok") else "error"
-                if outcome.get("exit_code") is not None:
-                    status_text = "exit:%s" % outcome.get("exit_code")
-                self.store.journal_finish(journal_key, outcome,
-                                          exit_status=status_text)
+                if outcome.get("cancelled") and \
+                        self.store.interrupt_requested(job_id):
+                    # The operator interrupted this execution: the
+                    # process group was killed mid-run, so side
+                    # effects are unknown. Journal it interrupted
+                    # (never finished) so resume treats it honestly.
+                    outcome = {
+                        "ok": False, "interrupted": True,
+                        "unknown": True,
+                        "error": "interrupted by operator during "
+                                 "execution; outcome unknown",
+                        "stdout": outcome.get("stdout") or "",
+                        "stderr": outcome.get("stderr") or ""}
+                    self.store.journal_mark_interrupted(
+                        journal_key, outcome)
+                    status_text = "interrupted"
+                else:
+                    status_text = "ok" if outcome.get("ok") else "error"
+                    if outcome.get("exit_code") is not None:
+                        status_text = "exit:%s" % outcome.get(
+                            "exit_code")
+                    self.store.journal_finish(journal_key, outcome,
+                                              exit_status=status_text)
                 try:
                     _receipts.issue_receipt(
                         self.store, self.data_dir, job_id, journal_key,
@@ -1934,6 +2281,22 @@ class Runtime:
                 return outcome
 
             result = _run_once(idem_key)
+            if result.get("interrupted") or \
+                    self.store.interrupt_requested(job_id):
+                # The interrupted (or just-finished) call stays
+                # pending: on resume it re-authorizes and the
+                # journal decides — finished rows replay their
+                # cached result, interrupted idempotent calls
+                # re-run, interrupted non-idempotent calls are
+                # reported unknown. Its tool result is appended
+                # then, never now.
+                self.store.update_job(job_id,
+                                      pending=calls[call_index:],
+                                      messages=messages)
+                return {"status": "interrupted", "messages": messages,
+                        "signature": "", "result_hash": "",
+                        "had_error": False, "error_text": "",
+                        "capability_missing": capability_missing}
             # Missing-binary recovery: detect the capability, install
             # it (workspace-local autonomously; host via approval),
             # and retry the step once. The detection, install, and

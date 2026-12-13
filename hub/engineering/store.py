@@ -32,7 +32,8 @@ import time
 import uuid
 
 JOB_STATUSES = (
-    "queued", "running", "waiting_approval", "paused", "cancelling",
+    "queued", "running", "waiting_approval", "waiting_clarification",
+    "paused", "cancelling",
     "cancelled", "interrupted", "budget_exhausted", "failed",
     "reported", "verified_complete",
 )
@@ -623,6 +624,71 @@ class Store:
                 "UPDATE tool_journal SET status='finished',result_json=?,"
                 "result_hash=?,exit_status=?,finished_at=? WHERE idempotency_key=?",
                 (result_json[:200000], result_hash, str(exit_status),
+                 _now(), idempotency_key))
+            row = c.execute(
+                "SELECT * FROM tool_journal WHERE idempotency_key=?",
+                (idempotency_key,)).fetchone()
+            return dict(row) if row else None
+        return self._tx(_do)
+
+    def journal_interrupt(self, job_id, result=None):
+        """Mark every started journal row for a job interrupted.
+
+        An operator interrupt (or a worker kill) leaves in-flight
+        tool executions with unknown side effects. Marking them
+        'interrupted' — not 'finished' — keeps resume honest:
+        non-idempotent calls are never blindly replayed (the model
+        is told the outcome is unknown), idempotent calls may run
+        again under the same key. Returns the interrupted rows.
+        """
+        payload = result or {"ok": False, "interrupted": True,
+                             "unknown": True,
+                             "error": "interrupted by operator; "
+                                      "execution outcome unknown"}
+        result_json = _dumps(payload)
+        result_hash = hashlib.sha256(
+            result_json.encode("utf-8")).hexdigest()
+
+        def _do(c):
+            rows = c.execute(
+                "SELECT * FROM tool_journal WHERE job_id=?"
+                " AND status='started' ORDER BY started_at",
+                (job_id,)).fetchall()
+            out = []
+            for row in rows:
+                row = dict(row)
+                c.execute(
+                    "UPDATE tool_journal SET status='interrupted',"
+                    "result_json=?,result_hash=?,exit_status=?,"
+                    "finished_at=? WHERE idempotency_key=?",
+                    (result_json[:200000], result_hash, "interrupted",
+                     _now(), row["idempotency_key"]))
+                row["status"] = "interrupted"
+                row["result_json"] = result_json
+                row["result_hash"] = result_hash
+                row["exit_status"] = "interrupted"
+                out.append(row)
+            return out
+        return self._tx(_do)
+
+    def journal_mark_interrupted(self, idempotency_key, result):
+        """Mark one journal row interrupted (operator interrupt).
+
+        The row keeps its result payload (partial output is
+        evidence) but its status is 'interrupted', so resume
+        treats it like a crash-unknown row: non-idempotent calls
+        are not replayed, idempotent calls may re-run.
+        """
+        result_json = _dumps(result)
+        result_hash = hashlib.sha256(
+            result_json.encode("utf-8")).hexdigest()
+
+        def _do(c):
+            c.execute(
+                "UPDATE tool_journal SET status='interrupted',"
+                "result_json=?,result_hash=?,exit_status=?,"
+                "finished_at=? WHERE idempotency_key=?",
+                (result_json[:200000], result_hash, "interrupted",
                  _now(), idempotency_key))
             row = c.execute(
                 "SELECT * FROM tool_journal WHERE idempotency_key=?",
@@ -1253,6 +1319,87 @@ class Store:
                 c.execute("UPDATE steering SET applied=1 WHERE id=?", (sid,))
             return [dict(r)["message"] for r in rows]
         return self._tx(_do)
+
+    # ---- conversational layer state (job extra) ----------------------
+    # Interrupt requests and clarification state live in the job's
+    # extra dict so the worker process, the bridge, and the runtime
+    # all observe the same durable flags. Merges are atomic.
+
+    def merge_job_extra(self, job_id, updates):
+        """Atomically merge keys into the job's extra dict.
+
+        A value of None deletes the key. Returns the merged extra.
+        """
+        def _do(c):
+            row = c.execute(
+                "SELECT extra_json FROM jobs WHERE id=?",
+                (job_id,)).fetchone()
+            if row is None:
+                return None
+            extra = _loads(dict(row)["extra_json"], {})
+            if not isinstance(extra, dict):
+                extra = {}
+            for key, value in (updates or {}).items():
+                if value is None:
+                    extra.pop(key, None)
+                else:
+                    extra[key] = value
+            c.execute(
+                "UPDATE jobs SET extra_json=?,updated_at=? WHERE id=?",
+                (_dumps(extra), _now(), job_id))
+            return extra
+        return self._tx(_do)
+
+    def request_interrupt(self, job_id, redirect=""):
+        """Record an operator interrupt request (durable flag).
+
+        The running worker observes it at step boundaries, after
+        provider calls, and through tool cancel checks; the bridge
+        additionally terminates the worker process so an in-flight
+        provider call is cancelled immediately. Returns the
+        interrupt record.
+        """
+        record = {"requested_at": _now(),
+                  "redirect": str(redirect or "")[:4000],
+                  "settled_at": None, "phase": ""}
+        self.merge_job_extra(job_id, {"interrupt": record})
+        self.add_event(job_id, "interrupt_requested",
+                       str(redirect or "")[:500])
+        return record
+
+    def interrupt_requested(self, job_id):
+        job = self.get_job(job_id)
+        if not job:
+            return False
+        record = (job.get("extra") or {}).get("interrupt") or {}
+        return bool(record.get("requested_at")
+                    and not record.get("settled_at"))
+
+    def interrupt_record(self, job_id):
+        job = self.get_job(job_id)
+        if not job:
+            return {}
+        record = (job.get("extra") or {}).get("interrupt") or {}
+        return dict(record) if isinstance(record, dict) else {}
+
+    def settle_interrupt(self, job_id, phase=""):
+        """Mark the pending interrupt settled; returns the record."""
+        record = self.interrupt_record(job_id)
+        record["settled_at"] = _now()
+        record["phase"] = str(phase or record.get("phase") or "")
+        self.merge_job_extra(job_id, {"interrupt": record})
+        return record
+
+    def set_clarification(self, job_id, clarification):
+        self.merge_job_extra(job_id, {"clarification": clarification})
+        return clarification
+
+    def get_clarification(self, job_id):
+        job = self.get_job(job_id)
+        if not job:
+            return {}
+        record = (job.get("extra") or {}).get("clarification") or {}
+        return dict(record) if isinstance(record, dict) else {}
 
     def add_checkpoint(self, job_id, step, state=None, snapshot=None,
                        task_id=""):
