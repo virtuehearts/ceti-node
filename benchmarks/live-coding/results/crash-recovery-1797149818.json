@@ -1,0 +1,43 @@
+{
+  "job_id": "a863117d0950416ab95c76c194651218",
+  "model": "Qwen3.5-0.8B-Q4_K_M",
+  "pre_kill": {
+    "status": "running",
+    "calls": 1,
+    "journal_rows": 0,
+    "tasks": 5
+  },
+  "post_restart_status": "running",
+  "unknown_journal_rows": 0,
+  "final_status": "running",
+  "final_calls": 1,
+  "receipts": {
+    "total": 2,
+    "verified": 0,
+    "rate": 0.0,
+    "failures": [
+      {
+        "receipt_id": "302c85b475784001b45569169730ce0a",
+        "detail": "ledger event for receipt not found"
+      },
+      {
+        "receipt_id": "4653ea5ba90b45a6a6b8c8ea34599d10",
+        "detail": "ledger event for receipt not found"
+      }
+    ]
+  },
+  "checks": {
+    "objective_preserved": true,
+    "status_reconciled": true,
+    "budget_calls_preserved": true,
+    "usage_preserved": true,
+    "journal_preserved": true,
+    "tasks_preserved": true,
+    "no_orphan_workers": true,
+    "saw_real_work_before_kill": false,
+    "completed_ops_not_repeated": true,
+    "receipt_chain_valid": false,
+    "mission_resumed": false
+  },
+  "passed": false
+}
