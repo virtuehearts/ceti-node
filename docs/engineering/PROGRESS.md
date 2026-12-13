@@ -489,16 +489,17 @@ bar no provider cleared.
 
 `benchmarks/live-coding/crash_recovery_test.py` kills the worker
 mid-mission (SIGKILL to the process group) and restarts on the
-same store. Results (`crash-recovery-1797151717.json`):
+same store. Results (`crash-recovery-1797155904.json`, **all 11 checks
+pass**):
 
 - Pre-kill: status running, calls 3, journal 4 rows, usage
-  13,556 tokens, tasks 5. Post-restart: **identical numbers**,
+  13,591 tokens, tasks 5. Post-restart: **identical numbers**,
   status reconciled to `interrupted` after lease expiry.
 - No orphan workers after the kill (process-group kill).
 - Completed operations not repeated (idempotency keys);
   uncertain rows reconciled, never blindly replayed.
-- Receipt chain valid after resume: **23/23 verified**.
-- Mission resumed and ran to 12 calls, pausing on the loop
+- Receipt chain valid after resume: **28/28 verified**.
+- Mission resumed and ran to 24 calls, pausing on the loop
   guard's second trip (a legitimate resumed outcome).
 - Supplementary: three sandbox restarts during A.1 killed live
   benchmark missions; SQLite state survived intact each time

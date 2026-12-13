@@ -97,13 +97,12 @@ standard preset's 400k input cap binds at ~27–34 calls.
 
 Worker subprocess SIGKILLed mid-mission (journal 4 rows, calls 3),
 restarted on the same store. Before/after restart numbers are
-identical: calls 3, usage 13,556 tokens, journal 4 rows, tasks 5;
+identical: calls 3, usage 13,591 tokens, journal 4 rows, tasks 5;
 status reconciled `running → interrupted` after lease expiry;
 completed operations not repeated (idempotency keys); receipts
-23/23 verified after resume; no orphan workers. The resumed
-mission ran to 12 calls and paused on the loop guard.
-(`crash-recovery-1797151717.json`; rerun with the corrected
-resume check in flight at writing.)
+28/28 verified after resume; no orphan workers. The resumed
+mission ran to 24 calls and paused on the loop guard's second
+trip. **All 11 checks pass** (`crash-recovery-1797155904.json`).
 
 Supplementary evidence: three sandbox restarts during Phase A.1
 killed live benchmark missions; SQLite job state survived intact
