@@ -1,0 +1,299 @@
+"""Engineering sandbox: Landlock/netns/seccomp enforcement honesty.
+
+Enforcement tests run for real where the host provides the
+mechanism (this sandbox: Landlock ABI 8 + netns + seccomp) and
+skip cleanly, with the probe's reason, only where a mechanism is
+genuinely absent.
+"""
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from hub.engineering import executor, sandbox
+
+PROBE = sandbox.probe_isolation()
+LANDLOCK = PROBE["landlock"]["available"]
+NETNS = PROBE["netns"]["available"]
+SECCOMP = PROBE["seccomp"]["available"]
+
+
+def _free_port():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
+def _pid_dead(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
+            state = f.read().rsplit(")", 1)[-1].split()[0]
+        return state == "Z"
+    except OSError:
+        return True
+
+
+class SandboxProbeTests(unittest.TestCase):
+    def test_probe_shape_and_label_honesty(self):
+        for name in ("landlock", "netns", "seccomp", "bubblewrap"):
+            self.assertIn(name, PROBE)
+            self.assertIn("available", PROBE[name])
+            self.assertTrue(PROBE[name]["reason"], name)
+        self.assertIn("abi", PROBE["landlock"])
+        expected_genuine = bool(
+            (LANDLOCK and (NETNS or SECCOMP))
+            or PROBE["bubblewrap"]["available"])
+        self.assertEqual(PROBE["genuine"], expected_genuine)
+        if LANDLOCK:
+            parts = ["landlock"]
+            if NETNS:
+                parts.append("netns")
+            if SECCOMP:
+                parts.append("seccomp")
+            self.assertEqual(PROBE["label"], "+".join(parts))
+        elif PROBE["bubblewrap"]["available"]:
+            self.assertEqual(PROBE["label"], "bubblewrap")
+        else:
+            self.assertEqual(PROBE["label"], "restricted_subprocess")
+            self.assertFalse(PROBE["genuine"])
+        self.assertEqual(executor.isolation_label(), PROBE["label"])
+        self.assertEqual(sandbox.isolation_is_genuine(PROBE["label"]),
+                         PROBE["genuine"])
+        self.assertFalse(sandbox.isolation_is_genuine("restricted_subprocess"))
+        self.assertFalse(sandbox.isolation_is_genuine("landlock"))
+        self.assertTrue(sandbox.isolation_is_genuine("bubblewrap"))
+
+
+class SandboxEnforcementTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.workspace = os.path.join(self._tmp.name, "ws")
+        os.makedirs(self.workspace)
+        self.outside_secret = os.path.join(self._tmp.name, "outside.txt")
+        with open(self.outside_secret, "w") as f:
+            f.write("outside secret")
+
+    def _python(self, code, **kw):
+        return executor.run_argv(
+            [sys.executable, "-I", "-c", code], self.workspace, **kw)
+
+    @unittest.skipUnless(LANDLOCK, "Landlock unavailable: %s"
+                         % PROBE["landlock"]["reason"])
+    def test_landlock_confines_filesystem(self):
+        inside = self._python(
+            "open('inside.txt','w').write('ok'); print(open('inside.txt').read())")
+        self.assertTrue(inside["ok"], inside)
+        self.assertIn("ok", inside["stdout"])
+        self.assertEqual(inside["isolation"], PROBE["label"])
+        read_out = self._python(
+            "print(open(%r).read())" % self.outside_secret)
+        self.assertFalse(read_out["ok"], read_out)
+        self.assertNotIn("outside secret", read_out["stdout"])
+        write_out = self._python(
+            "open(%r,'w').write('escape')"
+            % os.path.join(self._tmp.name, "escape.txt"))
+        self.assertFalse(write_out["ok"], write_out)
+        self.assertFalse(os.path.exists(
+            os.path.join(self._tmp.name, "escape.txt")))
+        write_etc = self._python(
+            "open('/etc/ceti-sandbox-escape-test','w').write('x')")
+        self.assertFalse(write_etc["ok"], write_etc)
+        # Subprocesses inherit the restriction (no interpreter escape).
+        cat_out = self._python(
+            "import subprocess,sys; "
+            "r=subprocess.run(['/bin/cat',%r],capture_output=True,text=True); "
+            "print(r.returncode); print(r.stdout)" % self.outside_secret)
+        self.assertNotIn("outside secret", cat_out["stdout"])
+
+    @unittest.skipUnless(LANDLOCK and (NETNS or SECCOMP),
+                         "genuine network isolation unavailable")
+    def test_network_blocked_and_allowed_path_still_confined(self):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        connect_code = (
+            "import socket; s=socket.socket(); s.settimeout(3); "
+            "s.connect(('127.0.0.1',%d)); print('connected')" % port)
+        blocked = self._python(connect_code)
+        self.assertFalse(blocked["ok"], blocked)
+        self.assertNotIn("connected", blocked["stdout"])
+        allowed = self._python(connect_code, allow_network=True)
+        self.assertTrue(allowed["ok"], allowed)
+        self.assertIn("connected", allowed["stdout"])
+        self.assertEqual(allowed["isolation"], "landlock (network allowed)")
+        confined = self._python(
+            "print(open(%r).read())" % self.outside_secret,
+            allow_network=True)
+        self.assertFalse(confined["ok"], confined)
+        self.assertNotIn("outside secret", confined["stdout"])
+
+    @unittest.skipUnless(SECCOMP, "seccomp unavailable: %s"
+                         % PROBE["seccomp"]["reason"])
+    def test_seccomp_blocks_socket_creation(self):
+        result = self._python("import socket; socket.socket(); print('sock')")
+        self.assertFalse(result["ok"], result)
+        self.assertNotIn("sock", result["stdout"])
+        self.assertTrue("PermissionError" in result["stderr"]
+                        or "Operation not permitted" in result["stderr"],
+                        result["stderr"])
+        # Ordinary work still runs under the filter.
+        ok = self._python("print(6*7)")
+        self.assertTrue(ok["ok"], ok)
+        self.assertIn("42", ok["stdout"])
+
+    def test_require_isolation_fails_closed_when_unavailable(self):
+        fake_probe = {
+            "landlock": {"available": False, "abi": None,
+                         "reason": "forced unavailable for test"},
+            "netns": {"available": False, "reason": "forced"},
+            "seccomp": {"available": False, "reason": "forced"},
+            "bubblewrap": {"available": False, "reason": "forced"},
+            "label": "restricted_subprocess", "genuine": False}
+        marker = os.path.join(self.workspace, "should-not-exist.txt")
+        with patch.object(sandbox, "probe_isolation",
+                          return_value=fake_probe):
+            denied = self._python(
+                "open('should-not-exist.txt','w').write('x')",
+                require_isolation=True)
+            self.assertFalse(denied["ok"], denied)
+            self.assertTrue(denied["error"].startswith(
+                "isolation unavailable"), denied)
+            self.assertFalse(os.path.exists(marker))
+            # Without the requirement the same host runs restricted.
+            restricted = self._python("print('restricted-ok')")
+            self.assertTrue(restricted["ok"], restricted)
+            self.assertEqual(restricted["isolation"], "restricted_subprocess")
+
+    @unittest.skipUnless(LANDLOCK, "Landlock unavailable")
+    def test_sandbox_setup_failure_never_executes(self):
+        marker = os.path.join(self.workspace, "should-not-exist.txt")
+        with patch.object(sandbox, "_apply_landlock",
+                          side_effect=sandbox.SandboxUnavailable(
+                              "forced landlock failure")):
+            result = self._python(
+                "open('should-not-exist.txt','w').write('x')")
+        self.assertFalse(result["ok"], result)
+        self.assertIn("sandbox_error", result)
+        self.assertTrue(result["error"].startswith("isolation unavailable"))
+        self.assertFalse(os.path.exists(marker))
+
+    def test_missing_binary_contract_preserved(self):
+        result = executor.run_argv(
+            ["ceti-definitely-not-a-real-binary"], self.workspace)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["missing_binary"],
+                         "ceti-definitely-not-a-real-binary")
+
+    def test_tmpdir_inside_workspace(self):
+        result = self._python(
+            "import os,tempfile; print(os.environ.get('TMPDIR')); "
+            "print(tempfile.gettempdir())")
+        self.assertTrue(result["ok"], result)
+        tmpdir = os.path.join(self.workspace, ".tmp")
+        self.assertIn(tmpdir, result["stdout"])
+        self.assertTrue(os.path.isdir(tmpdir))
+
+    def test_timeout_kills_sleeper(self):
+        started = time.time()
+        result = self._python("import time; time.sleep(60)", timeout=2)
+        self.assertTrue(result["timed_out"], result)
+        self.assertFalse(result["ok"])
+        self.assertLess(time.time() - started, 20)
+
+    def test_cancel_kills_whole_tree_and_frees_port(self):
+        port = _free_port()
+        code = (
+            "import socket,subprocess,sys,time,os\n"
+            "s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,"
+            "socket.SO_REUSEADDR,1); s.bind(('127.0.0.1',%d)); s.listen(1)\n"
+            "child=subprocess.Popen([sys.executable,'-c',"
+            "'import time; time.sleep(60)'])\n"
+            "open('pids.txt','w').write('%%d %%d' %% (os.getpid(), child.pid))\n"
+            "time.sleep(60)\n" % port)
+        flip = {"at": time.time() + 2}
+        result = self._python(
+            code, timeout=60, allow_network=True,
+            cancel_check=lambda: time.time() > flip["at"])
+        self.assertTrue(result["cancelled"], result)
+        with open(os.path.join(self.workspace, "pids.txt")) as f:
+            parent_pid, child_pid = (int(p) for p in f.read().split())
+        deadline = time.time() + 10
+        while time.time() < deadline and not (
+                _pid_dead(parent_pid) and _pid_dead(child_pid)):
+            time.sleep(0.2)
+        self.assertTrue(_pid_dead(parent_pid), "sleeper still alive")
+        self.assertTrue(_pid_dead(child_pid), "grandchild still alive")
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.settimeout(2)
+        try:
+            self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0,
+                                "orphan still holding the port")
+        finally:
+            probe.close()
+
+    def test_job_tools_venv_creation_inside_sandbox(self):
+        job_dir = os.path.join(self._tmp.name, "job")
+        workspace = os.path.join(job_dir, "workspace")
+        tools = os.path.join(job_dir, "tools")
+        os.makedirs(workspace)
+        os.makedirs(tools)
+        venv_dir = os.path.join(tools, "venv")
+        result = executor.run_argv(
+            [sys.executable, "-m", "venv", "--without-pip", venv_dir],
+            workspace, timeout=120)
+        self.assertTrue(result["ok"], result)
+        venv_python = os.path.join(venv_dir, "bin", "python")
+        self.assertTrue(os.path.isfile(venv_python))
+        run = executor.run_argv(
+            [venv_python, "-I", "-c", "print('venv-ok')"], workspace,
+            path_dirs=[os.path.join(venv_dir, "bin")])
+        self.assertTrue(run["ok"], run)
+        self.assertIn("venv-ok", run["stdout"])
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_git_worktree_status_inside_sandbox(self):
+        project = os.path.join(self._tmp.name, "project")
+        os.makedirs(project)
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*args, cwd=project):
+            subprocess.run(["git"] + list(args), cwd=cwd, env=env,
+                           check=True, capture_output=True, text=True)
+
+        git("init", "-b", "main")
+        git("config", "user.email", "test@ceti.local")
+        git("config", "user.name", "CETI Test")
+        with open(os.path.join(project, "a.txt"), "w") as f:
+            f.write("a\n")
+        git("add", "a.txt")
+        git("commit", "-m", "init")
+        job_dir = os.path.join(self._tmp.name, "job")
+        worktree = os.path.join(job_dir, "worktree")
+        os.makedirs(job_dir)
+        git("worktree", "add", "--detach", worktree, "HEAD")
+        result = executor.run_argv(
+            ["git", "-C", worktree, "status", "--porcelain=v1"],
+            worktree, timeout=60)
+        self.assertTrue(result["ok"], result)
+
+
+if __name__ == "__main__":
+    unittest.main()

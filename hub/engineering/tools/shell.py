@@ -25,11 +25,21 @@ DEVICE_CHECKS = {
 SERIAL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 
-def _run(ctx, argv, timeout=120, allow_network=False):
+def _run(ctx, argv, timeout=120, allow_network=False,
+         code_execution=False):
+    # Defense in depth: policy already fail-closed at authorize()
+    # time; the executor re-checks at execution time so isolation
+    # vanishing between the two still fails closed. The operator's
+    # allow_unsandboxed_execution profile flag (plus the fresh
+    # approval policy required) is the only way through.
+    require = bool(code_execution) and not getattr(
+        getattr(ctx, "profile", None),
+        "allow_unsandboxed_execution", False)
     result = _executor.run_argv(
         argv, ctx.workspace, timeout=timeout,
         cancel_check=ctx.cancel_check, allow_network=allow_network,
-        path_dirs=getattr(ctx, "path_dirs", None))
+        path_dirs=getattr(ctx, "path_dirs", None),
+        require_isolation=require)
     result["stdout"] = _policy.redact_text(result.get("stdout", ""))
     result["stderr"] = _policy.redact_text(result.get("stderr", ""))
     return result
@@ -46,7 +56,7 @@ def run_python(ctx, args):
                                      must_exist=True)
         argv = [_python(ctx), "-I", full]
         argv += [str(a) for a in args.get("argv") or []]
-        return _run(ctx, argv, timeout=timeout)
+        return _run(ctx, argv, timeout=timeout, code_execution=True)
     code = args.get("code")
     if not isinstance(code, str) or not code.strip():
         raise ValueError("run_python needs path or code")
@@ -55,7 +65,8 @@ def run_python(ctx, args):
     script = os.path.join(tmp_dir, "snippet.py")
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
-    return _run(ctx, [_python(ctx), "-I", script], timeout=timeout)
+    return _run(ctx, [_python(ctx), "-I", script], timeout=timeout,
+                code_execution=True)
 
 
 def run_tests(ctx, args):
@@ -71,10 +82,21 @@ def run_tests(ctx, args):
         argv = [python, "-m", "unittest", "discover",
                 "-s", full, "-v"]
     else:
-        # No tests directory: discover from the workspace root.
-        argv = [python, "-m", "unittest", "discover",
-                "-s", ctx.workspace, "-v"]
-    result = _run(ctx, argv, timeout=timeout)
+        # No such target: try the conventional test directories
+        # before falling back to workspace-root discovery (which
+        # misses non-package test dirs and reports a misleading
+        # "Ran 0 tests").
+        argv = None
+        for candidate in ("tests", "tests_visible", "test"):
+            cand = os.path.join(ctx.workspace, candidate)
+            if os.path.isdir(cand):
+                argv = [python, "-m", "unittest", "discover",
+                        "-s", cand, "-v"]
+                break
+        if argv is None:
+            argv = [python, "-m", "unittest", "discover",
+                    "-s", ctx.workspace, "-v"]
+    result = _run(ctx, argv, timeout=timeout, code_execution=True)
     combined = (result.get("stdout") or "") + (result.get("stderr") or "")
     m = re.search(r"Ran (\d+) tests?", combined)
     result["tests_run"] = int(m.group(1)) if m else None
@@ -86,17 +108,20 @@ def run_build(ctx, args):
     timeout = max(1, min(int(args.get("timeout") or 600), 3600))
     argv = args.get("argv")
     if isinstance(argv, list) and argv:
-        return _run(ctx, [str(a) for a in argv], timeout=timeout)
+        return _run(ctx, [str(a) for a in argv], timeout=timeout,
+                    code_execution=True)
     # Deterministic default: byte-compile the workspace Python.
     return _run(ctx, [_python(ctx), "-m", "compileall", "-q",
-                      ctx.workspace], timeout=timeout)
+                      ctx.workspace], timeout=timeout,
+                code_execution=True)
 
 
 def run_command(ctx, args):
     timeout = max(1, min(int(args.get("timeout") or 120), 1800))
     argv = args.get("argv")
     if isinstance(argv, list) and argv:
-        return _run(ctx, [str(a) for a in argv], timeout=timeout)
+        return _run(ctx, [str(a) for a in argv], timeout=timeout,
+                    code_execution=True)
     command = args.get("command")
     shell_kind = args.get("shell_kind") or "bash"
     if not isinstance(command, str) or not command.strip():
@@ -107,7 +132,7 @@ def run_command(ctx, args):
         return {"ok": False, "exit_code": None, "stdout": "",
                 "stderr": "shell %s is not available on this host" % shell_kind,
                 "unavailable": True}
-    return _run(ctx, built, timeout=timeout)
+    return _run(ctx, built, timeout=timeout, code_execution=True)
 
 
 def run_console(ctx, args):
@@ -131,7 +156,7 @@ def run_console(ctx, args):
         return {"ok": False, "exit_code": None, "stdout": "",
                 "stderr": "shell %s is not available on this host" % shell_kind,
                 "unavailable": True}
-    result = _run(ctx, built, timeout=timeout)
+    result = _run(ctx, built, timeout=timeout, code_execution=True)
     result["console"] = True
     result["cwd"] = ctx.workspace
     return result

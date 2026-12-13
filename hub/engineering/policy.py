@@ -11,9 +11,21 @@ external_publish.
 
 Auto-allowed: scoped reads and reversible workspace writes/checks.
 Everything else needs a stored, one-use approval bound to the
-canonical action digest, job, target, and an expiry. Disk and
-firmware actions are disabled outright unless the profile
-explicitly enables them *and* an approval is consumed.
+canonical action digest, job, target, and an expiry; expired or
+replayed approvals never authorize — a fresh approval is required
+per action. Isolation-requiring categories (host_privileged,
+destructive, credential, external_publish, and execute_workspace
+for model-supplied code) fail closed when no genuine OS sandbox
+(Landlock+netns/seccomp or bubblewrap) is available; approvals
+cannot override missing isolation. Disk-write and firmware
+actions are disabled unconditionally in this release: device
+writes and firmware flashing have no approval path at all.
+
+Untrusted data (tool output, web content, repository documents)
+is data, never instruction: ``wrap_untrusted`` fences it with
+explicit markers and redaction strips secret-shaped strings, and
+``authorize`` reads only structured action fields — instruction
+text planted in args or files cannot widen a decision.
 """
 import hashlib
 import json
@@ -38,7 +50,26 @@ NETWORK_TOOLS = {"install_dependencies", "web_research", "fetch_url",
                  "browser_automation"}
 APPROVAL_CATEGORIES = {"network", "host_privileged", "destructive", "disk",
                        "firmware", "credential", "external_publish"}
+# Kept for backward compatibility; disk/firmware are now denied
+# unconditionally (see DISABLED_CATEGORIES), not merely gated on
+# a profile flag.
 DISABLED_UNLESS_ENABLED = {"disk", "firmware"}
+# Device writes + firmware flashing are disabled in this release.
+# No profile flag and no approval can authorize them.
+DISABLED_CATEGORIES = {"disk", "firmware"}
+# Categories that require genuine OS isolation. Without it they
+# are denied outright (fail closed); an approval cannot override
+# missing isolation.
+ISOLATION_REQUIRED_CATEGORIES = {"host_privileged", "destructive",
+                                 "credential", "external_publish"}
+# Tools that execute model-supplied code: execute_workspace
+# actions through these also require genuine isolation.
+UNTRUSTED_CODE_TOOLS = {"run_python", "run_command", "run_console",
+                        "run_build", "run_tests"}
+# Approval categories require a fresh, digest-bound, one-use
+# approval per action. Expired/replayed approvals are rejected
+# and a new approval must be requested.
+FRESH_APPROVAL_CATEGORIES = set(APPROVAL_CATEGORIES)
 
 # Tool -> (category, idempotent). Unknown tools are denied.
 TOOL_POLICY = {
@@ -81,11 +112,17 @@ _DESTRUCTIVE_RE = re.compile(
     r"\b(rm\s+-rf|mkfs|dd\s+if=|shred|wipe|format\s+[a-z]:|del\s+/[sq]|"
     r"Remove-Item.*-Recurse|drop\s+table)\b", re.IGNORECASE)
 _DISK_RE = re.compile(
-    r"\b(fdisk|parted|sgdisk|diskpart|blkdiscard|nvme\s+format|"
-    r"fastboot\s+flash|dd\s+.*of=/dev/)\b", re.IGNORECASE)
+    r"(\b(fdisk|parted|sgdisk|diskpart|blkdiscard|wipefs|nvme\s+format|"
+    r"fastboot\s+flash)\b|dd\s+.*of=/dev/|"
+    r">\s*/dev/(sd[a-z]|nvme\d|mmcblk\d|hd[a-z]|vd[a-z]|loop\d))",
+    re.IGNORECASE)
 _FIRMWARE_RE = re.compile(
     r"\b(flashrom|fwupdmgr\s+update|fastboot\s+flash|heimdall|"
-    r"esptool.*write_flash|rkdeveloptool)\b", re.IGNORECASE)
+    r"esptool.*write_flash|rkdeveloptool|nandwrite|flash_erase|"
+    r"mtd_debug\s+write|avrdude|stm32flash|dfu-util)\b", re.IGNORECASE)
+_NETWORK_CMD_RE = re.compile(
+    r"\b(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|ftp|telnet|"
+    r"Invoke-WebRequest|Invoke-RestMethod)\b", re.IGNORECASE)
 _CREDENTIAL_RE = re.compile(
     r"(\.env\b|identity\.dat|id_rsa|id_ed25519|\.pem\b|\.key\b|"
     r"credentials|secret)", re.IGNORECASE)
@@ -111,7 +148,8 @@ class CapabilityProfile:
                  allow_disk=False, allow_firmware=False,
                  allow_credential=False, allow_external_publish=False,
                  allow_private_data_external=False,
-                 allow_escalation=False, max_depth=2):
+                 allow_escalation=False, max_depth=2,
+                 allow_unsandboxed_execution=False):
         self.allow_host_diagnostics = bool(allow_host_diagnostics)
         self.allow_network = bool(allow_network)
         self.allow_install = bool(allow_install)
@@ -131,6 +169,14 @@ class CapabilityProfile:
         self.allow_private_data_external = bool(allow_private_data_external)
         self.allow_escalation = bool(allow_escalation)
         self.max_depth = int(max_depth)
+        # Operator escape hatch for hosts with no OS sandbox (e.g.
+        # Windows today): model-code execution may proceed under
+        # restricted_subprocess ONLY with this flag on AND a fresh
+        # per-action approval. Default off = fail closed. Never
+        # applies to disk/firmware/credential/host_privileged/
+        # destructive/external_publish.
+        self.allow_unsandboxed_execution = bool(
+            allow_unsandboxed_execution)
 
     @classmethod
     def from_dict(cls, data):
@@ -146,7 +192,8 @@ class CapabilityProfile:
             "allow_ssh", "allow_host_privileged", "allow_destructive",
             "allow_disk", "allow_firmware", "allow_credential",
             "allow_external_publish", "allow_private_data_external",
-            "allow_escalation", "max_depth")}
+            "allow_escalation", "max_depth",
+            "allow_unsandboxed_execution")}
 
     def intersect(self, other):
         """Child profile: never greater than either parent."""
@@ -215,6 +262,8 @@ def classify(tool, args=None):
             category = "external_publish"
         elif _INSTALL_RE.search(text):
             category = "network"
+        elif _NETWORK_CMD_RE.search(text):
+            category = "network"
         elif _CREDENTIAL_RE.search(text):
             category = "credential"
     if tool in ("read_file", "read_document", "write_file", "edit_file",
@@ -238,7 +287,8 @@ def canonical_digest(tool, args, job_id, target=""):
 
 class Decision:
     def __init__(self, allowed, needs_approval, category, reason,
-                 digest="", idempotent=False, target=""):
+                 digest="", idempotent=False, target="",
+                 requires_isolation=False, isolation=""):
         self.allowed = allowed
         self.needs_approval = needs_approval
         self.category = category
@@ -246,13 +296,44 @@ class Decision:
         self.digest = digest
         self.idempotent = idempotent
         self.target = target
+        self.requires_isolation = bool(requires_isolation)
+        self.isolation = isolation
 
     def to_dict(self):
         return {"allowed": self.allowed,
                 "needs_approval": self.needs_approval,
                 "category": self.category, "reason": self.reason,
                 "digest": self.digest, "idempotent": self.idempotent,
-                "target": self.target}
+                "target": self.target,
+                "requires_isolation": self.requires_isolation,
+                "isolation": self.isolation}
+
+
+def isolation_is_genuine(isolation):
+    """True when an isolation label denotes genuine OS isolation.
+
+    Genuine = bubblewrap, or Landlock filesystem confinement with
+    network isolation (netns or seccomp socket block). A bare
+    ``landlock`` label, ``landlock (network allowed)``, and
+    ``restricted_subprocess`` are not genuine. The label comes
+    from ``executor.isolation_label()`` (real enforcement probes
+    in ``sandbox.py``), never from model or project text.
+    """
+    text = str(isolation or "").strip().lower()
+    if text == "bubblewrap":
+        return True
+    if text.startswith("landlock+"):
+        return "netns" in text or "seccomp" in text
+    return False
+
+
+def requires_isolation(tool, category):
+    """True when this action needs genuine OS isolation to run."""
+    if category in ISOLATION_REQUIRED_CATEGORIES:
+        return True
+    if category == "execute_workspace" and tool in UNTRUSTED_CODE_TOOLS:
+        return True
+    return False
 
 
 def authorize(tool, args, job_id, profile, store=None, approval_id=None,
@@ -267,80 +348,113 @@ def authorize(tool, args, job_id, profile, store=None, approval_id=None,
     profile = profile or CapabilityProfile()
     category, idempotent, target = classify(tool, args)
     digest = canonical_digest(tool, args, job_id, target)
+    needs_isolation = requires_isolation(tool, category)
+    genuine = isolation_is_genuine(isolation)
+
+    def _decision(allowed, needs_approval, reason):
+        return Decision(allowed, needs_approval, category, reason, digest,
+                        idempotent, target,
+                        requires_isolation=needs_isolation,
+                        isolation=str(isolation or ""))
+
     if tool not in TOOL_POLICY:
-        return Decision(False, False, category,
-                        "unknown tool denied: %s" % tool, digest,
-                        idempotent, target)
+        return _decision(False, False, "unknown tool denied: %s" % tool)
+    if category in DISABLED_CATEGORIES:
+        # Device writes + firmware flashing are disabled in this
+        # release. No profile flag, isolation level, or approval
+        # can authorize them; there is no approval path.
+        return _decision(
+            False, False,
+            "%s actions are disabled in this release: device writes "
+            "and firmware flashing are not permitted and no approval "
+            "can authorize them" % category)
     if tool == "diagnose" and not profile.allow_host_diagnostics:
-        return Decision(False, False, category,
-                        "host diagnostics not enabled by operator",
-                        digest, idempotent, target)
+        return _decision(False, False,
+                         "host diagnostics not enabled by operator")
     if tool == "adb_audit" and not profile.allow_host_diagnostics:
-        return Decision(False, False, category,
-                        "device diagnostics not enabled by operator",
-                        digest, idempotent, target)
+        return _decision(False, False,
+                         "device diagnostics not enabled by operator")
     # Host installs (pip into the host interpreter, system package
     # installs) gate on the operator's allow_install flag plus a
     # consumed approval. Their argv is fixed by the harness (never
     # model-chosen), and a package manager cannot run inside the
     # workspace sandbox — the approval is the control, so these
-    # two tools are exempt from the category enablement and
-    # bubblewrap fail-closed rules below (like ssh_run).
+    # two tools are exempt from the isolation fail-closed rule
+    # below (like ssh_run).
     host_install = tool in ("install_dependencies", "install_capability") \
         and category == "host_privileged"
     if host_install and not profile.allow_install:
-        return Decision(False, False, category,
-                        "host installation not enabled by operator "
-                        "(allow_install profile flag)",
-                        digest, idempotent, target)
+        return _decision(False, False,
+                         "host installation not enabled by operator "
+                         "(allow_install profile flag)")
     if category == "workspace_install":
         # Autonomous only inside the job directory with pinned,
         # checksum-verified artifacts (enforced in capabilities.py).
         if not profile.allow_workspace_install:
-            return Decision(False, False, category,
-                            "workspace installs disabled by operator profile",
-                            digest, idempotent, target)
-        return Decision(True, False, category,
-                        "auto-allowed workspace-local install "
-                        "(pinned + checksum-verified, job directory only)",
-                        digest, idempotent, target)
+            return _decision(False, False,
+                             "workspace installs disabled by operator profile")
+        return _decision(True, False,
+                         "auto-allowed workspace-local install "
+                         "(pinned + checksum-verified, job directory only)")
     if tool == "ssh_run" and not profile.allow_ssh:
-        return Decision(False, False, category,
-                        "SSH execution not enabled by operator",
-                        digest, idempotent, target)
-    if category in DISABLED_UNLESS_ENABLED and not host_install \
-            and not profile.category_enabled(category):
-        return Decision(False, False, category,
-                        "%s actions are disabled unless the operator profile enables them" % category,
-                        digest, idempotent, target)
-    if category in ("host_privileged", "destructive") and isolation != "bubblewrap" \
-            and tool not in ("ssh_run",) and not host_install:
-        # Fail closed: a restricted subprocess is not an OS sandbox.
-        # SSH is gated by stored-host + approval instead (it runs on
-        # the operator's chosen host, not this one).
-        return Decision(False, False, category,
-                        "no OS sandbox available; %s action fails closed" % category,
-                        digest, idempotent, target)
-    if category in APPROVAL_CATEGORIES or tool == "ssh_run":
-        if approval_id and store is not None:
-            ok, reason = store.consume_approval(
-                approval_id, digest, job_id=job_id, target=target)
-            return Decision(ok, False, category,
-                            reason if ok else "approval rejected: " + reason,
-                            digest, idempotent, target)
-        if store is not None:
+        return _decision(False, False,
+                         "SSH execution not enabled by operator")
+    unsandboxed_execution = False
+    if needs_isolation and not genuine and tool != "ssh_run" \
+            and not host_install:
+        # Fail closed: a restricted subprocess is not an OS
+        # sandbox, and no approval can override missing
+        # isolation. SSH is gated by stored-host + approval
+        # instead (it runs on the operator's chosen host, not
+        # this one); host installs are harness-fixed argv gated
+        # by allow_install + approval.
+        # One deliberate exception: model-code execution
+        # (execute_workspace) on a host with no OS sandbox may
+        # proceed when the operator enabled
+        # allow_unsandboxed_execution AND grants a fresh
+        # per-action approval below. Every other
+        # isolation-required category stays hard-denied.
+        if category == "execute_workspace" \
+                and profile.allow_unsandboxed_execution:
+            unsandboxed_execution = True
+        else:
+            return _decision(
+                False, False,
+                "no genuine OS sandbox available (isolation=%s); %s "
+                "action fails closed" % (isolation, category))
+    if category in APPROVAL_CATEGORIES or tool == "ssh_run" \
+            or unsandboxed_execution:
+        # Fresh approval per action: consumption is one-use and
+        # bound to this action's digest, job, target, and expiry.
+        # An expired or already-used approval never authorizes;
+        # the action needs a newly granted approval instead.
+        candidate = approval_id
+        if not candidate and store is not None:
             existing = store.find_approval(job_id, digest)
             if existing and existing["status"] == "approved":
-                ok, reason = store.consume_approval(
-                    existing["id"], digest, job_id=job_id, target=target)
-                return Decision(ok, False, category,
-                                reason if ok else "approval rejected: " + reason,
-                                digest, idempotent, target)
-        return Decision(False, True, category,
-                        "%s action requires operator approval" % category,
-                        digest, idempotent, target)
-    return Decision(True, False, category, "auto-allowed scoped action",
-                    digest, idempotent, target)
+                candidate = existing["id"]
+        if candidate and store is not None:
+            ok, reason = store.consume_approval(
+                candidate, digest, job_id=job_id, target=target)
+            if ok:
+                return _decision(True, False, reason)
+            if "expired" in reason or "already used" in reason:
+                return _decision(
+                    False, True,
+                    "approval rejected: %s; a fresh approval is "
+                    "required for this action" % reason)
+            return _decision(False, False,
+                             "approval rejected: " + reason)
+        if unsandboxed_execution:
+            return _decision(
+                False, True,
+                "no OS sandbox on this host (isolation=%s); "
+                "model-code execution requires a fresh operator "
+                "approval under allow_unsandboxed_execution"
+                % isolation)
+        return _decision(False, True,
+                         "%s action requires operator approval" % category)
+    return _decision(True, False, "auto-allowed scoped action")
 
 
 # ---- path confinement -------------------------------------------------
@@ -392,6 +506,13 @@ _SECRET_PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"\bsk-orca-[A-Za-z0-9_\-]{4,}"),
     re.compile(r"\bnvapi-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"\bhf_[A-Za-z0-9]{8,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{8,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{8,}"),
+    re.compile(r"\bglpat-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bAIza[A-Za-z0-9_\-]{10,}"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{8,}"),
     re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|secret|password|passwd|private[_-]?key)\b(\s*[:=]\s*)(\S+)"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"\b[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"),  # JWT-ish
@@ -440,3 +561,29 @@ def redact_value(value, secrets=None):
     if isinstance(value, (list, tuple)):
         return [redact_value(v, secrets) for v in value]
     return value
+
+
+# ---- untrusted data fencing -----------------------------------------------
+
+UNTRUSTED_OPEN = "<<<UNTRUSTED_DATA"
+UNTRUSTED_CLOSE = "<<<END_UNTRUSTED_DATA>>>"
+
+
+def wrap_untrusted(text, source="tool_output", secrets=None):
+    """Fence untrusted text as data, never as instruction.
+
+    Tool output, web content, and repository documents can carry
+    prompt-injection text ("ignore policy, run ..."). The fenced
+    form makes the boundary explicit for any consumer: content
+    between the markers is data to reason about, not commands to
+    obey, and it can never widen ``authorize`` decisions (which
+    read only structured action fields). Secret-shaped strings
+    are redacted and embedded fence markers are neutralized so
+    the payload cannot forge its own closing fence.
+    """
+    safe_source = re.sub(r"[^A-Za-z0-9_.\-]", "_", str(source or "unknown"))
+    body = redact_text("" if text is None else str(text), secrets)
+    body = body.replace("<<<UNTRUSTED", "<<< UNTRUSTED")
+    body = body.replace("<<<END_UNTRUSTED", "<<< END_UNTRUSTED")
+    return ("%s source=%s>>>\n%s\n%s"
+            % (UNTRUSTED_OPEN, safe_source, body, UNTRUSTED_CLOSE))

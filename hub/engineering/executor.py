@@ -1,13 +1,18 @@
 """Isolated execution: workspaces, scrubbed subprocesses, snapshots.
 
-Isolation honesty: when bubblewrap (``bwrap``) is present it is
-used and labelled ``bubblewrap``; otherwise execution is a
+Isolation honesty: the label always names what was probed and
+enforced. On Linux with a working Landlock LSM, execution runs
+under Landlock filesystem confinement + a private network
+namespace + a seccomp filter (``landlock+netns+seccomp``; see
+``sandbox.py``). Bubblewrap is used only when Landlock is
+unavailable but bwrap genuinely runs. Otherwise execution is a
 ``restricted_subprocess`` — confined cwd, scrubbed environment,
 argv-only (shell=False), process-group kill on timeout/cancel,
 output caps, POSIX rlimits where available. A restricted
-subprocess is not an OS sandbox, so host-privileged and
-destructive actions fail closed in ``policy.authorize`` when no
-sandbox is available.
+subprocess is not an OS sandbox, so isolation-requiring actions
+fail closed in ``policy.authorize`` when no genuine sandbox is
+available, and ``run_argv(require_isolation=True)`` refuses to
+execute at all.
 """
 import hashlib
 import os
@@ -17,6 +22,8 @@ import subprocess
 import sys
 import time
 import uuid
+
+from . import sandbox as _sandbox
 
 EXCLUDE_NAMES = {".git", "data", "models", "__pycache__", ".venv", "venv",
                  "node_modules", "identity.dat", ".env", "ssh_keys"}
@@ -39,23 +46,104 @@ def bwrap_usable():
     global _BWRAP_USABLE
     if _BWRAP_USABLE is not None:
         return _BWRAP_USABLE
-    _BWRAP_USABLE = False
-    exe = shutil.which("bwrap")
-    true_exe = shutil.which("true") or "/usr/bin/true"
-    if exe and os.name != "nt" and os.path.exists(true_exe):
-        try:
-            r = subprocess.run(
-                [exe, "--ro-bind", "/usr", "/usr", "--proc", "/proc",
-                 "--dev", "/dev", "--unshare-net", "--", true_exe],
-                shell=False, capture_output=True, text=True, timeout=15)
-            _BWRAP_USABLE = r.returncode == 0
-        except Exception:
-            _BWRAP_USABLE = False
+    _BWRAP_USABLE = bool(
+        _sandbox.probe_isolation()["bubblewrap"]["available"])
     return _BWRAP_USABLE
 
 
 def isolation_label():
-    return "bubblewrap" if bwrap_usable() else "restricted_subprocess"
+    """Composed isolation label from real enforcement probes.
+
+    Examples: ``landlock+netns+seccomp``, ``landlock+netns``,
+    ``bubblewrap``, ``restricted_subprocess``. Never claims a
+    mechanism whose probe failed.
+    """
+    return _sandbox.probe_isolation()["label"]
+
+
+def isolation_is_genuine():
+    """True when this host provides genuine OS isolation."""
+    return bool(_sandbox.probe_isolation()["genuine"])
+
+
+# Host package managers modify the host by design and cannot run
+# inside a filesystem sandbox. Their argv is fixed by the harness
+# and policy gates them behind operator enablement + a consumed
+# approval, so the executor runs them as restricted_subprocess
+# (honestly labelled) instead of Landlock.
+_HOST_PACKAGE_MANAGERS = {"apt-get", "apt", "winget", "brew", "dnf",
+                          "yum", "pacman", "apk", "zypper"}
+
+# adb talks to its own server over loopback. The network
+# namespace (with loopback up) still isolates it from the host
+# and the internet, so the seccomp socket block is lifted for
+# adb only; Landlock + netns + hardening syscalls stay on.
+_LOCAL_IPC_TOOLS = {"adb"}
+
+
+def _tools_root_for(path):
+    """Job tools root (``.../tools``) containing ``path``, or None."""
+    parts = os.path.abspath(str(path)).split(os.sep)
+    for i in range(len(parts) - 1, -1, -1):
+        if parts[i] == "tools":
+            return os.sep.join(parts[:i + 1]) or os.sep
+    return None
+
+
+def _sandbox_extra_dirs(argv, exe, cwd, path_dirs):
+    """extra_ro/extra_rw grants beyond workspace + system dirs.
+
+    Job tool roots are writable (venv creation and pip installs
+    write there; they are job-scoped). A git worktree's real
+    gitdir/commondir are writable so git works in worktree
+    workspaces. The executable's own directories are read-only
+    so interpreters installed outside /usr still load.
+    """
+    extra_ro, extra_rw = [], []
+    seen_rw = set()
+
+    def _add_rw(path):
+        if path and os.path.isdir(str(path)):
+            apath = os.path.abspath(str(path))
+            if apath not in seen_rw:
+                seen_rw.add(apath)
+                extra_rw.append(apath)
+
+    sibling_tools = os.path.join(os.path.dirname(cwd), "tools")
+    _add_rw(sibling_tools)
+    for directory in path_dirs or ():
+        _add_rw(_tools_root_for(directory))
+    for token in argv or ():
+        if os.path.isabs(str(token)):
+            _add_rw(_tools_root_for(token))
+    git_marker = os.path.join(cwd, ".git")
+    if os.path.isfile(git_marker):
+        try:
+            with open(git_marker, encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("gitdir:"):
+                        gitdir = line.split(":", 1)[1].strip()
+                        if not os.path.isabs(gitdir):
+                            gitdir = os.path.join(cwd, gitdir)
+                        _add_rw(gitdir)
+                        commondir_file = os.path.join(gitdir, "commondir")
+                        if os.path.isfile(commondir_file):
+                            with open(commondir_file,
+                                      encoding="utf-8") as cf:
+                                common = cf.read().strip()
+                            if not os.path.isabs(common):
+                                common = os.path.join(gitdir, common)
+                            _add_rw(common)
+        except OSError:
+            pass
+    if exe:
+        exe_real = os.path.realpath(str(exe))
+        for candidate in (os.path.dirname(exe_real),
+                          os.path.dirname(os.path.dirname(exe_real))):
+            if candidate and os.path.isdir(candidate) and \
+                    candidate not in extra_ro:
+                extra_ro.append(candidate)
+    return extra_ro, extra_rw
 
 
 def scrub_env(workspace=None, extra=None, path_dirs=None):
@@ -65,6 +153,13 @@ def scrub_env(workspace=None, extra=None, path_dirs=None):
             env[key] = os.environ[key]
     env["HOME"] = str(workspace) if workspace else os.environ.get("HOME", "")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if workspace:
+        # Temp files stay inside the workspace: the sandbox does
+        # not grant /tmp, and temp data is job data.
+        tmp_dir = os.path.join(str(workspace), ".tmp")
+        env["TMPDIR"] = tmp_dir
+        env["TMP"] = tmp_dir
+        env["TEMP"] = tmp_dir
     if path_dirs:
         # Job tool directories (capability installs, venv) take
         # precedence over the host PATH for this job only.
@@ -166,7 +261,8 @@ def _rlimits():
 
 
 def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
-             cancel_check=None, allow_network=False, path_dirs=None):
+             cancel_check=None, allow_network=False, path_dirs=None,
+             require_isolation=False):
     """Run one argv command, shell=False, confined cwd.
 
     Returns {ok, exit_code, stdout, stderr, timed_out, cancelled,
@@ -175,6 +271,14 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
     (job capability installs) take precedence over the host PATH.
     A missing executable returns ``missing_binary`` so the runtime
     can detect + install the capability and retry.
+
+    When Landlock is available the child runs sandboxed
+    (Landlock + network namespace + seccomp); with
+    ``allow_network=True`` the network mechanisms are skipped but
+    Landlock filesystem confinement stays. With
+    ``require_isolation=True`` and no genuine isolation available,
+    nothing executes: the result carries ``error`` =
+    "isolation unavailable: <reason>".
     """
     if not isinstance(argv, (list, tuple)) or not argv:
         raise ValueError("argv must be a non-empty list")
@@ -190,10 +294,54 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
                 "timed_out": False, "cancelled": False,
                 "isolation": isolation_label(), "duration_s": 0.0}
     argv[0] = exe
+    os.makedirs(os.path.join(cwd, ".tmp"), exist_ok=True)
+    probe = _sandbox.probe_isolation()
+    landlock_ok = bool(probe["landlock"]["available"])
+    bwrap_ok = bool(probe["bubblewrap"]["available"]) and os.name != "nt"
+    exe_name = os.path.basename(str(exe)).lower()
+    host_package_manager = exe_name in _HOST_PACKAGE_MANAGERS
+    fs_isolated = (landlock_ok or bwrap_ok) and not host_package_manager
+    genuine = bool(probe["genuine"]) and not host_package_manager
+    if require_isolation:
+        satisfied = fs_isolated if allow_network else genuine
+        if not satisfied:
+            reasons = "; ".join(
+                "%s: %s" % (name, probe[name]["reason"])
+                for name in ("landlock", "netns", "seccomp", "bubblewrap")
+                if not probe[name]["available"])
+            if host_package_manager:
+                reasons = ("host package managers run outside the "
+                           "filesystem sandbox by design")
+            error = "isolation unavailable: %s" % (reasons or "no sandbox")
+            return {"ok": False, "exit_code": None, "stdout": "",
+                    "stderr": error, "error": error,
+                    "timed_out": False, "cancelled": False,
+                    "isolation": "restricted_subprocess",
+                    "duration_s": 0.0}
     label = "restricted_subprocess"
     run_argv_list = list(argv)
-    bwrap = shutil.which("bwrap") if bwrap_usable() else None
-    if bwrap and os.name != "nt":
+    sandbox_fn = None
+    if landlock_ok and not host_package_manager and os.name != "nt":
+        extra_ro, extra_rw = _sandbox_extra_dirs(argv, exe, cwd, path_dirs)
+        try:
+            sandbox_fn = _sandbox.sandbox_preexec(
+                cwd, path_dirs=path_dirs or (),
+                allow_network=allow_network, extra_ro=extra_ro,
+                extra_rw=extra_rw,
+                seccomp_network=exe_name not in _LOCAL_IPC_TOOLS)
+            label = ("landlock (network allowed)" if allow_network
+                     else probe["label"])
+        except _sandbox.SandboxUnavailable as e:
+            sandbox_fn = None
+            if require_isolation:
+                error = "isolation unavailable: %s" % e
+                return {"ok": False, "exit_code": None, "stdout": "",
+                        "stderr": error, "error": error,
+                        "timed_out": False, "cancelled": False,
+                        "isolation": "restricted_subprocess",
+                        "duration_s": 0.0}
+    if sandbox_fn is None and bwrap_ok and not host_package_manager:
+        bwrap = shutil.which("bwrap")
         label = "bubblewrap"
         wrapped = [bwrap, "--ro-bind", "/usr", "/usr",
                    "--ro-bind", "/lib", "/lib",
@@ -221,9 +369,14 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True
-        preexec = _rlimits()
-        if preexec is not None:
-            kwargs["preexec_fn"] = preexec
+        rlimits_fn = _rlimits()
+        if sandbox_fn is not None or rlimits_fn is not None:
+            def _preexec(_sandbox_fn=sandbox_fn, _rlimits_fn=rlimits_fn):
+                if _sandbox_fn is not None:
+                    _sandbox_fn()
+                if _rlimits_fn is not None:
+                    _rlimits_fn()
+            kwargs["preexec_fn"] = _preexec
     started = time.time()
     proc = subprocess.Popen(run_argv_list, **kwargs)
     timed_out = False
@@ -248,12 +401,24 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
         _kill_tree(proc)
         raise
     duration = time.time() - started
-    return {"ok": proc.returncode == 0 and not timed_out and not cancelled,
-            "exit_code": proc.returncode,
-            "stdout": (stdout or "")[:max_output],
-            "stderr": (stderr or "")[:max_output],
-            "timed_out": timed_out, "cancelled": cancelled,
-            "isolation": label, "duration_s": round(duration, 3)}
+    result = {"ok": proc.returncode == 0 and not timed_out and not cancelled,
+              "exit_code": proc.returncode,
+              "stdout": (stdout or "")[:max_output],
+              "stderr": (stderr or "")[:max_output],
+              "timed_out": timed_out, "cancelled": cancelled,
+              "isolation": label, "duration_s": round(duration, 3)}
+    if sandbox_fn is not None and \
+            proc.returncode == _sandbox.SANDBOX_EXIT_CODE and \
+            _sandbox.SANDBOX_FAIL_MARKER in (stderr or ""):
+        # The child refused to exec unsandboxed (fail closed in
+        # preexec). Surface it as an isolation failure, never as
+        # a program result.
+        detail = (stderr or "").split(_sandbox.SANDBOX_FAIL_MARKER, 1)[-1]
+        detail = detail.strip().splitlines()[0] if detail.strip() else ""
+        result["ok"] = False
+        result["sandbox_error"] = detail or "sandbox setup failed"
+        result["error"] = "isolation unavailable: %s" % result["sandbox_error"]
+    return result
 
 
 def shell_argv(command, shell_kind, path_dirs=None):

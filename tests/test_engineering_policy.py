@@ -57,7 +57,10 @@ class PolicyTests(unittest.TestCase):
                                      approval_id=approval["id"])
         self.assertFalse(decision3.allowed)
 
-    def test_disk_and_firmware_disabled_unless_enabled(self):
+    def test_disk_and_firmware_denied_unconditionally(self):
+        # Phase A.1 work package: device writes + firmware flashing
+        # stay disabled. No profile flag, isolation level, or
+        # approval opens a path; the approval is not even consumed.
         args = {"argv": ["fastboot", "flash", "boot", "boot.img"]}
         decision = policy.authorize("run_command", args, self.job_id,
                                     policy.CapabilityProfile(),
@@ -69,8 +72,39 @@ class PolicyTests(unittest.TestCase):
                                            allow_host_privileged=True)
         decision = policy.authorize("run_command", args, self.job_id,
                                     profile, store=self.store,
-                                    isolation="bubblewrap")
+                                    isolation="landlock+netns+seccomp")
+        self.assertFalse(decision.allowed)
+        self.assertFalse(decision.needs_approval)
+        self.assertIn("disabled", decision.reason)
+
+    def test_unsandboxed_execution_needs_flag_and_fresh_approval(self):
+        args = {"code": "print(1)"}
+        # Default: fail closed without a sandbox.
+        decision = policy.authorize(
+            "run_python", args, self.job_id,
+            policy.CapabilityProfile(), store=self.store,
+            isolation="restricted_subprocess")
+        self.assertFalse(decision.allowed)
+        self.assertFalse(decision.needs_approval)
+        # Operator flag on: fresh per-action approval required.
+        profile = policy.CapabilityProfile(
+            allow_unsandboxed_execution=True)
+        decision = policy.authorize(
+            "run_python", args, self.job_id, profile,
+            store=self.store, isolation="restricted_subprocess")
+        self.assertFalse(decision.allowed)
         self.assertTrue(decision.needs_approval)
+        self.assertIn("allow_unsandboxed_execution", decision.reason)
+        # The flag never opens destructive actions.
+        decision = policy.authorize(
+            "run_command", {"command": "rm -rf /tmp/x",
+                            "shell_kind": "bash"},
+            self.job_id,
+            policy.CapabilityProfile(allow_destructive=True,
+                                     allow_unsandboxed_execution=True),
+            store=self.store, isolation="restricted_subprocess")
+        self.assertFalse(decision.allowed)
+        self.assertFalse(decision.needs_approval)
 
     def test_destructive_fails_closed_without_sandbox(self):
         args = {"command": "rm -rf /tmp/x", "shell_kind": "bash"}
