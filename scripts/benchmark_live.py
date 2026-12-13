@@ -50,7 +50,10 @@ NVIDIA_BASE = "https://integrate.api.nvidia.com/v1"
 DEFAULT_MODELS = {
     "openrouter": "qwen/qwen-2.5-coder-32b-instruct",
     "amd": "DeepSeek-V4.1-Flash",
-    "nvidia": "qwen/qwen3-coder-480b-a35b-instruct",
+    # Verified against GET /v1/models on integrate.api.nvidia.com
+    # (2026-12-13): no Qwen coder model is listed; the Nemotron
+    # 3.5 Lightning 30B is the strongest tool-capable chat model.
+    "nvidia": "nvidia/nemotron-3.5-lightning-30b-a3b",
 }
 AMD_CONTEXT = {
     "DeepSeek-V4.1-Flash": 1048576, "DeepSeek-V4-Flash": 1048576,

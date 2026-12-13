@@ -476,6 +476,13 @@ def stop_qemu_guests():
     _QEMU_GUESTS.clear()
 
 
+# Guests are started in their own session so a timeout kill
+# stays confined; without an exit hook they would outlive the
+# host process as orphans burning CPU. Stop them at exit.
+import atexit as _atexit
+_atexit.register(stop_qemu_guests)
+
+
 def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
              cancel_check=None, allow_network=False, path_dirs=None,
              require_isolation=False, backend=None):
