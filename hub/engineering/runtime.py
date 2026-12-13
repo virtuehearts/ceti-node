@@ -237,11 +237,19 @@ class Runtime:
                              data={"tasks": [t["title"] for t in tasks]})
         id_map = {task["id"]: uuid.uuid4().hex for task in tasks}
         for task in tasks:
+            # Planner-invented criteria with unknown types can
+            # never pass verification (the verifier fails them
+            # by construction), permanently blocking the task.
+            # Keep only known criterion types; a task left with
+            # none inherits the job criteria.
+            task_criteria = [
+                c for c in _verifier.normalize_criteria(task["criteria"])
+                if c.get("type") in _verifier.CRITERION_TYPES]
             self.store.create_task(
                 job_id, task["title"], description=task["description"],
                 depends_on=[id_map[d] for d in task["depends_on"]
                             if d in id_map],
-                criteria=task["criteria"],
+                criteria=task_criteria or criteria or [],
                 complexity=task["complexity"], task_id=id_map[task["id"]],
                 kind=task.get("kind") or "",
                 capability=task.get("capability") or "")
@@ -1259,6 +1267,7 @@ class Runtime:
                    "compile_failures": 0, "capability_missing": False,
                    "context_overflow": False}
         overflow_compactions = 0
+        verify_attempts = 0
         task_role = "reasoner" if (task.get("complexity") or "") == "high" \
             else "worker"
         # Resume path: a tool group persisted as pending (approval
@@ -1501,6 +1510,34 @@ class Runtime:
                     self._record_procedure(job_now, task)
                     self._checkpoint(job_id, task_id, step, messages)
                     return {"status": "verified_complete", "messages": messages}
+                # Verification failure is iteration signal, not
+                # a terminal state: feed the failing criteria
+                # back and let the model fix them, bounded so a
+                # stuck model still ends as reported. Without
+                # this, a task whose work is 95% done (e.g. the
+                # report at the wrong path) ends unverified
+                # while the model never learns what failed.
+                verify_attempts += 1
+                if verify_attempts <= 3 and outcome.get("results"):
+                    failing = [
+                        "%s: %s" % (
+                            (r.get("criterion") or {}).get("type") or "?",
+                            r.get("detail") or "failed")
+                        for r in outcome.get("results") or []
+                        if not r.get("passed")]
+                    messages.append({"role": "user", "content":
+                                     "[verification failed] Independent "
+                                     "verification did not pass. Unmet "
+                                     "criteria:\n- %s\nFix these, then "
+                                     "finish again with a summary."
+                                     % "\n- ".join(failing or [outcome["reason"]])})
+                    self.store.add_event(
+                        job_id, "verification_feedback",
+                        "; ".join(failing)[:300], task_id=task_id)
+                    self.store.update_job(job_id, messages=messages)
+                    failures += 1
+                    self._checkpoint(job_id, task_id, step, messages)
+                    continue
                 self.store.update_task(task_id, status="reported",
                                        result=claim_text)
                 self._checkpoint(job_id, task_id, step, messages)

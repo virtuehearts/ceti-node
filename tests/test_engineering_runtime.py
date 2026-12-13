@@ -94,6 +94,27 @@ class RuntimeTests(unittest.TestCase):
         job = runtime.run_job(job_id)
         self.assertEqual(job["status"], "reported")
 
+    def test_verification_failure_feeds_back_and_recovers(self):
+        # Cloud validation finding: a model whose work was 95%
+        # done (report at the wrong path) ended unverified
+        # because the failing criteria were never fed back.
+        # Verification failure now returns the unmet criteria
+        # to the model (bounded attempts) so it can fix them.
+        runtime, _p = self.make_runtime([
+            {"content": "All done."},
+            tool_call("write_file",
+                      {"path": "out.txt", "content": "done\n"}, "w1"),
+            {"content": "Now done for real."},
+        ])
+        job_id = runtime.create_job(
+            "write out.txt",
+            criteria=[{"type": "file_contains", "path": "out.txt",
+                       "text": "done"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete")
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("verification_feedback", kinds)
+
     def test_pause_and_resume(self):
         runtime, _p = self.make_runtime([{"content": "finished"}])
         job_id = runtime.create_job("pause me")
