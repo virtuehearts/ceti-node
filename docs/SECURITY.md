@@ -101,10 +101,12 @@ Controls:
   allowlist, never from `data/` or identity stores.
 
 Limit: these are application-level checks in trusted code. They are
-containment aids. A subprocess that escapes via a tool bug runs with the
-operator's OS privileges — which is why subprocess policy is strict and
-why OS-enforced isolation is Phase B work, stated as such rather than
-implied.
+containment aids. Phase A.1 adds OS-enforced isolation beneath them
+(see "Execution isolation" below): on Linux, Landlock + network
+namespace + seccomp; on Windows (and anywhere Landlock is absent),
+a QEMU guest VM. Where no genuine isolation is available,
+isolation-required tools fail closed — they never fall back to
+unrestricted execution.
 
 ### 4. Approval replay and mismatch
 
@@ -201,25 +203,61 @@ known), per-step timeouts and output caps, workspace disk quotas, and an
 operator stop that cancels in-flight work. Budgets never reset on resume
 or provider failover.
 
+## Execution isolation (Phase A.1)
+
+Untrusted execution (shell, builds, tests, interpreter runs) runs
+under genuine OS isolation, selected per host and labelled honestly
+in telemetry (`hub/engineering/sandbox.py`,
+`hub/engineering/qemu_sandbox.py`, `hub/engineering/executor.py`):
+
+- **Linux:** Landlock (workspace read/write; system trees read-only;
+  `/etc` granted per-file, never wholesale; `/dev/shm` not granted)
+  + network namespace (loopback only) + seccomp (socket family
+  blocked when network is disallowed; mount/ptrace/bpf/keyctl and
+  friends always blocked). Bubblewrap is probed and used only when
+  it genuinely works. Verified by 19/19 escape tests (host-file
+  reads, symlink escape, writes outside the workspace, subprocess
+  and interpreter escapes, network exfiltration, fork/memory
+  bombs).
+- **Windows (primary platform):** Landlock/seccomp/namespaces do
+  not exist, so isolation is a **QEMU guest VM**: a warm guest per
+  workspace, workspace shared via virtio-9p, network off by
+  default, CPU/RAM/time capped, guest image pinned and
+  SHA-256-verified before boot (WHPX acceleration where
+  available, TCG fallback). Escape suite against the QEMU
+  backend: 19/19. Job Objects add resource containment
+  (kill-on-close, process/memory/time caps) — containment only,
+  never labelled isolation.
+- **Fail closed:** with no genuine isolation available,
+  isolation-required tools (host-privileged, destructive,
+  credential, external-publish, and model-code execution) are
+  denied with an operator-facing error. Approvals cannot override
+  this. The single escape hatch is the operator flag
+  `allow_unsandboxed_execution` plus a fresh per-action approval,
+  for workspace execution only.
+- **Disk/firmware:** denied unconditionally — no profile,
+  isolation level, or approval enables them.
+- **Prompt injection:** retrieved pages, repository documents, and
+  tool output are fenced as untrusted data and secret-redacted
+  before entering model context; content cannot grant privileges
+  or change policy (tested with a planted dummy secret and a
+  malicious README).
+
 ## What is NOT a sandbox
 
-Phase A does **not** provide:
+Phase A.1 does **not** provide:
 
-- OS-enforced isolation between the runtime and tool subprocesses
-  (no container/VM/namespace boundary by default).
-- Protection against a malicious binary the operator explicitly approves
-  running.
-- Multi-user or multi-tenant safety. Phase A is a single trusted
+- Protection against a malicious binary the operator explicitly
+  approves running outside the sandbox (host package managers run
+  approval-gated as honestly-labelled `restricted_subprocess`).
+- Multi-user or multi-tenant safety. This is a single trusted
   operator on their own machine.
-- Protection of the signing key against an attacker who already controls
-  the operator's OS account. Key safety is an OS/operator responsibility.
+- Protection of the signing key against an attacker who already
+  controls the operator's OS account. Key safety is an
+  OS/operator responsibility.
 - Any guarantee about cloud provider retention or behavior.
-
-Where isolation matters — untrusted builds, competitor benchmark
-harnesses, anything fetched from the network and executed — the operator
-runs it in a container or VM they control, with no access to keys, the
-node identity, or `data/`. Phase B plans executor isolation backends;
-until then, this document does not pretend they exist.
+- A C toolchain inside the QEMU guest (python3 + git only);
+  capability installs such as adb do not exist in the guest.
 
 ## Physical disk and firmware policy (disabled by default)
 
