@@ -223,6 +223,201 @@ Hermes/OpenClaw capability. Built on this branch:
   smoke, physical tablet work, Phase B sandbox hardening,
   Phase D benchmarks. Not merged, pushed, or deployed.
 
+## Phase A.1 — Live Autonomous Intelligence (2026-12-12, Jero's order)
+
+Jero ordered live inference, provider management, adaptive routing,
+mission budgets, a streaming console, real execution security, a
+live-model coding benchmark, crash recovery, and Hipstreet software
+preparation — with an explicit release gate: **no commit, push,
+merge, or publish without his authorization**. Everything below is
+in the working tree on `feat/ceti-code-console`, uncommitted.
+
+### 1. Live inference + telemetry
+
+What was broken: the console showed GPU/VRAM/CONTEXT/HEARTBEAT
+UNKNOWN and the status bar said chat down / embed down with no fix
+path, because telemetry never probed the inference services.
+
+- `hub/engineering/inference.py`: llama.cpp detection
+  (not_installed / installed_not_running / running, from binary
+  probe + /health + /props with real model + n_ctx), GPU backend
+  detection (nvidia-smi name/util/VRAM/driver; Vulkan via
+  vulkaninfo or llama device listing; CUDA presence; CPU cores +
+  RAM), service health for chat/embed/Ollama with per-service fix
+  hints and a `ready` flag that is false whenever a required
+  service is offline, operator-authorized autostart
+  (`CETI_AUTOSTART_LOCAL=1`), capability probes, and streaming
+  metrics (TTFT, prompt tok/s, decode tok/s). Unmeasured values
+  stay null with a reason — nothing is fabricated.
+- Router streaming transport measures TTFT + prompt/decode rates
+  from llama.cpp timings; usage rows persist ttft_s, prompt_ms,
+  prompt_per_second, role, tool_call_source, switched_from.
+- Console: INFERENCE strip (CHAT UP · EMBED UP from real probes),
+  Inference services panel (model, ctx, backend, isolation label,
+  fix hints), Last model call panel (TTFT, decode/prompt speed,
+  role/tool source). On this CPU sandbox GPU/VRAM honestly read
+  "unavailable"; they populate on the RTX 3060 laptop.
+- Heartbeat/lease remain liveness probes only — zero inference
+  tokens.
+
+### 2. Provider manager
+
+- `hub/engineering/providers.py`: persistent operator registry
+  (JSON outside the repo, 0600, atomic writes) for CETI llama.cpp,
+  Ollama, OpenRouter, NVIDIA, OrcaRouter, AMD, and custom
+  OpenAI-compatible endpoints. Records carry key_env **names**
+  only; key-shaped values are rejected and never persisted.
+  Connection tests distinguish auth / unreachable / model_missing
+  / timeout / http and store verified capabilities (tool calling:
+  verified / text / unsupported, context limit) with a probe
+  timestamp; unverified stays labelled unverified.
+- Console Providers panel: add/edit/test/prioritize/delete, role
+  hints (WORKER/REASONER), "Use for mission" operator switch.
+  Verified live against the sandbox llama-server (Qwen3.5-0.8B:
+  structured tool calling verified, ctx 8192).
+
+### 3. Adaptive routing
+
+- WORKER / REASONER / VERIFIER roles. Escalation triggers:
+  tool-parse failures ≥2, loop detected, compile failures ≥2,
+  capability missing, context overflow. Mid-mission switching
+  keeps messages/task state/identity (system prompt built once,
+  byte-identical across the switch — tested); switches are
+  `model_switch` events + per-call usage rows. Cloud escalation
+  still passes the Phase A privacy gate; targeted excerpts only.
+- Content tool-call parser for models that emit calls as text
+  (`<tool_call>`, `<tool-calling>`, fenced JSON, bare JSON) —
+  Qwen2.5-Coder-7B emits `<tool-calling>{...}` on this stack;
+  structured calls stay authoritative, invalid markup counts as
+  a parse failure and feeds escalation.
+- VERIFIER: deterministic verification remains the only path to
+  verified_complete; `model_review` is advisory-only (tested: a
+  glowing review changes nothing).
+
+### 4. Mission budgets
+
+- Presets Quick / Standard / Deep / Custom across calls, input
+  tokens, output tokens, cost, elapsed seconds, tool executions,
+  retries, concurrent workers. Counters persist in SQLite and
+  never reset on restart/resume; elapsed time accumulates across
+  run segments. Exhaustion checkpoints and pauses with the
+  dimension named; `authorize_more` raises limits (operator
+  action, receipted event) and resume continues. The console
+  shows preset selection + live consumption bars.
+- Retry semantics corrected by the live benchmark: a tool that
+  ran and reported a negative result (failing tests, nonzero
+  exit, policy denial) is iteration signal — it feeds diagnosis
+  and escalation but does not burn the retry budget. Only
+  harness-level failures do.
+
+### 5. Console experience
+
+- Centre panel is a continuous conversation: plan, assistant
+  turns (streamed via events with TTFT/tok-s), structured tool
+  events with expandable details, model switches, steering,
+  budget events, verdicts. AI TERMINAL and MANUAL TERMINAL are
+  separate labelled surfaces; manual commands run confined to
+  the mission workspace and are recorded as operator actions.
+- Auto-proposed acceptance criteria: deterministic proposals from
+  the mission text + detected test framework, presented with
+  reasons and checkboxes for operator review; the advanced
+  criteria editor remains. Verification still runs the confirmed
+  criteria independently.
+
+### 6. Execution security
+
+Probed on this host (real enforcement probes in throwaway
+children): Landlock ABI 8 available, network namespace available,
+seccomp available, bubblewrap present but namespace setup fails
+(never claimed). Composed isolation: **`landlock+netns+seccomp`,
+genuine**.
+
+- `hub/engineering/sandbox.py`: Landlock FS confinement
+  (workspace RW, system dirs RO+exec, /proc/self only, minimal
+  /dev, no /dev/shm), netns (loopback up inside, host/internet
+  unreachable), seccomp (socket family blocked when network is
+  disallowed; mount/ptrace/bpf/keyctl/etc. always; io_uring →
+  ENOSYS). Any mechanism failing in the child exits 126 before
+  exec — fail closed. `run_argv(require_isolation=True)` refuses
+  to execute without genuine isolation.
+- Policy: isolation-required categories fail closed without
+  genuine isolation; approvals cannot override. **Disk/firmware
+  denied unconditionally** (no flag, isolation level, or approval
+  path; approvals are not even consumed). Model-code execution
+  on a sandbox-less host (Windows today) requires the operator
+  flag `allow_unsandboxed_execution` **and** a fresh per-action
+  approval — default off.
+- Prompt injection: tool output is fenced as untrusted data
+  (`wrap_untrusted`) before entering model context; redaction
+  covers sk-/hf_/ghp_/AKIA/AIza/xox/glpat shapes. Injection
+  tests pass: malicious README cannot grant privileges or leak a
+  planted dummy secret; symlink/subprocess/interpreter escapes
+  blocked by confined_path + Landlock; socket exfiltration
+  blocked by netns; approval expiry/replay/digest-mismatch
+  denied.
+- Carve-outs (documented): host package managers run
+  approval-gated as honestly-labelled restricted_subprocess;
+  adb keeps Landlock+netns with the seccomp socket block lifted
+  for its loopback server.
+
+### 7. Live coding benchmark
+
+Real local models, no mocks. Broken Python app with six
+independent defects; held-out tests outside the agent workspace,
+hash-pinned; success = held-out tests pass. Details and numbers:
+[../../benchmarks/live-coding/README.md](../../benchmarks/live-coding/README.md)
+and `benchmarks/live-coding/results/`.
+
+<!-- BENCHMARK RESULTS: filled after the runs complete -->
+
+### 8. Crash recovery
+
+`benchmarks/live-coding/crash_recovery_test.py` kills the worker
+mid-mission and restarts on the same store.
+
+<!-- CRASH RECOVERY RESULTS: filled after the test runs -->
+
+### 9. Hipstreet (software side)
+
+`engineering/tablet/MISSION.md` wires the console mission
+(objective, Deep budget, proposed criteria, hard stops) to the
+existing groundwork; `HARDWARE-REPORT-TEMPLATE.md` structures
+evidence as CONFIRMED / HYPOTHESIS / UNRESOLVED (the A13/86VS/
+512 MB build-string guesses stay hypotheses). Sandbox
+`adb devices` is empty — recorded honestly. Physical steps
+(USB-debugging authorization, audit run, FEL check, manual
+microSD write, boot test, peripheral matrix, stock-Android
+confirmation) await the tablet + Jero's per-step authorization.
+No NAND/root/flash path exists.
+
+### 10. TTS bundle failure — root cause + disposition
+
+`test_no_model_cache_or_output_shipped` asserts
+`tts/data/hf-cache/` and `tts/data/output/` exist and are empty.
+Neither directory existed in this checkout: git does not track
+empty directories and no `.gitkeep` was committed, so every
+fresh clone failed the test. That is a repository defect (missing
+placeholder files), not a shipped-cache defect and not a test
+bug. Fix: `.gitkeep` added to both directories; the test now
+passes with its assertions unchanged.
+
+### Test counts
+
+Baseline history preserved: 333 original → 457 (Phase A) → 488
+(capability phase) → **634 after Phase A.1** (full
+`unittest discover`, 430 s): **OK, 1 skipped, 0 failures**. The
+one pre-existing failure (TTS bundle, above) is fixed; the skip
+is the Windows-only TTS.bat test. Live-model results are
+recorded separately from mocked tests in §7–§8.
+
+### Release gate
+
+Per Jero's explicit instruction, Phase A.1 is **uncommitted** on
+`feat/ceti-code-console`. The diff summary + test evidence are
+reported to Jero for authorization to commit. No claim is made
+that CETI outperforms OpenClaw/Hermes — comparable benchmarks
+(Phase D) have not run.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the
