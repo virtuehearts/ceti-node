@@ -39,7 +39,27 @@ JOB_STATUSES = (
 TERMINAL_STATUSES = ("cancelled", "budget_exhausted", "failed",
                      "reported", "verified_complete")
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+# Budget dimension name -> budgets-config key. Dimensions are the
+# stable vocabulary for budget_status()/exhaustion reporting; the
+# config keys keep their historical ``max_*`` spelling so bridge
+# payloads ({max_calls, max_output_tokens, max_cost}) still merge.
+BUDGET_DIMENSIONS = {
+    "calls": "max_calls",
+    "input_tokens": "max_input_tokens",
+    "output_tokens": "max_output_tokens",
+    "cost": "max_cost",
+    "seconds": "max_seconds",
+    "tool_executions": "max_tool_executions",
+    "retries": "max_retries",
+    "concurrent_workers": "max_concurrent_workers",
+}
+# Dimensions checked before every provider call. Retries are
+# enforced at retry decision points and concurrent workers at
+# delegation time, so neither blocks a fresh provider call.
+BUDGET_CALL_DIMENSIONS = ("calls", "input_tokens", "output_tokens",
+                          "cost", "seconds", "tool_executions")
 
 # v2 additions: deterministic task kinds (prerequisite steps),
 # capability install records, and recurring mission schedules.
@@ -318,6 +338,42 @@ class Store:
                 "INSERT OR IGNORE INTO meta(key,value) VALUES('schema_version',?)",
                 (str(SCHEMA_VERSION),))
             self._migrate_v2()
+            self._migrate_v3()
+
+    def _migrate_v3(self):
+        """Phase A.1: persisted budget counters + routing telemetry.
+
+        Budget counters (elapsed runtime, tool executions,
+        retries) live on the jobs row so they survive restarts
+        and are never reset by resume. Usage rows gain streaming
+        metrics and routing fields (role, switch origin).
+        """
+        job_cols = {row[1] for row in self._conn.execute(
+            "PRAGMA table_info(jobs)").fetchall()}
+        for col, ddl in (
+                ("elapsed_seconds", "REAL NOT NULL DEFAULT 0"),
+                ("tool_executions", "INTEGER NOT NULL DEFAULT 0"),
+                ("retries", "INTEGER NOT NULL DEFAULT 0"),
+                ("segment_started_at", "REAL"),
+                ("exhausted_dimension", "TEXT NOT NULL DEFAULT ''")):
+            if col not in job_cols:
+                self._conn.execute(
+                    "ALTER TABLE jobs ADD COLUMN %s %s" % (col, ddl))
+        usage_cols = {row[1] for row in self._conn.execute(
+            "PRAGMA table_info(usage)").fetchall()}
+        for col, ddl in (
+                ("ttft_s", "REAL"),
+                ("prompt_ms", "REAL"),
+                ("prompt_per_second", "REAL"),
+                ("role", "TEXT NOT NULL DEFAULT ''"),
+                ("tool_call_source", "TEXT NOT NULL DEFAULT ''"),
+                ("switched_from", "TEXT NOT NULL DEFAULT ''")):
+            if col not in usage_cols:
+                self._conn.execute(
+                    "ALTER TABLE usage ADD COLUMN %s %s" % (col, ddl))
+        self._conn.execute(
+            "UPDATE meta SET value=? WHERE key='schema_version'",
+            (str(SCHEMA_VERSION),))
 
     def _migrate_v2(self):
         """Add v2 columns/tables to a v1 database in place."""
@@ -404,6 +460,11 @@ class Store:
             "project_path": "project_path", "calls": "calls",
             "report": "report", "error": "error",
             "started_at": "started_at", "finished_at": "finished_at",
+            "elapsed_seconds": "elapsed_seconds",
+            "tool_executions": "tool_executions",
+            "retries": "retries",
+            "segment_started_at": "segment_started_at",
+            "exhausted_dimension": "exhausted_dimension",
         }
         json_mapping = {
             "config": "config_json", "messages": "messages_json",
@@ -845,7 +906,9 @@ class Store:
                      tokens_per_sec=None, context_tokens_est=None,
                      context_utilization=None, retrieved_bytes=0,
                      retrieved_files=0, compaction_count=0, cost=None,
-                     routing_reason="", task_id=""):
+                     routing_reason="", task_id="", ttft_s=None,
+                     prompt_ms=None, prompt_per_second=None, role="",
+                     tool_call_source="", switched_from=""):
         def _int_or_none(v):
             return int(v) if isinstance(v, int) and not isinstance(v, bool) else None
 
@@ -854,14 +917,18 @@ class Store:
                 "INSERT INTO usage(job_id,task_id,provider,model,prompt_tokens,"
                 "completion_tokens,total_tokens,latency_s,tokens_per_sec,"
                 "context_tokens_est,context_utilization,retrieved_bytes,"
-                "retrieved_files,compaction_count,cost,routing_reason,created_at)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "retrieved_files,compaction_count,cost,routing_reason,created_at,"
+                "ttft_s,prompt_ms,prompt_per_second,role,tool_call_source,"
+                "switched_from)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (job_id, task_id, provider, model,
                  _int_or_none(prompt_tokens), _int_or_none(completion_tokens),
                  _int_or_none(total_tokens), latency_s, tokens_per_sec,
                  _int_or_none(context_tokens_est), context_utilization,
                  int(retrieved_bytes or 0), int(retrieved_files or 0),
-                 int(compaction_count or 0), cost, routing_reason, _now()))
+                 int(compaction_count or 0), cost, routing_reason, _now(),
+                 ttft_s, prompt_ms, prompt_per_second, str(role or ""),
+                 str(tool_call_source or ""), str(switched_from or "")))
             return cur.lastrowid
         return self._tx(_do)
 
@@ -895,6 +962,233 @@ class Store:
                 " ORDER BY created_at DESC, id DESC LIMIT 1",
                 (job_id,)).fetchone()
         return dict(row) if row else None
+
+    # ---- budgets (Phase A.1) ------------------------------------------
+    def _update_config(self, job_id, updates):
+        job = self.get_job(job_id)
+        if job is None:
+            return None
+        config = dict(job["config"] or {})
+        config.update(updates)
+        return self.update_job(job_id, config=config)
+
+    def set_preferred_provider(self, job_id, provider_name):
+        """Persist the operator-forced provider ('' clears it)."""
+        return self._update_config(
+            job_id, {"preferred_provider": str(provider_name or "")})
+
+    def set_current_provider(self, job_id, provider_name):
+        """Persist the provider serving the job most recently, so
+        a restart knows what a switch would switch *from*."""
+        return self._update_config(
+            job_id, {"current_provider": str(provider_name or "")})
+
+    def begin_runtime_segment(self, job_id, now=None):
+        """Open an active-runtime segment. Elapsed budget time
+        accumulates across segments and is never reset."""
+        now = _now() if now is None else float(now)
+        job = self.get_job(job_id)
+        if job is None or job.get("segment_started_at"):
+            return job
+        return self.update_job(job_id, segment_started_at=now)
+
+    def end_runtime_segment(self, job_id, now=None):
+        now = _now() if now is None else float(now)
+        job = self.get_job(job_id)
+        if job is None:
+            return None
+        started = job.get("segment_started_at")
+        if not started:
+            return job
+        elapsed = float(job.get("elapsed_seconds") or 0) + \
+            max(0.0, now - float(started))
+        return self.update_job(job_id, elapsed_seconds=elapsed,
+                               segment_started_at=None)
+
+    def elapsed_seconds(self, job_id, now=None):
+        """Accumulated active runtime, including an open segment."""
+        now = _now() if now is None else float(now)
+        job = self.get_job(job_id)
+        if job is None:
+            return 0.0
+        elapsed = float(job.get("elapsed_seconds") or 0)
+        started = job.get("segment_started_at")
+        if started:
+            elapsed += max(0.0, now - float(started))
+        return elapsed
+
+    def record_tool_execution(self, job_id, count=1):
+        def _do(c):
+            c.execute(
+                "UPDATE jobs SET tool_executions=tool_executions+?,"
+                "updated_at=? WHERE id=?",
+                (int(count), _now(), job_id))
+        self._tx(_do)
+        job = self.get_job(job_id)
+        return int(job.get("tool_executions") or 0) if job else 0
+
+    def record_retry(self, job_id, count=1):
+        def _do(c):
+            c.execute(
+                "UPDATE jobs SET retries=retries+?,updated_at=? WHERE id=?",
+                (int(count), _now(), job_id))
+        self._tx(_do)
+        job = self.get_job(job_id)
+        return int(job.get("retries") or 0) if job else 0
+
+    def list_child_jobs(self, parent_job_id):
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM jobs WHERE parent_job_id=?"
+                " ORDER BY created_at", (parent_job_id,)).fetchall()
+        return [self._job_row(r) for r in rows]
+
+    def active_child_count(self, parent_job_id):
+        """Delegated children still holding a worker slot."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE parent_job_id=? AND"
+                " status IN ('queued','running','waiting_approval','paused')",
+                (parent_job_id,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def budget_status(self, job_id):
+        """Secret-free budget snapshot for enforcement and the UI.
+
+        ``used`` values are None when the provider never reported
+        them (unknown usage never falsely exhausts a token/cost
+        budget). ``exhausted_dimension`` names the first
+        call-blocking dimension at its limit, or the dimension
+        recorded when the job entered budget_exhausted.
+        """
+        job = self.get_job(job_id)
+        if job is None:
+            return None
+        budgets = (job["config"] or {}).get("budgets") or {}
+        limits = {dim: budgets.get(key)
+                  for dim, key in BUDGET_DIMENSIONS.items()}
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS n, SUM(prompt_tokens) AS pin,"
+                " COUNT(prompt_tokens) AS pin_known,"
+                " SUM(completion_tokens) AS pout,"
+                " COUNT(completion_tokens) AS pout_known,"
+                " SUM(cost) AS cost, COUNT(cost) AS cost_known"
+                " FROM usage WHERE job_id=?", (job_id,)).fetchone()
+        agg = dict(row) if row else {}
+
+        def _known_sum(total, known_count):
+            if not agg.get("n"):
+                return 0
+            return total if known_count else None
+
+        elapsed = self.elapsed_seconds(job_id)
+        used = {
+            "calls": int(job.get("calls") or 0),
+            "input_tokens": _known_sum(agg.get("pin"),
+                                       agg.get("pin_known")),
+            "output_tokens": _known_sum(agg.get("pout"),
+                                        agg.get("pout_known")),
+            "cost": _known_sum(agg.get("cost"), agg.get("cost_known")),
+            "seconds": round(elapsed, 3),
+            "tool_executions": int(job.get("tool_executions") or 0),
+            "retries": int(job.get("retries") or 0),
+            "concurrent_workers": self.active_child_count(job_id),
+        }
+        remaining = {}
+        for dim, limit in limits.items():
+            if limit is None or used.get(dim) is None:
+                remaining[dim] = None
+            else:
+                remaining[dim] = max(0, limit - used[dim])
+        computed = ""
+        for dim in BUDGET_CALL_DIMENSIONS:
+            limit = limits.get(dim)
+            value = used.get(dim)
+            if limit is not None and value is not None \
+                    and value >= limit:
+                computed = dim
+                break
+        exhausted = computed
+        stored = str(job.get("exhausted_dimension") or "")
+        # The recorded dimension stays authoritative while the job
+        # sits in budget_exhausted and is still at its limit —
+        # including retries, which is enforced at retry points
+        # rather than per call. An authorize_more that lifts the
+        # limit clears it honestly.
+        if job.get("status") == "budget_exhausted" and stored \
+                in BUDGET_DIMENSIONS:
+            s_limit = limits.get(stored)
+            s_used = used.get(stored)
+            if s_limit is not None and s_used is not None \
+                    and s_used >= s_limit:
+                exhausted = stored
+        return {"job_id": job_id,
+                "preset": (job["config"] or {}).get("budget_preset"),
+                "limits": limits, "used": used, "remaining": remaining,
+                "exhausted_dimension": exhausted or None,
+                "usage_calls": int(agg.get("n") or 0),
+                "elapsed_seconds": round(elapsed, 3)}
+
+    def add_budget(self, job_id, extra):
+        """Add operator-authorized amounts to persisted limits.
+
+        ``extra`` keys may be dimension names (``calls``) or
+        budget keys (``max_calls``). Budgets never auto-reset;
+        this only ever raises limits, and records the action.
+        A dimension whose limit was None (unpriced/unbounded)
+        becomes current usage + the authorized extra.
+        """
+        job = self.get_job(job_id)
+        if job is None:
+            return None
+        normalized = {}
+        for key, value in (extra or {}).items():
+            if key in BUDGET_DIMENSIONS:
+                budget_key = BUDGET_DIMENSIONS[key]
+            elif key in BUDGET_DIMENSIONS.values():
+                budget_key = key
+            else:
+                raise ValueError("unknown budget dimension: %r" % (key,))
+            if isinstance(value, bool) or \
+                    not isinstance(value, (int, float)) or value < 0:
+                raise ValueError(
+                    "budget addition for %s must be a number >= 0" % key)
+            normalized[budget_key] = value
+        if not normalized:
+            return self.budget_status(job_id)
+        status_before = self.budget_status(job_id)
+        config = dict(job["config"] or {})
+        budgets = dict(config.get("budgets") or {})
+        for budget_key, value in normalized.items():
+            current = budgets.get(budget_key)
+            if current is None:
+                dim = next(d for d, k in BUDGET_DIMENSIONS.items()
+                           if k == budget_key)
+                used = status_before["used"].get(dim)
+                budgets[budget_key] = (used or 0) + value
+            else:
+                budgets[budget_key] = current + value
+        config["budgets"] = budgets
+        self.update_job(job_id, config=config)
+        self.add_event(job_id, "budget_authorized",
+                       "operator authorized additional budget",
+                       data={"extra": normalized,
+                             "limits": {k: budgets.get(k)
+                                        for k in normalized}})
+        return self.budget_status(job_id)
+
+    def mark_budget_exhausted(self, job_id, dimension, detail=""):
+        """Record which dimension exhausted and pause the job."""
+        self.update_job(job_id,
+                        exhausted_dimension=str(dimension or ""))
+        job = self.set_status(job_id, "budget_exhausted",
+                              error=detail or
+                              "%s budget exhausted" % dimension)
+        self.add_event(job_id, "budget_exhausted", str(dimension or ""),
+                       data={"dimension": str(dimension or ""),
+                             "detail": str(detail or "")[:500]})
+        return job
 
     # ---- leases / steering / checkpoints --------------------------------
     def acquire_lease(self, job_id, owner, ttl_s=120):

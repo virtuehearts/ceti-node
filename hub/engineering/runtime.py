@@ -26,14 +26,97 @@ from . import verifier as _verifier
 
 MAX_TOOL_CALLS_PER_TURN = 8
 LOOP_REPEAT_LIMIT = 3
-DEFAULT_BUDGETS = {"max_calls": 40, "max_output_tokens": 60000,
-                   "max_seconds": 3600, "max_cost": None,
-                   "max_retries": 2}
+
+# Mission budget presets (Phase A.1). ``standard`` replaces the
+# old restrictive 12-call bridge default. Explicit budgets passed
+# to create_job override preset fields key by key, so legacy
+# bridge payloads ({max_calls, max_output_tokens, max_cost}) keep
+# working on top of the preset. max_cost None = unpriced (local
+# inference); cost only exhausts when a priced provider reported
+# actual cost.
+BUDGET_PRESETS = {
+    "quick": {"max_calls": 15, "max_input_tokens": 60000,
+              "max_output_tokens": 20000, "max_cost": None,
+              "max_seconds": 900, "max_tool_executions": 40,
+              "max_retries": 1, "max_concurrent_workers": 1},
+    "standard": {"max_calls": 60, "max_input_tokens": 400000,
+                 "max_output_tokens": 120000, "max_cost": None,
+                 "max_seconds": 7200, "max_tool_executions": 200,
+                 "max_retries": 3, "max_concurrent_workers": 2},
+    "deep": {"max_calls": 250, "max_input_tokens": 2000000,
+             "max_output_tokens": 600000, "max_cost": None,
+             "max_seconds": 28800, "max_tool_executions": 1000,
+             "max_retries": 5, "max_concurrent_workers": 4},
+}
+DEFAULT_BUDGET_PRESET = "standard"
+DEFAULT_BUDGETS = dict(BUDGET_PRESETS[DEFAULT_BUDGET_PRESET])
+
+_BUDGET_MESSAGES = {
+    "calls": "provider call budget exhausted",
+    "input_tokens": "input token budget exhausted",
+    "output_tokens": "output token budget exhausted",
+    "cost": "cost budget exhausted",
+    "seconds": "time budget exhausted",
+    "tool_executions": "tool execution budget exhausted",
+    "retries": "retry budget exhausted",
+    "concurrent_workers": "concurrent worker budget exhausted",
+}
+
+_COMPILE_FAILURE_MARKERS = (
+    "syntaxerror", "syntax error", "compilation failed",
+    "compile failed", "compile error", "build failed",
+    "tests failed", "test failed", "failures=", "assertionerror",
+)
+
+
+def resolve_budgets(budget_preset=DEFAULT_BUDGET_PRESET, budgets=None):
+    """Preset + explicit overrides -> full budget dict.
+
+    ``budget_preset=None`` means the default preset; ``"custom"``
+    starts from the default preset and lets ``budgets`` define
+    every field it cares about. Unknown preset names are an
+    operator error, raised loudly instead of silently widening
+    or narrowing a mission.
+    """
+    name = budget_preset or DEFAULT_BUDGET_PRESET
+    if name == "custom":
+        merged = dict(DEFAULT_BUDGETS)
+    elif name in BUDGET_PRESETS:
+        merged = dict(BUDGET_PRESETS[name])
+    else:
+        raise ValueError("unknown budget preset: %r" % (name,))
+    merged.update(budgets or {})
+    return name, merged
+
+
+def _is_compile_failure(error_text):
+    text = str(error_text or "").lower()
+    return any(marker in text for marker in _COMPILE_FAILURE_MARKERS)
+
+
+def _is_context_overflow(error_text):
+    text = str(error_text or "").lower()
+    return "context" in text and any(
+        marker in text for marker in
+        ("length", "exceed", "too long", "overflow", "window", "limit"))
 
 
 def _result_hash(result):
     raw = json.dumps(result, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _tool_content(name, result):
+    """Tool-result message content, fenced as untrusted data.
+
+    Tool output (file contents, web pages, command output) is
+    data, never instructions: wrap_untrusted marks it so planted
+    text in a repository file or web page cannot steer the model
+    into treating it as a command, and redacts secret-shaped
+    values on the way into model context.
+    """
+    return _policy.wrap_untrusted(
+        json.dumps(result, default=str)[:8000], source=name)
 
 
 def _diagnose_error(error_text):
@@ -62,17 +145,26 @@ class Runtime:
         # supply a local fixture fetcher; production uses HTTPS).
         self.capability_fetcher = capability_fetcher
         self._capability_attempts = {}
+        # Provider currently serving each job (mid-mission switch
+        # tracking). Mirrored into job config so a restart knows
+        # what the next switch switches *from*; identity, memory,
+        # and task state never live here — they stay in the store.
+        self._current_provider = {}
 
     # ---- job creation -------------------------------------------------
     def create_job(self, goal, project_path=None, criteria=None,
                    budgets=None, disclosure_policy="local_only",
                    parent_job_id="", depth=0, profile=None,
-                   plan_with_provider=True):
+                   plan_with_provider=True,
+                   budget_preset=DEFAULT_BUDGET_PRESET):
         profile = profile or self.profile
         criteria = _verifier.normalize_criteria(criteria)
-        merged_budgets = dict(DEFAULT_BUDGETS)
-        merged_budgets.update(budgets or {})
+        preset_name, merged_budgets = resolve_budgets(budget_preset,
+                                                      budgets)
         config = {"budgets": merged_budgets,
+                  "budget_preset": preset_name,
+                  "preferred_provider": "",
+                  "current_provider": "",
                   "disclosure_policy": disclosure_policy,
                   "profile": profile.to_dict(),
                   "isolation": _executor.isolation_label()}
@@ -128,6 +220,55 @@ class Runtime:
         return job_id
 
     # ---- provider plumbing ---------------------------------------------
+    def _current_provider_for(self, job_id):
+        current = self._current_provider.get(job_id)
+        if current:
+            return current
+        job = self.store.get_job(job_id)
+        current = ((job or {}).get("config") or {}).get(
+            "current_provider") or ""
+        if current:
+            self._current_provider[job_id] = current
+        return current
+
+    def _context_budget(self, job_id, task, task_role, signals,
+                        failures):
+        """Estimated-token budget for context assembly.
+
+        The serving window must hold the messages AND the tool
+        schemas AND the output reservation. Budgeting messages
+        alone (the old fixed 8000) let an 8192-token local model
+        receive a prompt it rejected, burning retries on server
+        400s. With a real Router, budget from the selected
+        profile's context limit; callable test providers keep
+        the historical default."""
+        if self.provider is not None and not isinstance(
+                self.provider, _router.Router):
+            return 8000
+        router = self.provider if isinstance(
+            self.provider, _router.Router) else _router.Router(
+                store=self.store)
+        job = self.store.get_job(job_id)
+        config = (job or {}).get("config") or {}
+        provisional = {
+            "role": task_role,
+            "escalation_signals": dict(signals),
+            "failures": failures,
+            "complexity": task.get("complexity") or "normal",
+            "current_provider": self._current_provider_for(job_id),
+            "preferred_provider": config.get("preferred_provider") or "",
+            # Conservative: assume private data so selection (and
+            # therefore the budget) reflects the local profile
+            # whenever the privacy gate would apply.
+            "has_private_data": True,
+            "allow_escalation": True,
+        }
+        limit = router.context_limit_for(provisional) or 8192
+        schema_tokens = int(_context.estimate_tokens(
+            _tools.tool_schemas()) * 1.2)
+        budget = limit - schema_tokens - 1024 - 512
+        return max(1200, budget)
+
     def _call_provider(self, request, job_id, profile, disclosure_policy,
                        telemetry=None, task_id=""):
         telemetry = telemetry or {}
@@ -137,6 +278,13 @@ class Runtime:
         request.setdefault("allow_escalation", profile.allow_escalation)
         request.setdefault("context_tokens_est",
                            telemetry.get("context_tokens_est"))
+        job = self.store.get_job(job_id)
+        config = (job or {}).get("config") or {}
+        if not request.get("preferred_provider"):
+            request["preferred_provider"] = config.get(
+                "preferred_provider") or ""
+        previous_provider = self._current_provider_for(job_id)
+        request.setdefault("current_provider", previous_provider)
         provider = self.provider
         if provider is None:
             router = _router.Router(store=self.store)
@@ -147,6 +295,7 @@ class Runtime:
             result = provider.complete(request)
         else:
             result = self._call_callable_provider(provider, request, job_id)
+        result = self._apply_content_tool_parsing(result, request)
         usage = result.get("usage") or {}
         self.store.record_usage(
             job_id, provider=result.get("provider", ""),
@@ -163,13 +312,76 @@ class Runtime:
             compaction_count=telemetry.get("compaction_count", 0),
             cost=result.get("cost"),
             routing_reason=result.get("routing_reason", ""),
-            task_id=task_id)
+            task_id=task_id,
+            ttft_s=result.get("ttft_s"),
+            prompt_ms=result.get("prompt_ms"),
+            prompt_per_second=result.get("prompt_per_second"),
+            role=result.get("role", ""),
+            tool_call_source=result.get("tool_call_source", ""),
+            switched_from=result.get("switched_from") or "")
         job = self.store.get_job(job_id)
         agg = dict(job["usage"] or {})
         for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
             if isinstance(usage.get(key), int):
                 agg[key] = agg.get(key, 0) + usage[key]
         self.store.update_job(job_id, usage=agg)
+        # Mid-mission switch bookkeeping: a provider change is an
+        # event (receipt-visible via the event stream) and the
+        # persisted current provider; messages, task state, and
+        # memory are untouched, so identity carries over.
+        new_provider = result.get("provider") or ""
+        if new_provider and previous_provider and \
+                new_provider != previous_provider:
+            self.store.add_event(
+                job_id, "model_switch",
+                "%s -> %s" % (previous_provider, new_provider),
+                task_id=task_id,
+                data={"from": previous_provider, "to": new_provider,
+                      "model": result.get("model", ""),
+                      "role": result.get("role", ""),
+                      "reason": result.get("routing_reason", ""),
+                      "escalation_reason":
+                          result.get("escalation_reason", "")})
+        if new_provider:
+            self._current_provider[job_id] = new_provider
+            self.store.set_current_provider(job_id, new_provider)
+        return result
+
+    def _apply_content_tool_parsing(self, result, request):
+        """Content tool-call fallback for non-Router providers.
+
+        Router.complete already parses; callable/legacy providers
+        get the same treatment here so every path handles models
+        that emit tool calls as content. Structured tool_calls
+        stay authoritative and are never re-parsed.
+        """
+        if not isinstance(result, dict):
+            return result
+        message = result.get("message") or {}
+        if result.get("tool_call_source"):
+            return result
+        if message.get("tool_calls"):
+            result["tool_call_source"] = "structured"
+            result.setdefault("tool_parse_failures", 0)
+            return result
+        result["tool_call_source"] = "none"
+        result.setdefault("tool_parse_failures", 0)
+        if not request.get("tools"):
+            return result
+        calls, cleaned, failures = _router.parse_content_tool_calls(
+            message.get("content"),
+            _router.tool_names_from_request(request))
+        if calls:
+            message = dict(message)
+            message["tool_calls"] = calls
+            message["content"] = cleaned or None
+            result["message"] = message
+            result["tool_call_source"] = "content_parsed"
+        elif failures:
+            message = dict(message)
+            message["content"] = cleaned or None
+            result["message"] = message
+        result["tool_parse_failures"] = failures
         return result
 
     def _call_callable_provider(self, provider, request, job_id):
@@ -214,10 +426,114 @@ class Runtime:
 
     def resume(self, job_id):
         job = self.store.get_job(job_id)
-        if job and job["status"] in ("paused", "interrupted", "waiting_approval"):
+        if job and job["status"] in ("paused", "interrupted",
+                                     "waiting_approval",
+                                     "budget_exhausted"):
+            # Budget counters persist across resume; a job resumed
+            # without authorize_more simply exhausts again at the
+            # same dimension, honestly.
             self.store.set_status(job_id, "queued")
             return self.run_job(job_id)
         return job
+
+    def switch_model(self, job_id, provider_name):
+        """Operator-forced provider switch for subsequent calls.
+
+        Persists the preferred provider on the job; the next
+        provider call honors it without restarting the task
+        (messages and task state carry over). An empty name
+        clears the preference back to automatic routing. The
+        switch is recorded as a model_switch event.
+        """
+        job = self.store.get_job(job_id)
+        if job is None:
+            return {"ok": False, "error": "job not found"}
+        provider_name = str(provider_name or "")
+        if provider_name and isinstance(self.provider, _router.Router):
+            known = [p.name for p in self.provider.profiles]
+            if provider_name not in known:
+                return {"ok": False,
+                        "error": "unknown provider: %s" % provider_name,
+                        "known_providers": known}
+        previous = self._current_provider_for(job_id)
+        self.store.set_preferred_provider(job_id, provider_name)
+        self.store.add_event(
+            job_id, "model_switch",
+            "operator switch to %s" % (provider_name or "automatic routing"),
+            data={"from": previous, "to": provider_name,
+                  "reason": "operator-forced switch"})
+        return {"ok": True, "job_id": job_id, "from": previous,
+                "to": provider_name}
+
+    def authorize_more(self, job_id, extra):
+        """Raise persisted budget limits (operator action).
+
+        ``extra`` maps dimensions or budget keys to amounts to
+        add (e.g. {"calls": 20}). Counters are never reset; the
+        job resumes against the raised limits. Returns the new
+        budget_status.
+        """
+        job = self.store.get_job(job_id)
+        if job is None:
+            return None
+        return self.store.add_budget(job_id, extra)
+
+    def budget_status(self, job_id):
+        return self.store.budget_status(job_id)
+
+    def model_review(self, job_id, task_id=""):
+        """Advisory model review of a job's current claim.
+
+        Uses the ``review`` request kind (reasoner-profile model).
+        The review is recorded as an event and returned, but it
+        can never mark work verified: only the deterministic
+        verifier (verify_job / verify_criteria) produces
+        verified_complete. A review consumes budget like any
+        other provider call.
+        """
+        job = self.store.get_job(job_id)
+        if job is None:
+            return {"ok": False, "error": "job not found"}
+        config = job["config"] or {}
+        profile = _policy.CapabilityProfile.from_dict(
+            config.get("profile") or {})
+        disclosure = config.get("disclosure_policy") or "local_only"
+        dimension = self._budget_dimension(job)
+        if dimension:
+            return {"ok": False, "error": "budget_exhausted",
+                    "dimension": dimension}
+        task = None
+        if task_id:
+            task = self.store.get_task(task_id)
+        criteria = (task or {}).get("criteria") or job.get("criteria") or []
+        prompt = (
+            "Review the following claim against the acceptance "
+            "criteria. This review is advisory only; deterministic "
+            "verification decides completion. Reply with a short "
+            "assessment of gaps or risks.\n\nClaim:\n%s\n\n"
+            "Criteria:\n%s" % (
+                (job.get("report") or "")[:4000],
+                json.dumps(criteria, default=str)[:2000]))
+        request = {"messages": [{"role": "user", "content": prompt}],
+                   "max_tokens": 1024, "temperature": 0.0,
+                   "kind": "review", "role": "verifier",
+                   "complexity": "high", "failures": 0}
+        self.store.update_job(job_id, calls=int(job.get("calls") or 0) + 1)
+        try:
+            result = self._call_provider(request, job_id, profile,
+                                         disclosure, task_id=task_id)
+        except _router.PrivacyBlocked as e:
+            return {"ok": False, "error": str(e)}
+        review_text = (result.get("message") or {}).get("content") or ""
+        self.store.add_event(
+            job_id, "model_review", review_text[:500], task_id=task_id,
+            data={"provider": result.get("provider", ""),
+                  "model": result.get("model", ""),
+                  "advisory_only": True})
+        return {"ok": True, "review": review_text,
+                "provider": result.get("provider", ""),
+                "model": result.get("model", ""),
+                "advisory_only": True, "verified": False}
 
     def cancel(self, job_id):
         job = self.store.get_job(job_id)
@@ -273,6 +589,22 @@ class Runtime:
             return {"ok": False, "error": "delegation depth bound exceeded",
                     "depth": depth}
         parent_budgets = dict((parent["config"] or {}).get("budgets") or DEFAULT_BUDGETS)
+        max_workers = parent_budgets.get("max_concurrent_workers")
+        if max_workers is not None:
+            active = self.store.active_child_count(parent_job_id)
+            if active >= int(max_workers):
+                self.store.add_event(
+                    parent_job_id, "delegation_denied",
+                    "concurrent worker cap reached: %d/%d" % (
+                        active, int(max_workers)),
+                    data={"active_workers": active,
+                          "max_concurrent_workers": int(max_workers),
+                          "dimension": "concurrent_workers"})
+                return {"ok": False,
+                        "error": "concurrent worker cap reached",
+                        "dimension": "concurrent_workers",
+                        "active_workers": active,
+                        "max_concurrent_workers": int(max_workers)}
         remaining_calls = max(0, int(parent_budgets.get("max_calls") or 0) - int(parent.get("calls") or 0))
         child_calls = remaining_calls if max_calls is None else min(int(max_calls), remaining_calls)
         child_budgets = dict(parent_budgets)
@@ -284,7 +616,9 @@ class Runtime:
             goal, criteria=criteria or [], budgets=child_budgets,
             disclosure_policy=(parent["config"] or {}).get("disclosure_policy", "local_only"),
             parent_job_id=parent_job_id, depth=depth, profile=child_profile,
-            plan_with_provider=False)
+            plan_with_provider=False,
+            budget_preset=(parent["config"] or {}).get(
+                "budget_preset") or DEFAULT_BUDGET_PRESET)
         self.store.add_event(parent_job_id, "delegated", goal[:300],
                              data={"child_job_id": child_id, "depth": depth,
                                    "max_calls": child_calls})
@@ -340,24 +674,53 @@ class Runtime:
             return False
 
     # ---- execution -----------------------------------------------------------
-    def _budget_exceeded(self, job, started_at):
-        budgets = (job["config"] or {}).get("budgets") or DEFAULT_BUDGETS
-        if int(job.get("calls") or 0) >= int(budgets.get("max_calls") or 0):
-            return "provider call budget exhausted"
-        usage = job.get("usage") or {}
-        max_out = budgets.get("max_output_tokens")
-        if max_out is not None and isinstance(usage.get("completion_tokens"), int) \
-                and usage["completion_tokens"] >= int(max_out):
-            return "output token budget exhausted"
-        max_seconds = budgets.get("max_seconds")
-        if max_seconds is not None and started_at and time.time() - started_at > float(max_seconds):
-            return "time budget exhausted"
-        max_cost = budgets.get("max_cost")
-        if max_cost is not None:
-            totals = self.store.usage_totals(job["id"])
-            if totals.get("cost") is not None and totals["cost"] >= float(max_cost):
-                return "cost budget exhausted"
-        return ""
+    def _budget_dimension(self, job):
+        """First exhausted call-blocking dimension, or "".
+
+        Uses persisted counters (store.budget_status): calls,
+        input/output tokens (provider-reported; unknown usage
+        never exhausts), cost (priced usage only), accumulated
+        elapsed seconds, and tool executions.
+        """
+        status = self.store.budget_status(job["id"])
+        if not status:
+            return ""
+        return status.get("exhausted_dimension") or ""
+
+    def _budget_exceeded(self, job, started_at=None):
+        """Backward-compatible message form of _budget_dimension."""
+        dimension = self._budget_dimension(job)
+        if not dimension:
+            return ""
+        return _BUDGET_MESSAGES.get(dimension,
+                                    "%s budget exhausted" % dimension)
+
+    def _exhaust_budget(self, job_id, task_id, step, messages, dimension):
+        """Checkpoint, then pause as budget_exhausted with the
+        dimension recorded. Counters persist; authorize_more +
+        resume continues from exactly here."""
+        self._checkpoint(job_id, task_id, step, messages)
+        message = _BUDGET_MESSAGES.get(
+            dimension, "%s budget exhausted" % dimension)
+        self.store.mark_budget_exhausted(job_id, dimension, message)
+        if task_id:
+            self.store.update_task(task_id, status="budget_exhausted")
+        return {"status": "budget_exhausted", "messages": messages,
+                "dimension": dimension}
+
+    def _retry_budget_exhausted(self, job_id):
+        """True when persisted retries have reached max_retries.
+
+        Checked at retry decision points (not before fresh calls):
+        a job that used its retries on earlier errors keeps its
+        remaining call budget for work that needs no retry.
+        """
+        status = self.store.budget_status(job_id)
+        if not status:
+            return False
+        limit = status["limits"].get("retries")
+        used = status["used"].get("retries")
+        return limit is not None and used is not None and used >= limit
 
     def run_job(self, job_id):
         job = self.store.get_job(job_id)
@@ -373,6 +736,9 @@ class Runtime:
                                  "another worker holds the lease")
             return self.store.get_job(job_id)
         started_at = time.time()
+        # Elapsed budget time accumulates across run segments and
+        # restarts; the segment closes however this run ends.
+        self.store.begin_runtime_segment(job_id)
         try:
             return self._run_job_inner(job_id, started_at)
         except _router.PrivacyBlocked as e:
@@ -383,6 +749,7 @@ class Runtime:
                                   error=type(e).__name__)
             return self.store.get_job(job_id)
         finally:
+            self.store.end_runtime_segment(job_id)
             self.store.release_lease(job_id, self.owner)
 
     def _run_job_inner(self, job_id, started_at):
@@ -736,6 +1103,17 @@ class Runtime:
         loop_signatures = []
         loop_corrections = 0
         last_result_hash = ""
+        # Adaptive routing state for this task: starts on the
+        # worker role (reasoner for declared high complexity) and
+        # latches to reasoner once escalation signals trip, so
+        # the next provider call switches models mid-task without
+        # losing messages or task state.
+        signals = {"tool_parse_failures": 0, "loop_detected": False,
+                   "compile_failures": 0, "capability_missing": False,
+                   "context_overflow": False}
+        overflow_compactions = 0
+        task_role = "reasoner" if (task.get("complexity") or "") == "high" \
+            else "worker"
         # Resume path: a tool group persisted as pending (approval
         # wait or crash) is re-authorized and executed before the
         # next provider call. Journal idempotency still prevents
@@ -750,6 +1128,10 @@ class Runtime:
                 self.store.set_status(job_id, "waiting_approval")
                 self.store.update_task(task_id, status="waiting_approval")
                 return {"status": "waiting_approval", "messages": messages}
+            if outcome["status"] == "budget_exhausted":
+                return self._exhaust_budget(
+                    job_id, task_id, step, messages,
+                    outcome.get("dimension") or "tool_executions")
             self.store.update_job(job_id, pending=[], messages=messages)
             step = 1
         while True:
@@ -768,19 +1150,21 @@ class Runtime:
                                  "content": "[operator steering] %s" % steer_msg})
                 self.store.add_event(job_id, "steering_applied",
                                      steer_msg[:300], task_id=task_id)
-            exceeded = self._budget_exceeded(job, started_at)
-            if exceeded:
-                self.store.set_status(job_id, "budget_exhausted", error=exceeded)
-                self.store.update_task(task_id, status="budget_exhausted")
-                return {"status": "budget_exhausted", "messages": messages}
+            dimension = self._budget_dimension(job)
+            if dimension:
+                return self._exhaust_budget(job_id, task_id, step,
+                                            messages, dimension)
             # Targeted retrieval + compaction before the model call.
             retrieval = _context.targeted_retrieval(
                 self.store, job_id, job["workspace"], task["title"])
             task_state = "job=%s task=%s step=%d failures=%d" % (
                 job_id, task["title"], step, failures)
+            ctx_budget = self._context_budget(
+                job_id, task, task_role, signals, failures)
             context_messages, telemetry = _context.build_context(
                 messages[0]["content"] if messages and messages[0].get("role") == "system" else _context.SYSTEM_POLICY,
                 task_state, task["criteria"], messages[1:] if messages else [],
+                max_tokens_est=ctx_budget,
                 retrieval=retrieval)
             # Reserve the call before the provider request (crash-safe).
             self.store.update_job(job_id, calls=int(job.get("calls") or 0) + 1,
@@ -791,6 +1175,10 @@ class Runtime:
                        "max_tokens": 1024, "temperature": 0.2,
                        "complexity": task.get("complexity") or "normal",
                        "failures": failures,
+                       "kind": "task", "role": task_role,
+                       "escalation_signals": dict(signals),
+                       "current_provider":
+                           self._current_provider_for(job_id),
                        "has_private_data": telemetry.get("has_private_data")}
             try:
                 result = self._call_provider(request, job_id, profile,
@@ -801,15 +1189,53 @@ class Runtime:
                 raise
             except Exception as e:
                 failures += 1
+                self.store.add_event(
+                    job_id, "provider_error",
+                    _policy.redact_text(str(e))[:300] or type(e).__name__,
+                    task_id=task_id)
+                if _is_context_overflow(str(e)):
+                    # The server rejected the prompt as too large.
+                    # Retrying the same oversized context only
+                    # burns the retry budget: compact the stored
+                    # history to half the budget (whole tool
+                    # groups, evidence summary preserved), latch
+                    # the reasoner role, and continue. Compaction
+                    # is progress, so it does not burn a retry
+                    # while compactions remain.
+                    signals["context_overflow"] = True
+                    task_role = "reasoner"
+                    self.store.add_event(job_id, "context_overflow",
+                                         str(e)[:300], task_id=task_id)
+                    overflow_compactions += 1
+                    if overflow_compactions <= 4:
+                        messages, cinfo = _context.compact_messages(
+                            messages,
+                            max_tokens_est=max(1000, ctx_budget // 2))
+                        self.store.update_job(job_id, messages=messages)
+                        self.store.add_event(
+                            job_id, "context_compacted",
+                            "overflow recovery %d: %s -> %s est tokens"
+                            % (overflow_compactions,
+                               cinfo.get("before_tokens"),
+                               cinfo.get("after_tokens")),
+                            task_id=task_id)
+                        continue
+                if self._retry_budget_exhausted(job_id):
+                    return self._exhaust_budget(job_id, task_id, step,
+                                                messages, "retries")
                 retries += 1
-                self.store.add_event(job_id, "provider_error",
-                                     type(e).__name__, task_id=task_id)
-                if retries > max_retries:
+                self.store.record_retry(job_id)
+                if retries > max_retries and \
+                        budgets.get("max_retries") is None:
                     self.store.set_status(job_id, "interrupted",
                                           error=type(e).__name__)
                     self.store.update_task(task_id, status="interrupted")
                     return {"status": "interrupted", "messages": messages}
                 continue
+            signals["tool_parse_failures"] += int(
+                result.get("tool_parse_failures") or 0)
+            if result.get("role") in ("reasoner", "verifier"):
+                task_role = "reasoner"
             message = result["message"]
             calls = message.get("tool_calls") or []
             if len(calls) > MAX_TOOL_CALLS_PER_TURN:
@@ -834,6 +1260,60 @@ class Runtime:
                 assistant["tool_calls"] = calls
             messages.append(assistant)
             self.store.update_job(job_id, messages=messages)
+            # Stream the assistant turn to the console conversation
+            # (content + measured call metrics; the event is a
+            # display record, never proof of completion).
+            self.store.add_event(
+                job_id, "assistant_turn",
+                str(message.get("content") or "")[:4000],
+                task_id=task_id,
+                data={"provider": result.get("provider") or "",
+                      "model": result.get("model") or "",
+                      "role": result.get("role") or task_role,
+                      "ttft_s": result.get("ttft_s"),
+                      "tokens_per_sec": result.get("tokens_per_sec"),
+                      "tool_call_source":
+                          result.get("tool_call_source") or "",
+                      "switched_from":
+                          result.get("switched_from") or "",
+                      "tool_calls": len(calls)})
+            if not calls and int(result.get("tool_parse_failures") or 0) > 0:
+                # The model tried to call a tool as content and
+                # the call was invalid. That is not a final claim:
+                # feed back a correction and retry — escalating
+                # to the reasoner role when parse failures trip
+                # the threshold (the switch is the recovery, so
+                # it does not consume retry budget).
+                failures += 1
+                self.store.add_event(
+                    job_id, "tool_parse_failed",
+                    "%d invalid content tool call(s)" %
+                    int(result.get("tool_parse_failures") or 0),
+                    task_id=task_id,
+                    data={"tool_parse_failures":
+                          signals["tool_parse_failures"]})
+                messages.append({"role": "user", "content":
+                                 "[tool call parse failed] Your last "
+                                 "message contained an invalid tool "
+                                 "call. Emit exactly one valid tool "
+                                 "call for an offered tool with JSON "
+                                 "object arguments, or finish with a "
+                                 "summary."})
+                self.store.update_job(job_id, messages=messages)
+                if task_role == "worker" and \
+                        _router.escalation_triggered(signals)[0]:
+                    task_role = "reasoner"
+                    self.store.add_event(
+                        job_id, "escalation",
+                        "tool parse failures escalated to reasoner role",
+                        task_id=task_id)
+                    continue
+                if self._retry_budget_exhausted(job_id):
+                    return self._exhaust_budget(job_id, task_id, step,
+                                                messages, "retries")
+                retries += 1
+                self.store.record_retry(job_id)
+                continue
             if not calls:
                 claim_text = message.get("content") or ""
                 self.store.add_claim(job_id, claim_text, task_id=task_id)
@@ -868,6 +1348,16 @@ class Runtime:
                 return {"status": "waiting_approval", "messages": messages}
             if tool_outcome["status"] == "cancelled":
                 return {"status": "cancelled", "messages": messages}
+            if tool_outcome["status"] == "budget_exhausted":
+                return self._exhaust_budget(
+                    job_id, task_id, step, messages,
+                    tool_outcome.get("dimension") or "tool_executions")
+            if tool_outcome.get("capability_missing"):
+                signals["capability_missing"] = True
+            if (tool_outcome["had_error"]
+                    or tool_outcome.get("negative")) \
+                    and _is_compile_failure(tool_outcome["error_text"]):
+                signals["compile_failures"] += 1
             # Loop detection: same tool+args+result repeated.
             signature = tool_outcome["signature"]
             if signature == (loop_signatures[-1] if loop_signatures else None):
@@ -881,6 +1371,11 @@ class Runtime:
                 if loop_corrections == 0:
                     loop_corrections += 1
                     loop_signatures = []
+                    # The correction goes to the reasoner role:
+                    # repeating the worker that looped is what
+                    # produced the loop.
+                    signals["loop_detected"] = True
+                    task_role = "reasoner"
                     messages.append({"role": "user", "content":
                                      "[loop correction] The same tool call "
                                      "produced the same result repeatedly. "
@@ -900,16 +1395,33 @@ class Runtime:
                 return {"status": "paused", "messages": messages}
             if tool_outcome["had_error"]:
                 failures += 1
-                retries += 1
                 messages.append({"role": "user", "content":
                                  "[error diagnosis] %s" % _diagnose_error(tool_outcome["error_text"])})
-                if retries > max_retries + 2:
+                if self._retry_budget_exhausted(job_id):
+                    return self._exhaust_budget(job_id, task_id, step,
+                                                messages, "retries")
+                retries += 1
+                self.store.record_retry(job_id)
+                if retries > max_retries + 2 and \
+                        budgets.get("max_retries") is None:
                     self.store.set_status(job_id, "failed",
                                           error="tool retries exhausted")
                     self.store.update_task(task_id, status="failed")
                     return {"status": "failed", "messages": messages}
+            elif tool_outcome.get("negative"):
+                # The tool ran and reported a negative result
+                # (failing tests, nonzero exit, policy denial).
+                # That is the normal iteration signal of
+                # engineering work: it feeds diagnosis and the
+                # escalation failure count, but never the retry
+                # budget. Loop detection still stops true spins.
+                failures += 1
+                messages.append({"role": "user", "content":
+                                 "[error diagnosis] %s" % _diagnose_error(tool_outcome["error_text"])})
             else:
                 failures = 0
+            if _router.escalation_triggered(signals)[0]:
+                task_role = "reasoner"
             self._checkpoint(job_id, task_id, step, messages)
 
     def _checkpoint(self, job_id, task_id, step, messages):
@@ -936,7 +1448,9 @@ class Runtime:
         signatures = []
         result_hashes = []
         had_error = False
+        negative = False
         error_text = ""
+        capability_missing = False
         # Checkpoint (file-hash snapshot) before any mutation in
         # this group; write tools additionally snapshot the exact
         # files they touch.
@@ -948,7 +1462,7 @@ class Runtime:
             for c in calls)
         if mutating:
             self._checkpoint(job_id, task["id"], step, messages)
-        for call in calls:
+        for call_index, call in enumerate(calls):
             fn = call.get("function") or {}
             name = fn.get("name") or ""
             try:
@@ -985,14 +1499,35 @@ class Runtime:
                     data={"tool": name, "category": decision.category})
                 result = {"ok": False, "error": "denied: " + decision.reason,
                           "category": decision.category}
-                had_error = True
+                # A policy denial is feedback the model adapts to,
+                # not a harness failure: no retry burn (loop
+                # detection guards against spinning on denials).
+                negative = True
                 error_text = decision.reason
                 messages.append({"role": "tool",
                                  "tool_call_id": call.get("id"),
-                                 "content": json.dumps(result)[:14000]})
+                                 "content": _tool_content(name, result)})
                 signatures.append("%s:%s" % (name, _result_hash(args)))
                 result_hashes.append(_result_hash(result))
                 continue
+            # Tool-execution budget: checked before the journal
+            # start so a refused call leaves no dangling started
+            # row. Remaining calls persist as pending, so
+            # authorize_more + resume continues the same group.
+            budget = self.store.budget_status(job_id)
+            tool_limit = (budget or {}).get("limits", {}).get(
+                "tool_executions")
+            if tool_limit is not None and \
+                    budget["used"]["tool_executions"] >= tool_limit:
+                self.store.update_job(job_id,
+                                      pending=calls[call_index:],
+                                      messages=messages)
+                return {"status": "budget_exhausted",
+                        "dimension": "tool_executions",
+                        "messages": messages, "signature": "",
+                        "result_hash": "", "had_error": False,
+                        "error_text": "",
+                        "capability_missing": capability_missing}
             idem_key = "%s:%s:%d:%s:%s" % (job_id, task["id"], step, name,
                                            _result_hash(args)[:16])
             journal, created = self.store.journal_start(
@@ -1002,7 +1537,7 @@ class Runtime:
                 result = json.loads(journal["result_json"] or "{}")
                 messages.append({"role": "tool",
                                  "tool_call_id": call.get("id"),
-                                 "content": json.dumps(result)[:14000]})
+                                 "content": _tool_content(name, result)})
                 signatures.append("%s:%s" % (name, _result_hash(args)))
                 result_hashes.append(journal["result_hash"])
                 continue
@@ -1017,7 +1552,7 @@ class Runtime:
                                          name, task_id=task["id"])
                     messages.append({"role": "tool",
                                      "tool_call_id": call.get("id"),
-                                     "content": json.dumps(result)[:14000]})
+                                     "content": _tool_content(name, result)})
                     signatures.append("%s:%s" % (name, _result_hash(args)))
                     result_hashes.append(_result_hash(result))
                     had_error = True
@@ -1058,6 +1593,10 @@ class Runtime:
                               "output": "\n".join(chunks)[:4000]})
 
             def _run_once(journal_key):
+                # Every actual execution counts against the
+                # tool-execution budget (cached journal replays
+                # and policy denials never reach here).
+                self.store.record_tool_execution(job_id)
                 try:
                     outcome = _tools.execute_tool(_make_ctx(), name, args)
                 except Exception as e:
@@ -1136,15 +1675,34 @@ class Runtime:
                             "status": ensured["status"],
                             "detail": ensured.get("detail") or ""}
                     else:
+                        capability_missing = True
                         result["capability_recovery"] = {
                             "capability": capability,
                             "status": ensured["status"],
                             "detail": ensured.get("detail") or ""}
+                elif not capability:
+                    # A binary is missing and no capability covers
+                    # it: escalation signal for the next call.
+                    capability_missing = True
             if not result.get("ok"):
-                had_error = True
+                # A tool that ran and reported a negative result
+                # (failing tests, nonzero command exit) is
+                # information the model iterates on — it feeds
+                # diagnosis/escalation but must not burn the retry
+                # budget, or a debugging mission dies on its third
+                # failing test run. Only harness-level failures
+                # (exception, timeout, sandbox failure, unresolved
+                # missing binary) count as errors. Policy denials
+                # are likewise feedback (loop detection guards
+                # against spinning on them).
+                if result.get("exit_code") is not None \
+                        or result.get("category"):
+                    negative = True
+                else:
+                    had_error = True
                 error_text = str(result.get("error") or result.get("stderr") or "")
             messages.append({"role": "tool", "tool_call_id": call.get("id"),
-                             "content": json.dumps(result, default=str)[:14000]})
+                             "content": _tool_content(name, result)})
             self.store.update_job(job_id, messages=messages, pending=[])
             signatures.append("%s:%s" % (name, _result_hash(args)))
             result_hashes.append(_result_hash(result))
@@ -1153,4 +1711,6 @@ class Runtime:
         return {"status": "ok", "messages": messages,
                 "signature": signature + ":" + combined_hash[:12],
                 "result_hash": combined_hash,
-                "had_error": had_error, "error_text": error_text}
+                "had_error": had_error, "negative": negative,
+                "error_text": error_text,
+                "capability_missing": capability_missing}
