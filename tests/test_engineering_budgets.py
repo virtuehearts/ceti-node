@@ -122,6 +122,91 @@ class NegativeResultRetryTests(BudgetTestBase):
         self.assertGreaterEqual(status["used"]["tool_executions"], 4)
 
 
+class MissingBinaryAndLoopTests(BudgetTestBase):
+    """Found by the Phase A.1 live benchmark: a worker alternating
+    two failing calls (run_python ImportError / run_command with a
+    missing `python` binary) burned the retry budget on
+    unrecoverable missing-binary results, and consecutive-only
+    loop detection never tripped on the A,B,A,B cycle."""
+
+    def test_missing_binary_after_recovery_is_feedback_not_retry(self):
+        state = {"i": 0}
+
+        def provider(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 0,
+                                  "completion_tokens": 0,
+                                  "total_tokens": 0},
+                        "provider": "mock", "model": "mock-1"}
+            state["i"] += 1
+            if state["i"] <= 4:
+                return {"message": tool_call(
+                            "run_command",
+                            {"argv": ["definitely-missing-binary-xyz"]},
+                            "c%d" % state["i"]),
+                        "usage": {"prompt_tokens": 10,
+                                  "completion_tokens": 5,
+                                  "total_tokens": 15},
+                        "provider": "mock", "model": "mock-1"}
+            return {"message": {"content": "binary unavailable; "
+                                            "reporting honestly"},
+                    "usage": {"prompt_tokens": 10,
+                              "completion_tokens": 5,
+                              "total_tokens": 15},
+                    "provider": "mock", "model": "mock-1"}
+
+        runtime = self.make_runtime(provider)
+        job_id = runtime.create_job(
+            "run the thing",
+            criteria=["file:artifacts/report.md"],
+            budgets={"max_calls": 10, "max_retries": 1},
+            plan_with_provider=False)
+        job = runtime.run_job(job_id)
+        self.assertNotEqual(job["status"], "budget_exhausted")
+        status = self.store.budget_status(job_id)
+        self.assertEqual(status["used"]["retries"], 0)
+
+    def test_alternating_calls_trip_loop_correction(self):
+        state = {"i": 0}
+
+        def provider(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 0,
+                                  "completion_tokens": 0,
+                                  "total_tokens": 0},
+                        "provider": "mock", "model": "mock-1"}
+            state["i"] += 1
+            if state["i"] > 12:
+                return {"message": {"content": "stopping"},
+                        "usage": {"prompt_tokens": 10,
+                                  "completion_tokens": 5,
+                                  "total_tokens": 15},
+                        "provider": "mock", "model": "mock-1"}
+            if state["i"] % 2:
+                call = tool_call("list_files", {}, "c%d" % state["i"])
+            else:
+                call = tool_call("run_command",
+                                 {"argv": ["definitely-missing-binary-xyz"]},
+                                 "c%d" % state["i"])
+            return {"message": call,
+                    "usage": {"prompt_tokens": 10,
+                              "completion_tokens": 5,
+                              "total_tokens": 15},
+                    "provider": "mock", "model": "mock-1"}
+
+        runtime = self.make_runtime(provider)
+        job_id = runtime.create_job(
+            "alternate forever",
+            criteria=["file:artifacts/report.md"],
+            budgets={"max_calls": 30, "max_retries": 5},
+            plan_with_provider=False)
+        runtime.run_job(job_id)
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("loop_correction", kinds)
+
+
 class PresetTests(BudgetTestBase):
     def test_default_preset_is_standard(self):
         runtime = self.make_runtime(looping_provider())

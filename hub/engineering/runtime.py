@@ -121,13 +121,24 @@ def _tool_content(name, result):
 
 def _diagnose_error(error_text):
     text = str(error_text or "")
-    if "not found" in text.lower() or "No such file" in text:
+    low = text.lower()
+    if "modulenotfounderror" in low or "importerror" in low \
+            or "no module named" in low:
+        return ("That module does not exist in the workspace. "
+                "Tools are invoked as tool calls, not imported. "
+                "Inspect the actual files with list_files/read_file "
+                "and work on those.")
+    if "not installed or not on path" in low or "missing_binary" in low:
+        return ("That binary is not available. Use an available "
+                "interpreter or tool instead (for example python3, "
+                "or a dedicated tool such as run_tests/read_file).")
+    if "not found" in low or "No such file" in text:
         return "Check the path with list_files/search_code before retrying."
-    if "permission" in text.lower() or "denied" in text.lower():
+    if "permission" in low or "denied" in low:
         return "The action was denied by policy; choose an allowed approach or stop."
-    if "syntax" in text.lower() or "SyntaxError" in text:
+    if "syntax" in low or "SyntaxError" in text:
         return "Fix the syntax error shown, then re-run the check."
-    if "timeout" in text.lower():
+    if "timeout" in low:
         return "The command timed out; split it into smaller steps."
     return "Inspect the error output, change the approach, and retry once."
 
@@ -1100,7 +1111,7 @@ class Runtime:
         failures = 0
         retries = 0
         step = 0
-        loop_signatures = []
+        loop_counts = {}
         loop_corrections = 0
         last_result_hash = ""
         # Adaptive routing state for this task: starts on the
@@ -1359,18 +1370,17 @@ class Runtime:
                     and _is_compile_failure(tool_outcome["error_text"]):
                 signals["compile_failures"] += 1
             # Loop detection: same tool+args+result repeated.
+            # Counts are cumulative per signature, not just
+            # consecutive: an A,B,A,B cycle (two calls alternating)
+            # is the same spin as A,A,A and must trip the guard.
             signature = tool_outcome["signature"]
-            if signature == (loop_signatures[-1] if loop_signatures else None):
-                loop_signatures.append(signature)
-            else:
-                loop_signatures = [signature]
-            if tool_outcome["result_hash"] == last_result_hash and signature:
-                pass  # identical result reinforces the signature count
+            if signature:
+                loop_counts[signature] = loop_counts.get(signature, 0) + 1
             last_result_hash = tool_outcome["result_hash"]
-            if len(loop_signatures) >= LOOP_REPEAT_LIMIT:
+            if signature and loop_counts.get(signature, 0) >= LOOP_REPEAT_LIMIT:
                 if loop_corrections == 0:
                     loop_corrections += 1
-                    loop_signatures = []
+                    loop_counts = {}
                     # The correction goes to the reasoner role:
                     # repeating the worker that looped is what
                     # produced the loop.
@@ -1690,13 +1700,20 @@ class Runtime:
                 # information the model iterates on — it feeds
                 # diagnosis/escalation but must not burn the retry
                 # budget, or a debugging mission dies on its third
-                # failing test run. Only harness-level failures
-                # (exception, timeout, sandbox failure, unresolved
-                # missing binary) count as errors. Policy denials
-                # are likewise feedback (loop detection guards
-                # against spinning on them).
+                # failing test run. Policy denials are likewise
+                # feedback. A missing binary that reaches this
+                # point has already been through capability
+                # recovery above (detect/install/retry); if it is
+                # still missing, recovery cannot fix it and the
+                # result is model feedback ("use python3 / another
+                # tool"), not a harness failure — burning retries
+                # on it only kills the mission while the model
+                # repeats itself. Only harness-level failures
+                # (exception, timeout, sandbox failure) count as
+                # errors. Loop detection guards against spinning.
                 if result.get("exit_code") is not None \
-                        or result.get("category"):
+                        or result.get("category") \
+                        or result.get("missing_binary"):
                     negative = True
                 else:
                     had_error = True

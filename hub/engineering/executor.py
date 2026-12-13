@@ -175,8 +175,16 @@ def scrub_env(workspace=None, extra=None, path_dirs=None):
     return env
 
 
+# Bare-name aliases models commonly emit for interpreters whose
+# canonical name differs on this host (python -> python3). Alias
+# resolution only applies when the literal name does not resolve;
+# it never overrides an installed binary.
+BINARY_ALIASES = {"python": "python3", "pip": "pip3"}
+
+
 def resolve_exe(name, path_dirs=None):
-    """Resolve an executable: job tool dirs first, then host PATH."""
+    """Resolve an executable: job tool dirs first, then host PATH,
+    then a bare-name alias (python -> python3)."""
     if os.path.isabs(str(name)):
         return str(name) if os.path.exists(str(name)) else None
     for directory in path_dirs or ():
@@ -184,7 +192,17 @@ def resolve_exe(name, path_dirs=None):
             candidate = os.path.join(str(directory), candidate_name)
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
-    return shutil.which(str(name))
+    found = shutil.which(str(name))
+    if found:
+        return found
+    alias = BINARY_ALIASES.get(os.path.basename(str(name)).lower())
+    if alias and alias != str(name):
+        for directory in path_dirs or ():
+            candidate = os.path.join(str(directory), alias)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        return shutil.which(alias)
+    return None
 
 
 def _ignore(_dir, names):
@@ -288,8 +306,13 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
         raise ValueError("cwd is not a directory: %s" % cwd)
     exe = resolve_exe(argv[0], path_dirs)
     if not exe or not os.path.exists(exe):
+        hint = ""
+        alias = BINARY_ALIASES.get(os.path.basename(argv[0]).lower())
+        if alias:
+            hint = " (try %s)" % alias
         return {"ok": False, "exit_code": None, "stdout": "",
-                "stderr": "%s not installed or not on PATH" % argv[0],
+                "stderr": "%s not installed or not on PATH%s"
+                          % (argv[0], hint),
                 "missing_binary": os.path.basename(argv[0]),
                 "timed_out": False, "cancelled": False,
                 "isolation": isolation_label(), "duration_s": 0.0}

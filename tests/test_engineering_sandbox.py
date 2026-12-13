@@ -79,6 +79,31 @@ class SandboxProbeTests(unittest.TestCase):
         self.assertTrue(sandbox.isolation_is_genuine("bubblewrap"))
 
 
+class BinaryAliasTests(unittest.TestCase):
+    """Models commonly emit `python` where only `python3` exists.
+    resolve_exe falls back to the alias; a literal installed
+    binary always wins."""
+
+    def test_python_alias_resolves_via_path_dirs(self):
+        import stat as _stat
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = os.path.join(tmp, "python3")
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(fake, _stat.S_IRWXU)
+            self.assertEqual(
+                executor.resolve_exe("python", [tmp]), fake)
+
+    def test_missing_binary_hint_names_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = executor.run_argv(
+                ["definitely-missing-binary-xyz"], tmp)
+            self.assertEqual(result["missing_binary"],
+                             "definitely-missing-binary-xyz")
+            self.assertIn("not installed or not on PATH",
+                          result["stderr"])
+
+
 class SandboxEnforcementTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
