@@ -414,6 +414,21 @@ button.chan .label{color:var(--dim)}
 .eng-bar{height:8px;background:var(--panel-3);margin:4px 0 8px}
 .eng-bar i{display:block;height:100%;background:var(--phos);width:0}
 .eng-artifact{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line);font-size:11.5px}
+.eng-queue-group{margin:8px 0 4px;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+.eng-queue-pos{display:inline-block;min-width:22px;text-align:center;border:1px solid var(--line-bright);color:var(--phos);padding:0 4px;margin-right:6px;font-size:10.5px}
+.eng-chat{display:flex;flex-direction:column;gap:8px;margin:8px 0;max-height:320px;overflow-y:auto}
+.eng-chat .eng-msg.op{border-left-color:var(--ink-bright)}
+.eng-chat .eng-msg.op .who{color:var(--ink-bright)}
+.eng-cites{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.eng-cite{font-size:10.5px;padding:2px 7px;text-transform:none;letter-spacing:0}
+.eng-cite:hover{color:var(--phos);border-color:var(--phos-dim)}
+.eng-proposal{border:1px solid var(--amber);background:var(--panel-2);padding:8px;margin:6px 0;font-size:12px}
+.eng-proposal .action{white-space:pre-wrap;word-break:break-word;color:var(--ink-bright)}
+.eng-clarify{border:1px solid var(--phos-dim);background:var(--panel-2);padding:8px;margin:6px 0;font-size:12px}
+.eng-clarify label{display:block;margin:6px 0 2px;color:var(--ink)}
+.eng-clarify input{width:100%}
+.eng-quick{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.eng-quick button{font-size:11px;padding:3px 8px;text-transform:none;letter-spacing:0}
 @media (max-width:900px){
   .eng-mobile-tabs{display:flex}
   .eng-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"panel"}
@@ -956,8 +971,8 @@ button.chan .label{color:var(--dim)}
   autonomy/
   tests/
   artifacts/</pre>
-      <div class="eng-sec"><span>Missions</span><button type="button" id="engRefreshJobs" onclick="engRefreshJobs()">Refresh</button></div>
-      <div class="eng-list" id="engJobs"><span class="small">No missions loaded.</span></div>
+      <div class="eng-sec"><span>Jobs queue</span><button type="button" id="engRefreshJobs" onclick="engRefreshJobs()">Refresh</button></div>
+      <div class="eng-list" id="engJobs"><span class="small">No jobs loaded.</span></div>
       <div class="eng-sec"><span>Workspace files</span></div>
       <div class="eng-list" id="engFiles"><span class="small">Load a mission to list its files.</span></div>
       <div class="eng-sec"><span>Agent skills</span></div>
@@ -968,6 +983,20 @@ button.chan .label{color:var(--dim)}
     <section class="eng-panel eng-centre eng-show" data-engpanel="session" aria-label="Engineering session">
       <div class="eng-sec"><span>MYA ENGINEERING SESSION</span><span class="val" id="engState">Idle</span></div>
       <div class="eng-convo" id="engConvo" aria-live="polite"></div>
+      <div class="eng-sec"><span>Talk to this job</span><span class="val" id="engChatState">no job loaded</span></div>
+      <div id="engClarifyBox"></div>
+      <div class="eng-quick" aria-label="Quick questions">
+        <button type="button" onclick="engChatQuick('Why this approach?')">Why this approach?</button>
+        <button type="button" onclick="engChatQuick('What failed?')">What failed?</button>
+        <button type="button" onclick="engChatQuick('What is left to do?')">What's left?</button>
+        <button type="button" onclick="engChatQuick('Explain the latest diff')">Explain the latest diff</button>
+      </div>
+      <div class="eng-chat" id="engChat" aria-live="polite"><span class="small">Load a job, then ask about its work. Answers cite the job's recorded evidence; steering instructions become proposals you confirm.</span></div>
+      <div id="engProposalsChat"></div>
+      <div class="eng-controls">
+        <input id="engChatInput" placeholder="Ask about this job, or give a steering instruction…" style="flex:1" onkeydown="if(event.key==='Enter'){engChatSend();}">
+        <button type="button" class="primary" id="engChatSend" onclick="engChatSend()">Send</button>
+      </div>
       <label class="small" for="engGoal">Mission / steer instruction</label>
       <textarea id="engGoal" rows="3" style="width:100%" placeholder="Enter mission or terminal instruction..."></textarea>
       <div class="eng-controls">
@@ -1000,8 +1029,12 @@ button.chan .label{color:var(--dim)}
       <label class="small" for="engCriteria">Acceptance criteria (one per line — file:path, contains:path:text, command:argv..., artifact:path, capability:name, receipt)</label>
       <textarea id="engCriteria" rows="2" style="width:100%" placeholder="file:artifacts/report.md"></textarea>
       <div class="eng-controls">
-        <button type="button" class="primary" id="engStart" onclick="engStart()">Start mission</button>
+        <label class="small"><input type="checkbox" id="engClarify" checked> Ask clarifying questions when the mission is ambiguous</label>
+      </div>
+      <div class="eng-controls">
+        <button type="button" class="primary" id="engStart" onclick="engStart()">Queue mission</button>
         <button type="button" id="engSteer" onclick="engSteer()">Steer</button>
+        <button type="button" id="engInterrupt" onclick="engInterrupt()">Interrupt</button>
         <button type="button" id="engPause" onclick="engControl('pause')">Pause</button>
         <button type="button" id="engResume" onclick="engControl('resume')">Resume</button>
         <button type="button" id="engCancel" onclick="engControl('cancel')">Cancel</button>
@@ -5071,14 +5104,25 @@ async function engRefreshJobs(){
     const box=$('engJobs');
     box.textContent='';
     const jobs=j.jobs||[];
-    if(!jobs.length){ box.appendChild(engEl('span','small','No missions yet.')); return; }
-    jobs.forEach(function(job){
-      const b=engEl('button','eng-job-btn' + (job.id===engJobId ? ' active' : ''),
-        job.id.slice(0,8) + ' · ' + job.status + ' · ' + (job.goal||''));
-      b.type='button';
-      b.title=job.goal||job.id;
-      b.addEventListener('click', function(){ $('engJobId').value=job.id; engLoadJob(); });
-      box.appendChild(b);
+    if(!jobs.length){ box.appendChild(engEl('span','small','No jobs in the queue yet.')); return; }
+    const groups=[['running','Running'],['waiting','Waiting on you'],['queued','Queued'],['held','Held'],['done','Completed']];
+    groups.forEach(function(g){
+      const inGroup=jobs.filter(function(job){ return (job.queue_group||'held')===g[0]; });
+      if(!inGroup.length) return;
+      box.appendChild(engEl('div','eng-queue-group',g[1] + ' · ' + inGroup.length));
+      inGroup.forEach(function(job){
+        const b=engEl('button','eng-job-btn' + (job.id===engJobId ? ' active' : ''));
+        b.type='button';
+        b.title=(job.goal||job.id) + (job.launch_error ? ' · launch: ' + job.launch_error : '');
+        if(job.queue_position){
+          const pos=engEl('span','eng-queue-pos','#' + job.queue_position);
+          b.appendChild(pos);
+        }
+        b.appendChild(document.createTextNode(
+          job.id.slice(0,8) + ' · ' + job.status + ' · ' + (job.goal||'')));
+        b.addEventListener('click', function(){ $('engJobId').value=job.id; engLoadJob(); });
+        box.appendChild(b);
+      });
     });
   }catch(e){ engSet('engState', e.message); }
 }
@@ -5096,7 +5140,7 @@ async function engStart(){
     if(!goal) throw new Error('Enter a mission first');
     const criteria=$('engCriteria').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
     const budget = engBudgetPayload();
-    const job = await engApi('/jobs', {goal:goal, profile:$('engProfile').value || 'local', acceptance_criteria:criteria, budget_preset:budget.preset, budgets:budget.budgets});
+    const job = await engApi('/jobs', {goal:goal, profile:$('engProfile').value || 'local', acceptance_criteria:criteria, budget_preset:budget.preset, budgets:budget.budgets, clarify:$('engClarify').checked});
     engWatch(job);
     engRefreshJobs();
   });
@@ -5190,6 +5234,208 @@ async function engSteer(){
     engWatch(out);
   });
 }
+
+// ---------- conversational layer ----------
+var engChatData=null;
+async function engInterrupt(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const redirect=$('engChatInput').value.trim();
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/interrupt',
+      redirect ? {redirect:redirect} : {});
+    if(redirect) $('engChatInput').value='';
+    engWatch(out);
+    engRefreshJobs();
+  });
+}
+function engChatQuick(text){
+  $('engChatInput').value=text;
+  engChatSend();
+}
+async function engChatSend(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const msg=$('engChatInput').value.trim();
+    if(!msg) throw new Error('Enter a question or instruction');
+    $('engChatInput').value='';
+    engSet('engChatState','thinking…');
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/chat', {message:msg});
+    engAppendChatAnswer(msg, out);
+    await engLoadChat();
+    await engPollOnce(engGen);
+  });
+}
+function engAppendChatAnswer(question, out){
+  const box=$('engChat');
+  if(!box) return;
+  const placeholder=box.querySelector('.small');
+  if(placeholder && box.children.length===1) box.textContent='';
+  const q=engEl('div','eng-msg op');
+  q.appendChild(engEl('div','who','YOU'));
+  q.appendChild(engEl('div','',question));
+  box.appendChild(q);
+  box.appendChild(engChatAnswerEl(out));
+  box.scrollTop=box.scrollHeight;
+}
+function engChatAnswerEl(out){
+  const m=engEl('div','eng-msg');
+  const who='MYA-04' + (out.fallback ? ' · recorded state' :
+    (out.provider ? ' · ' + out.provider + '/' + (out.model||'') : ''));
+  m.appendChild(engEl('div','who',who));
+  m.appendChild(engEl('div','',out.answer||''));
+  const cites=out.citations||[];
+  if(cites.length){
+    const row=engEl('div','eng-cites');
+    cites.forEach(function(c){
+      const b=engEl('button','eng-cite','[' + c.tag + '] ' + (c.label||c.kind));
+      b.type='button';
+      b.title='Evidence: ' + c.kind + ' ' + (c.ref||'');
+      b.addEventListener('click', function(){ engCiteJump(c); });
+      row.appendChild(b);
+    });
+    m.appendChild(row);
+  } else if(!out.fallback && out.answer){
+    m.appendChild(engEl('div','small','No citations — treat with care.'));
+  }
+  if(out.budget_exhausted){
+    m.appendChild(engEl('div','small','Model answers paused: ' + out.budget_exhausted + ' budget exhausted. Authorize more budget for model answers.'));
+  }
+  return m;
+}
+function engCiteJump(c){
+  if(c.kind==='code' && c.ref){ engOpenFile(c.ref); return; }
+  if(c.kind==='task'){
+    const tasks=$('engTasks');
+    if(tasks) tasks.scrollIntoView({block:'nearest'});
+    return;
+  }
+  const convo=$('engConvo');
+  if(convo) convo.scrollTop=convo.scrollHeight;
+}
+async function engLoadChat(){
+  if(!engJobId) return;
+  try{
+    engChatData = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/chat');
+    engRenderChat();
+  }catch(e){ /* chat refresh is best-effort during polling */ }
+}
+function engRenderChat(){
+  const box=$('engChat');
+  if(!box || !engChatData) return;
+  box.textContent='';
+  const entries=engChatData.entries||[];
+  if(!entries.length){
+    box.appendChild(engEl('span','small','Ask about this job — answers cite its recorded evidence. Steering instructions become proposals you confirm.'));
+  }
+  entries.forEach(function(e){
+    if(e.kind==='chat_question'){
+      const q=engEl('div','eng-msg op');
+      q.appendChild(engEl('div','who','YOU'));
+      q.appendChild(engEl('div','',e.text||''));
+      box.appendChild(q);
+    } else if(e.kind==='chat_answer'){
+      const d=e.data||{};
+      box.appendChild(engChatAnswerEl({
+        answer:e.text||'', fallback:!!d.fallback,
+        provider:d.provider||'', model:d.model||'',
+        budget_exhausted:d.budget_exhausted||'',
+        citations:(d.citations||[]).map(function(c){
+          if(typeof c==='string') return {tag:c, kind:'evidence', ref:'', label:c};
+          return {tag:c.tag, kind:c.kind||'evidence', ref:c.ref||'', label:c.label||c.tag};
+        })}));
+    } else if(e.kind==='interrupted'){
+      box.appendChild(engConvoEntry('INTERRUPTED', e.text||'', null));
+    }
+  });
+  box.scrollTop=box.scrollHeight;
+  engRenderProposals();
+  engRenderClarify();
+  const pending=(engChatData.pending_proposals||[]).length;
+  engSet('engChatState', engJob ? (engJob.status + (pending ? ' · ' + pending + ' proposal(s) pending' : '')) : '—');
+}
+function engRenderProposals(){
+  const box=$('engProposalsChat');
+  if(!box) return;
+  box.textContent='';
+  const proposals=(engChatData && engChatData.pending_proposals) || [];
+  proposals.forEach(function(p){
+    const card=engEl('div','eng-proposal');
+    card.appendChild(engEl('div','small','Proposed steering — nothing changes until you confirm. Tool approvals still apply.'));
+    card.appendChild(engEl('div','action',p.text||''));
+    const row=engEl('div','eng-controls');
+    const ok=engEl('button','','Confirm steering'); ok.type='button';
+    ok.addEventListener('click', function(){ engConfirmSteer(p.proposal_id, false); });
+    const now=engEl('button','','Interrupt & apply'); now.type='button';
+    now.addEventListener('click', function(){ engConfirmSteer(p.proposal_id, true); });
+    const no=engEl('button','','Dismiss'); no.type='button';
+    no.addEventListener('click', function(){ engDismissSteer(p.proposal_id); });
+    row.append(ok, now, no);
+    card.appendChild(row);
+    box.appendChild(card);
+  });
+}
+async function engConfirmSteer(pid, interrupt){
+  await engAct(async function(){
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/chat/confirm-steer',
+      {proposal_id:pid, interrupt:!!interrupt});
+    engWatch(out);
+    await engLoadChat();
+    engRefreshJobs();
+  });
+}
+async function engDismissSteer(pid){
+  await engAct(async function(){
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/chat/dismiss-steer',
+      {proposal_id:pid});
+    engWatch(out);
+    await engLoadChat();
+  });
+}
+function engRenderClarify(){
+  const box=$('engClarifyBox');
+  if(!box) return;
+  box.textContent='';
+  const clar=(engChatData && engChatData.clarification) ||
+    (engJob && engJob.clarification) || null;
+  if(!clar || clar.status!=='asked') return;
+  const card=engEl('div','eng-clarify');
+  card.appendChild(engEl('div','small','The planner needs a little more scope before executing. Answer what you can, or just proceed.'));
+  (clar.reasons||[]).forEach(function(r){
+    card.appendChild(engEl('div','small','· ' + r));
+  });
+  (clar.questions||[]).forEach(function(q){
+    const label=engEl('label','',q.text||'');
+    const input=document.createElement('input');
+    input.id='engClarify-' + q.id;
+    input.placeholder='Your answer (optional)';
+    label.appendChild(input);
+    card.appendChild(label);
+  });
+  const row=engEl('div','eng-controls');
+  const go=engEl('button','primary','Answer & launch'); go.type='button';
+  go.addEventListener('click', function(){ engAnswerClarify(false); });
+  const skip=engEl('button','','Just proceed'); skip.type='button';
+  skip.addEventListener('click', function(){ engAnswerClarify(true); });
+  row.append(go, skip);
+  card.appendChild(row);
+  box.appendChild(card);
+}
+async function engAnswerClarify(skip){
+  await engAct(async function(){
+    const clar=(engChatData && engChatData.clarification) ||
+      (engJob && engJob.clarification) || {};
+    const answers={};
+    (clar.questions||[]).forEach(function(q){
+      const input=$('engClarify-' + q.id);
+      if(input && input.value.trim()) answers[q.id]=input.value.trim();
+    });
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/clarify',
+      skip ? {skip:true} : {answers:answers});
+    engWatch(out);
+    await engLoadChat();
+    engRefreshJobs();
+  });
+}
 async function engDecide(aid, decision){
   await engAct(async function(){
     await engApi('/approvals/' + encodeURIComponent(aid) + '/decision', {decision:decision});
@@ -5217,11 +5463,12 @@ function engWatch(job){
   if(!job || !job.id) return;
   const same = job.id===engJobId;
   engJobId=job.id;
-  if(!same){ engAfter=0; engEvents=[]; engVerifyData=null; }
+  if(!same){ engAfter=0; engEvents=[]; engVerifyData=null; engChatData=null; }
   const ticket=++engGen;
   engPollErrors=0;
   engRenderJob(job);
   engLoadCapabilities();
+  engLoadChat();
   // Fetch events once even for finished jobs so TERMINAL shows
   // the execution log; the poll loop continues only while active.
   engPollOnce(ticket);
@@ -5245,6 +5492,7 @@ async function engPollOnce(ticket){
     if(engEvents.length>400) engEvents=engEvents.slice(-400);
     engAfter = page.next_seq || engAfter;
     engRenderJob(job);
+    if((page.events||[]).length) engLoadChat();
     engPollErrors=0;
     engPollCount++;
     engLoadTelemetry();
@@ -5266,22 +5514,29 @@ async function engPollOnce(ticket){
 function engRenderButtons(){
   const j=engJob;
   const terminal = j && ENG_TERMINAL.indexOf(j.status)>=0;
-  $('engStart').disabled = engBusy || !!(j && j.worker_active);
+  $('engStart').disabled = engBusy;
   $('engSteer').disabled = engBusy || !j || terminal;
+  $('engInterrupt').disabled = engBusy || !j || terminal ||
+    !(j.worker_active || ['queued','running','waiting_approval','paused','interrupted'].includes(j.status));
   $('engPause').disabled = engBusy || !j || terminal || !(j.worker_active || j.status==='queued' || j.status==='running');
   $('engResume').disabled = engBusy || !j || j.worker_active ||
     !['queued','interrupted','paused','worker_exited','waiting_approval','budget_exhausted'].includes(j.status);
   $('engCancel').disabled = engBusy || !j || terminal;
   $('engVerify').disabled = engBusy || !j;
   $('engVerifyR').disabled = engBusy || !j;
+  $('engChatSend').disabled = engBusy || !j;
 }
 
 function engRenderJob(job){
   engJob=job;
   $('engJobId').value=job.id;
   let state=job.status + (job.worker_active ? ' · worker active' : '');
+  if(job.queue_position) state += ' · queue #' + job.queue_position;
   if(job.launch_error) state += ' · launch: ' + job.launch_error;
   engSet('engState', state);
+  engRenderClarify();
+  engSet('engChatState', job.status +
+    ((job.pending_proposals||[]).length ? ' · ' + job.pending_proposals.length + ' proposal(s) pending' : ''));
   const convo=$('engConvo');
   convo.textContent='';
   if(job.goal){
@@ -5382,6 +5637,20 @@ function engRenderConversation(convo){
         (data.from||'?') + ' → ' + (data.to||'?') + (data.reason ? ' · ' + data.reason : ''), null));
     } else if(kind==='steering_applied'){
       convo.appendChild(engConvoEntry('OPERATOR STEER', result.slice(0,400), null));
+    } else if(kind==='chat_question'){
+      convo.appendChild(engConvoEntry('OPERATOR CHAT', result.slice(0,400), null));
+    } else if(kind==='chat_answer'){
+      convo.appendChild(engConvoEntry('MYA-04 · CHAT ANSWER' + (data.fallback ? ' (recorded state)' : ''), result.slice(0,600), result.length>600 ? result : null));
+    } else if(kind==='steering_proposed'){
+      convo.appendChild(engConvoEntry('STEERING PROPOSED', result.slice(0,300) + ' — awaiting operator confirmation.', null));
+    } else if(kind==='steering_confirmed'){
+      convo.appendChild(engConvoEntry('STEERING CONFIRMED', result.slice(0,300), null));
+    } else if(kind==='interrupted' || kind==='interrupt_requested' || kind==='turn_interrupted'){
+      convo.appendChild(engConvoEntry('INTERRUPT', result.slice(0,300), null));
+    } else if(kind==='clarification_asked'){
+      convo.appendChild(engConvoEntry('CLARIFICATION', result.slice(0,400), null));
+    } else if(kind==='clarification_answered' || kind==='clarification_skipped'){
+      convo.appendChild(engConvoEntry('CLARIFICATION', result.slice(0,300), null));
     } else if(kind==='manual_terminal'){
       convo.appendChild(engConvoEntry('OPERATOR TERMINAL', (data.command||result).slice(0,300), null));
     } else if(kind==='loop_detected' || kind==='loop_correction'){
