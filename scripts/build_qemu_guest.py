@@ -3,11 +3,19 @@
 
 The guest is an Alpine Linux virt kernel + a custom initramfs:
 Alpine's initramfs-virt plus the 9p kernel modules (from the
-ISO's modloop), python3 + git (pinned Alpine packages), and the
-CETI guest agent (scripts/qemu-guest/). The host shares the job
-workspace and a control directory into the guest over
-virtio-9p; the guest has no network unless QEMU is started
-with one.
+ISO's modloop), a full working userland (pinned Alpine
+packages: C toolchain, lynx/wget/curl, coreutils and the
+regular Linux tools an agent needs), and the CETI guest agent
+(scripts/qemu-guest/). The host shares the job workspace and a
+control directory into the guest over virtio-9p; the guest has
+no network unless QEMU is started with one (the guest init
+configures eth0 only when a NIC exists).
+
+Hardening applied at build time: /etc/shadow and /etc/gshadow
+are stripped (the guest has no login; shadow data must never
+be readable in-guest) and setuid/setgid bits are masked off
+package files (the guest agent runs as guest root; setuid is
+unnecessary attack surface inside the VM boundary).
 
 Pins (verify before trusting a rebuild):
   Alpine virt ISO 3.21.3
@@ -46,13 +54,40 @@ ISO_URL = ("https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/"
 ISO_SHA256 = ("f28171c35bbf623aa3cbaec4b8b29297f13095b892c1a283b1597"
               "0f7eb490f2d")
 APK_BASE = "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64"
-GUEST_PACKAGES = ["python3", "git"]
+# Full working userland: language runtimes, the C toolchain,
+# network clients, and the regular Linux tools. The resolver
+# pulls the full dependency closure; every .apk is verified
+# against the APKINDEX and recorded in the manifest.
+GUEST_PACKAGES = [
+    # runtimes / version control
+    "python3", "python3-dev", "git", "bash",
+    # C toolchain
+    "gcc", "g++", "make", "cmake", "ninja", "binutils",
+    "musl-dev", "linux-headers", "pkgconf",
+    # network clients (work only when the job policy gives the
+    # guest a NIC; see qemu_sandbox allow_network)
+    "lynx", "wget", "curl", "ca-certificates-bundle",
+    "iproute2", "iputils", "openssh-client",
+    # regular Linux tools
+    "coreutils", "util-linux", "grep", "sed", "gawk",
+    "tar", "gzip", "xz", "file", "which", "procps-ng",
+    "diffutils", "findutils",
+]
 MODULES = [
     "kernel/fs/netfs/netfs.ko",
     "kernel/net/9p/9pnet.ko",
     "kernel/net/9p/9pnet_virtio.ko",
     "kernel/fs/9p/9p.ko",
 ]
+# virtio-net (network-permitted guests only). Included when the
+# modloop ships them as modules; a kernel with virtio-net
+# built in needs none. The guest init insmods what exists and
+# configures eth0 only when a NIC is present.
+NET_MODULE_NAMES = ["virtio_net.ko", "net_failover.ko",
+                    "failover.ko"]
+# Guest has no login: shadow data must never be readable
+# in-guest (keeps the sandbox escape property by construction).
+STRIPPED_PATHS = {"etc/shadow", "etc/gshadow"}
 
 
 def sha256_bytes(data):
@@ -189,10 +224,21 @@ def fetch_apk(fields, work):
 
 
 def apk_entries(data):
-    """(name, mode, body) entries from an .apk (data files only)."""
+    """(name, mode, body) entries from an .apk (data files only).
+
+    Hardlinks (tar type 1) resolve to the target's body when
+    the target is in the same package, else to a symlink:
+    Alpine ships several drivers as hardlinks (g++ -> c++,
+    triplet gcc names); skipping them silently removes tools.
+    """
     entries = []
     with tarfile.open(fileobj=io.BytesIO(data)) as tf:
-        for member in tf.getmembers():
+        members = tf.getmembers()
+        bodies = {}
+        for member in members:
+            if member.isfile():
+                bodies[member.name] = tf.extractfile(member).read()
+        for member in members:
             name = member.name
             if name.startswith("."):
                 continue
@@ -201,10 +247,19 @@ def apk_entries(data):
             elif member.issym():
                 entries.append((name, 0o120777,
                                 member.linkname.encode()))
+            elif member.islnk():
+                target = member.linkname
+                if target in bodies:
+                    entries.append(
+                        (name, 0o100000 | (member.mode & 0o7777),
+                         bodies[target]))
+                else:
+                    entries.append((name, 0o120777,
+                                    ("/" + target).encode()))
             elif member.isfile():
                 entries.append((name,
                                 0o100000 | (member.mode & 0o7777),
-                                tf.extractfile(member).read()))
+                                bodies[name]))
     return entries
 
 
@@ -266,7 +321,21 @@ def main():
         module_entries.append((
             "lib/modules/%s/%s" % (mod_roots[0], rel), 0o100644,
             open(src, "rb").read()))
+    # virtio-net modules for network-permitted guests (included
+    # when the modloop ships them; built-in kernels need none).
+    net_modules = []
+    for dirpath, _dirs, files in os.walk(mod_base):
+        for name in files:
+            if name in NET_MODULE_NAMES:
+                rel = os.path.relpath(os.path.join(dirpath, name),
+                                      mod_base)
+                net_modules.append(rel)
+    for rel in sorted(net_modules):
+        module_entries.append((
+            "lib/modules/%s/%s" % (mod_roots[0], rel), 0o100644,
+            open(os.path.join(mod_base, rel), "rb").read()))
     print("modules:", [m[0] for m in module_entries])
+    print("network modules:", net_modules or "(none; built-in?)")
 
     # Rootfs: Alpine initramfs entries.
     rootfs = {}
@@ -274,7 +343,7 @@ def main():
             extracted["initramfs-virt"])):
         rootfs[name] = (mode, body)
 
-    # Packages: python3 + git closure.
+    # Packages: full userland closure (see GUEST_PACKAGES).
     index, provides = load_apkindex(work)
     resolved = resolve_packages(index, provides, GUEST_PACKAGES)
     packages = []
@@ -307,10 +376,19 @@ def main():
             if parent and parent not in rootfs:
                 rootfs[parent] = (0o40755, b"")
 
+    # Hardening: no shadow data in the guest, no setuid/setgid
+    # package files (the agent runs as guest root; the VM is
+    # the boundary, setuid inside it buys nothing).
+    for path in STRIPPED_PATHS:
+        rootfs.pop(path, None)
+    for name, (mode, body) in list(rootfs.items()):
+        if mode & 0o170000 == 0o100000:  # regular file
+            rootfs[name] = (0o100000 | (mode & 0o777), body)
+
     entries = [(name, mode, body)
                for name, (mode, body) in rootfs.items()]
-    initramfs = gzip.compress(write_cpio(entries), compresslevel=9,
-                              mtime=0)
+    raw_cpio = write_cpio(entries)
+    initramfs = gzip.compress(raw_cpio, compresslevel=9, mtime=0)
 
     kernel_path = os.path.join(out_dir, "vmlinuz-virt")
     initrd_path = os.path.join(out_dir, "initramfs-ceti.gz")
@@ -327,9 +405,11 @@ def main():
                    "sha256": sha256_bytes(extracted["vmlinuz-virt"])},
         "initramfs": {"file": "initramfs-ceti.gz",
                       "sha256": sha256_bytes(initramfs),
-                      "bytes": len(initramfs)},
+                      "bytes": len(initramfs),
+                      "uncompressed_bytes": len(raw_cpio)},
         "packages": packages,
         "modules": [m[0] for m in module_entries],
+        "network_modules": net_modules,
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     with open(os.path.join(out_dir, "manifest.json"), "w") as f:
@@ -337,7 +417,9 @@ def main():
     print("guest built:", out_dir)
     print("kernel sha256:", manifest["kernel"]["sha256"])
     print("initramfs sha256:", manifest["initramfs"]["sha256"],
-          manifest["initramfs"]["bytes"], "bytes")
+          manifest["initramfs"]["bytes"], "bytes compressed,",
+          manifest["initramfs"]["uncompressed_bytes"],
+          "uncompressed")
     return 0
 
 

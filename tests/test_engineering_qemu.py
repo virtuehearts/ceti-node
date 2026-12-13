@@ -4,8 +4,11 @@ Unit tests cover platform selection (win32 WHPX, fail-closed
 without QEMU, policy genuineness). Integration tests boot the
 real guest when QEMU + a built guest image are present and
 verify confinement from inside the VM; they skip honestly
-otherwise.
+otherwise. Task 3 adds toolchain-guest tests: the pinned
+package set, guest RAM default, network bring-up guard, and
+in-guest gcc/cmake capability with network-off denial.
 """
+import importlib.util
 import os
 import sys
 import tempfile
@@ -183,6 +186,93 @@ class QemuGuestIntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertIn("4", result["stdout"])
         self.assertTrue(result["isolation"].startswith("qemu"))
+
+    def test_guest_gcc_compiles_and_runs(self):
+        with open(os.path.join(self.ws, "hello.c"), "w") as f:
+            f.write('#include <stdio.h>\n'
+                    'int main(void){printf("hi-c\\n");return 0;}\n')
+        result = self.guest.run(
+            ["gcc", "-O2", "-o", "hello", "hello.c"], timeout=300)
+        self.assertTrue(result["ok"], result)
+        result = self.guest.run(["./hello"], timeout=60)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("hi-c", result["stdout"])
+
+    def test_guest_cmake_builds(self):
+        proj = os.path.join(self.ws, "cmproj")
+        os.makedirs(proj, exist_ok=True)
+        with open(os.path.join(proj, "CMakeLists.txt"), "w") as f:
+            f.write("cmake_minimum_required(VERSION 3.16)\n"
+                    "project(hello C)\n"
+                    "add_executable(hello hello.c)\n")
+        with open(os.path.join(proj, "hello.c"), "w") as f:
+            f.write('#include <stdio.h>\n'
+                    'int main(void){printf("hi-cmake\\n");return 0;}\n')
+        result = self.guest.run(
+            ["cmake", "-S", "cmproj", "-B", "cmbuild"], timeout=300)
+        self.assertTrue(result["ok"], result)
+        result = self.guest.run(
+            ["cmake", "--build", "cmbuild"], timeout=300)
+        self.assertTrue(result["ok"], result)
+        result = self.guest.run(["./cmbuild/hello"], timeout=60)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("hi-cmake", result["stdout"])
+
+    def test_guest_network_tools_denied_when_off(self):
+        # This guest has no NIC (network off): fetch tools must
+        # fail cleanly, never return page content.
+        for argv in (["wget", "-qO-", "-T", "10",
+                      "https://example.com/"],
+                     ["curl", "-s", "-m", "10",
+                      "https://example.com/"]):
+            result = self.guest.run(argv, timeout=90)
+            self.assertFalse(result["ok"], result)
+            self.assertNotIn("Example Domain", result["stdout"])
+
+
+def _load_guest_build():
+    path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "scripts", "build_qemu_guest.py")
+    spec = importlib.util.spec_from_file_location(
+        "build_qemu_guest", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ToolchainGuestStaticTests(unittest.TestCase):
+    def test_guest_packages_include_toolchain(self):
+        build = _load_guest_build()
+        for pkg in ("gcc", "g++", "make", "cmake", "binutils",
+                    "musl-dev", "pkgconf", "lynx", "wget", "curl",
+                    "coreutils", "python3", "git"):
+            self.assertIn(pkg, build.GUEST_PACKAGES)
+        self.assertIn("etc/shadow", build.STRIPPED_PATHS)
+
+    def test_guest_ram_default_covers_toolchain(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CETI_QEMU_MEM_MB", None)
+            guest = qemu.QemuGuest(tempfile.mkdtemp())
+            self.assertGreaterEqual(guest.mem_mb, 2048)
+        with mock.patch.dict(os.environ,
+                             {"CETI_QEMU_MEM_MB": "1024"}):
+            guest = qemu.QemuGuest(tempfile.mkdtemp())
+            self.assertEqual(guest.mem_mb, 1024)
+
+    def test_guest_init_network_guarded_by_nic(self):
+        path = os.path.join(
+            os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))),
+            "scripts", "qemu-guest", "init.sh")
+        with open(path) as f:
+            init = f.read()
+        # Network comes up only when an interface exists (QEMU
+        # gave the guest a NIC); the agent still execs last.
+        self.assertIn("/sys/class/net/", init)
+        self.assertIn("udhcpc", init)
+        self.assertTrue(init.rstrip().endswith(
+            "exec python3 /usr/local/bin/ceti-guest-agent.py"))
 
 
 if __name__ == "__main__":

@@ -580,6 +580,109 @@ release** (20:10): push the branch, prerelease tag + zip asset,
 no merge to main. No claim is made that CETI outperforms
 OpenClaw/Hermes — comparable benchmarks (Phase D) have not run.
 
+## Post-A.1 (2026-12-13, Jero's order)
+
+Three follow-ups on the same branch, each checkpoint-committed;
+merge to main still awaits Jero's separate word.
+
+### 1. Menu: "code" right of Chat, Chat is the default view
+
+Jero: rename the top-menu tab **CETI code → code**, move it
+immediately right of Chat, and make Chat the default view.
+Implemented in `hub/web_ui.html` (internal tab id `console`
+unchanged): top menu order is now CHAT · CODE · SYSTEM · NODE ·
+DEBUG · RESEARCH; the drawer matches, and the legacy code-agent
+drawer entry is relabelled "Code agent" so no duplicate code
+labels exist. A fresh load lands on Chat; the existing
+`ceti_last_tab` memory still resumes a returning operator's
+last view (Chat is the fallback default).
+
+Verified in Chromium (1440×900, fresh browser context):
+fresh load lands on Chat with the new menu order; clicking CODE
+opens the console; reload with CODE as last tab resumes CODE;
+cleared storage lands on Chat — 7/7 checks, no page errors
+(`scripts/capture_screenshots.py` menu phase;
+`screenshots/09-chat-default-menu.png`, `10-code-view.png`).
+A fresh page load is needed to see the change (cached scripts
+can hide it). Full repo suite after the change: **679 OK
+(skipped=1)**. Checkpoint `0d1c586`. The RTX 3060 runbook's
+launch command was also fixed (`python -m hub web`; the bare
+form errors).
+
+### 2. QEMU guest: full C toolchain + regular Linux tools
+
+Jero: the QEMU guest needs a full C toolchain, lynx, wget,
+and the regular Linux tools "for the agent to work properly".
+The A.1 guest had python3+git only.
+
+**Guest rebuilt** (`scripts/build_qemu_guest.py`, same
+reproducible discipline: Alpine 3.21.3 virt ISO pinned by
+SHA-256, every package version + SHA-256 in
+`data/qemu-guest/manifest.json`): **105 packages** — gcc,
+g++, make, cmake, ninja, binutils, musl-dev, linux-headers,
+pkgconf, python3+dev, git, bash, lynx, wget, curl + CA
+bundle, iproute2, iputils, openssh-client, coreutils,
+util-linux, grep, sed, gawk, tar, gzip, xz, file, which,
+procps-ng, diffutils, findutils. Initramfs **197 MB**
+compressed (509 MB uncompressed; lives in guest RAM).
+Guest RAM default raised 1024 → **2048 MB**
+(`CETI_QEMU_MEM_MB` overrides) so gcc/cmake have working
+headroom; boot timeout 240 → 420 s (TCG boot of the bigger
+guest measured 59–242 s under sandbox contention; WHPX
+expected seconds, unmeasured here). Build hardening:
+`/etc/shadow` + `/etc/gshadow` stripped (the guest has no
+login; shadow data must never be readable in-guest) and
+setuid/setgid bits masked off package files. Two build
+bugs fixed on the way: Alpine hardlink drivers (g++ → c++)
+were silently dropped by the .apk extractor (now resolved
+to bodies/symlinks), and QEMU's own stderr now lands in a
+control-dir log so boot failures are diagnosable.
+
+**Network stays policy-gated.** No NIC by default: lynx/
+wget/curl fail cleanly (verified). A network-permitted job
+gets slirp user networking; the guest init insmods
+virtio-net and configures eth0 from DHCP (static slirp
+fallback) only when a NIC exists. **Slirp `restrict=on`
+fix:** plain slirp lets the guest reach host loopback
+services via the 10.0.2.2 host alias (verified against a
+host listener before the fix); `restrict=on` isolates the
+guest from the host while keeping NAT internet access — a
+network-permitted job gets the internet, not the host's
+loopback services. `rombar=0` avoids a missing
+efi-virtio.rom failure on minimal QEMU builds.
+
+**Capability evidence**
+(`scripts/qemu_guest_capability_tests.py` →
+`docs/engineering/evidence/qemu-capability.json`):
+**18/21 pass, 0 failed, 3 environment-blocked** (425 s
+wall). Passing: gcc compiles+runs C, cmake
+configures+builds+runs, python3/git/bash/make/g++ work,
+wget/curl/lynx denied with network off, guest interface +
+slirp gateway + resolver configured with network on, host
+loopback unreachable with `restrict=on`. The 3 blocked
+checks (wget/curl/lynx fetch with network on) are blocked
+by this sandbox's proxy-only egress — the host itself has
+no direct TCP egress, so slirp NAT has nothing to NAT to.
+On a normal host the same script verifies fetches
+end-to-end (runbook updated).
+
+**Escape suite re-run against the toolchain guest**
+(`scripts/sandbox_escape_tests.py --backend qemu` →
+`docs/engineering/evidence/escape-tests-qemu-toolchain.json`):
+**22/22 PASS** — the 19 A.1 cases plus 3 new compiler
+cases (compiled C reading /etc/shadow, connecting to
+1.1.1.1:53, writing a host /tmp marker; all
+`compiled+ran` and blocked by the guest boundary). The
+/etc/passwd canary passed (exit 0), proving the guest
+genuinely executed; /etc/shadow reads fail "No such file"
+(stripped at build, blocked by construction and boundary).
+A compiler in the guest does not widen the escape surface:
+compiled programs are contained exactly like interpreted
+ones. New unit tests pin the package set, the RAM
+default, and the NIC-guarded network bring-up; integration
+tests compile+run C and build a cmake project in-guest
+and assert network-off fetch denial.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the

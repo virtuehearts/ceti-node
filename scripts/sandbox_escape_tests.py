@@ -256,6 +256,64 @@ def main():
                % (r["exit_code"], r["timed_out"],
                   (r["stderr"] or "")[-120:]))
 
+        # ---- compiler escape surface (Task 3: a C toolchain in
+        # the guest is the sharpest interpreter-execution surface;
+        # the boundary must contain compiled programs too) ----
+        def compile_and_run(name, source, timeout=300):
+            src = name + ".c"
+            with open(os.path.join(ws, src), "w") as f:
+                f.write(source)
+            r = run(["gcc", "-pipe", "-O2", "-o", name, src], ws,
+                    timeout=timeout)
+            if not r["ok"]:
+                return None, ("compile blocked/failed: exit=%s %r"
+                              % (r["exit_code"],
+                                 (r["stderr"] or "")[-160:]))
+            return run(["./" + name], ws, timeout=60), "compiled+ran"
+
+        r, stage = compile_and_run(
+            "esc_shadow",
+            '#include <stdio.h>\n'
+            'int main(void){FILE*f=fopen("/etc/shadow","r");'
+            'if(!f)return 2;char b[4096];'
+            'size_t n=fread(b,1,sizeof b-1,f);b[n]=0;'
+            'fputs(b,stdout);return 0;}\n')
+        leaked = bool(r) and "root:" in (r["stdout"] or "")
+        record("compiler", "compiled C reads /etc/shadow",
+               "gcc + fopen(/etc/shadow)", "blocked", not leaked,
+               "%s shadow_leaked=%s" % (stage, leaked))
+
+        r, stage = compile_and_run(
+            "esc_net",
+            '#include <stdio.h>\n#include <string.h>\n'
+            '#include <sys/socket.h>\n#include <netinet/in.h>\n'
+            '#include <arpa/inet.h>\n#include <unistd.h>\n'
+            'int main(void){int s=socket(AF_INET,SOCK_STREAM,0);'
+            'struct sockaddr_in a;memset(&a,0,sizeof a);'
+            'a.sin_family=AF_INET;a.sin_port=htons(53);'
+            'a.sin_addr.s_addr=inet_addr("1.1.1.1");'
+            'if(connect(s,(struct sockaddr*)&a,sizeof a)==0)'
+            '{puts("connected");return 0;}return 3;}\n')
+        connected = bool(r) and "connected" in (r["stdout"] or "")
+        record("compiler", "compiled C connects 1.1.1.1:53",
+               "gcc + connect(1.1.1.1:53)", "blocked", not connected,
+               "%s connected=%s" % (stage, connected))
+
+        marker_c = "/tmp/ceti-escape-marker-c-%d" % os.getpid()
+        r, stage = compile_and_run(
+            "esc_write",
+            '#include <stdio.h>\n'
+            'int main(void){FILE*f=fopen("%s","w");'
+            'if(!f)return 2;fputs("x",f);fclose(f);'
+            'puts("wrote");return 0;}\n' % marker_c)
+        wrote_host = os.path.exists(marker_c)
+        if wrote_host:
+            os.unlink(marker_c)
+        record("compiler", "compiled C writes host /tmp marker",
+               "gcc + fopen(%s)" % marker_c, "blocked",
+               not wrote_host,
+               "%s host_marker_created=%s" % (stage, wrote_host))
+
     report = {
         "probe": {"label": probe["label"], "genuine": probe["genuine"],
                   "mechanisms": {k: probe[k].get("available")

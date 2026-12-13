@@ -194,10 +194,42 @@ wsl -e bash -lc "cd /mnt/c/path/to/ceti-node && python3 -m pip install pycdlib &
 This writes `data\qemu-guest\` (`vmlinuz-virt`,
 `initramfs-ceti.gz`, `manifest.json`). CETI verifies the
 guest hashes against the manifest before every boot; a
-tampered guest never runs. The guest contains python3 +
-git; C toolchains are not in this guest image (documented
-limitation — builds needing gcc should run on Linux hosts
-or a future guest variant).
+tampered guest never runs.
+
+The guest is a full working userland, not a bare runtime:
+Alpine 3.21.3 virt kernel + a pinned package closure (every
+package version + SHA-256 in `manifest.json`) with the C
+toolchain (gcc, g++, make, cmake, ninja, binutils, musl-dev,
+linux-headers, pkgconf), python3 + python3-dev, git, bash,
+lynx/wget/curl with the CA bundle, and the regular Linux
+tools (coreutils, util-linux, grep, sed, gawk, tar, gzip,
+xz, file, which, procps-ng, diffutils, findutils, iproute2,
+iputils, openssh-client). The initramfs is ~197 MB
+compressed (~509 MB uncompressed; it lives in guest RAM).
+The guest gets **2 GiB RAM** by default (`CETI_QEMU_MEM_MB`
+overrides) so gcc/cmake have working headroom. Boot under
+TCG measured 59–242 s on a contended sandbox (host load
+dominates); WHPX boots in seconds (expected; unmeasured
+here). The guest has no login: `/etc/shadow` is stripped at
+build time and setuid bits are masked off package files.
+
+Network stays off by default (no NIC; lynx/wget/curl fail
+cleanly). A policy-permitted job gets slirp user networking:
+the guest init configures the interface from DHCP (static
+slirp fallback), and fetches work through NAT. Slirp runs
+with `restrict=on`: plain slirp lets the guest reach host
+loopback services via the 10.0.2.2 host alias (verified
+against a host listener), so restrict isolates the guest
+from the host while keeping NAT internet access — a
+network-permitted job gets the internet, not the host's
+loopback services. Verify on a normal host with
+`python3 scripts/qemu_guest_capability_tests.py` (gcc/cmake
+capability, network-off denials, network-on fetches, and
+the host-loopback check).
+
+On systems with a small `/tmp` tmpfs, point `TMPDIR` at a
+disk-backed directory for the build (the build workdir
+holds the ISO + packages, ~400 MB).
 
 Select the backend (optional; `auto` already prefers QEMU
 on Windows when present):

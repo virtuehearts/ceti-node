@@ -172,10 +172,15 @@ def isolation_label(accel):
 class QemuGuest:
     """One warm guest VM bound to a workspace share."""
 
-    def __init__(self, workspace, allow_network=False, mem_mb=1024,
-                 cpus=2, boot_timeout=240):
+    def __init__(self, workspace, allow_network=False, mem_mb=None,
+                 cpus=2, boot_timeout=420):
         self.workspace = os.path.abspath(workspace)
         self.allow_network = bool(allow_network)
+        # The toolchain guest rootfs lives in RAM (initramfs);
+        # 2 GiB leaves headroom for gcc/cmake working sets.
+        # CETI_QEMU_MEM_MB overrides (e.g. smaller hosts).
+        if mem_mb is None:
+            mem_mb = int(os.environ.get("CETI_QEMU_MEM_MB", "2048"))
         self.mem_mb = int(mem_mb)
         self.cpus = int(cpus)
         self.boot_timeout = float(boot_timeout)
@@ -207,7 +212,20 @@ class QemuGuest:
             "-device", "virtio-9p-pci,fsdev=ctl,mount_tag=control",
         ]
         if self.allow_network:
-            argv += ["-nic", "user,model=virtio-net-pci"]
+            # rombar=0: the guest boots via -kernel (no BIOS
+            # network boot), and minimal QEMU builds may lack
+            # efi-virtio.rom; the option ROM is never used.
+            # (Device form: -nic rejects the rombar property.)
+            # restrict=on: plain slirp lets the guest reach host
+            # loopback services via the 10.0.2.2 host alias
+            # (verified: a guest TCP connect reached a host
+            # listener). restrict isolates the guest from the
+            # host while keeping NAT internet access, so a
+            # network-permitted job gets the internet, not the
+            # host's loopback services.
+            argv += ["-netdev", "user,id=cetinet,restrict=on",
+                     "-device",
+                     "virtio-net-pci,netdev=cetinet,rombar=0"]
         else:
             argv += ["-nic", "none"]
         return argv
@@ -222,9 +240,14 @@ class QemuGuest:
         self.control_dir = tempfile.mkdtemp(prefix="ceti-qemu-")
         argv = self._qemu_argv(probe["binary"], self.accel,
                                probe["guest"]["dir"])
+        # QEMU's own stderr goes to a log in the control dir so
+        # a boot failure is diagnosable (missing ROM, bad argv)
+        # instead of a bare exit code.
+        self._qemu_log = open(
+            os.path.join(self.control_dir, "qemu.log"), "wb")
         kwargs = {"stdin": subprocess.DEVNULL,
                   "stdout": subprocess.DEVNULL,
-                  "stderr": subprocess.DEVNULL}
+                  "stderr": self._qemu_log}
         if _is_windows():
             kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:
@@ -237,7 +260,7 @@ class QemuGuest:
             if self.proc.poll() is not None:
                 raise RuntimeError(
                     "qemu guest exited during boot (exit %s); "
-                    "see serial log in %s"
+                    "see qemu.log + serial log in %s"
                     % (self.proc.returncode, self.control_dir))
             if os.path.exists(ready_path):
                 self.boot_s = round(time.time() - started, 2)
@@ -279,6 +302,13 @@ class QemuGuest:
                 pass
         self._kill()
         self.proc = None
+        log = getattr(self, "_qemu_log", None)
+        if log is not None:
+            try:
+                log.close()
+            except Exception:
+                pass
+            self._qemu_log = None
         if self.control_dir:
             shutil.rmtree(self.control_dir, ignore_errors=True)
             self.control_dir = None
