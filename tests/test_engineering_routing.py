@@ -618,6 +618,22 @@ class NormalizeMessagesTests(unittest.TestCase):
         self.assertEqual([m["role"] for m in out], ["system", "user"])
         self.assertEqual(out[0]["content"], "policy\n\nstate\n\nexcerpts")
 
+    def test_user_turn_guaranteed_after_compaction(self):
+        # Qwen3.5's template raises "No user query found in
+        # messages" when compaction leaves system + tool groups
+        # only (switch benchmark, HTTP 500 x2). Normalization
+        # must guarantee a user turn.
+        msgs = [
+            {"role": "system", "content": "policy"},
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": "x"}]},
+            {"role": "tool", "tool_call_id": "x",
+             "content": "result"},
+        ]
+        out = router_mod.normalize_messages(msgs)
+        self.assertEqual([m["role"] for m in out],
+                         ["system", "user", "assistant", "tool"])
+
     def test_mid_conversation_system_becomes_user(self):
         msgs = [
             {"role": "system", "content": "policy"},

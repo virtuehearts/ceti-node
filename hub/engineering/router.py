@@ -400,6 +400,15 @@ def normalize_messages(messages):
         out.insert(0, {"role": "system",
                        "content": "\n\n".join(
                            part for part in leading if part)})
+    # Some templates (Qwen3.5 via llama.cpp --jinja) raise
+    # "No user query found in messages" when the list carries
+    # no user turn — reachable after compaction drops the
+    # original user messages and keeps only system + tool
+    # groups. Guarantee a user turn exists.
+    if out and not any(m.get("role") == "user" for m in out):
+        idx = 1 if out[0].get("role") == "system" else 0
+        out.insert(idx, {"role": "user",
+                         "content": "Continue the task."})
     return out
 
 
