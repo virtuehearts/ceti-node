@@ -134,6 +134,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("loop_correction", kinds)
         self.assertIn("loop_detected", kinds)
 
+    def test_loop_detection_ignores_result_duration(self):
+        # Identical run_python calls produce identical output
+        # but different duration_s values; loop detection must
+        # still trip (regression: duration in the result hash
+        # hid a 12-call spin in the live benchmark).
+        runtime, _p = self.make_runtime([
+            tool_call("run_python",
+                      {"code": "print('same')"}, cid="spin"),
+        ])
+        job_id = runtime.create_job("spin forever")
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "paused")
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("loop_correction", kinds)
+        self.assertIn("loop_detected", kinds)
+
     def test_permission_denial_recorded_and_fed_back(self):
         runtime, _p = self.make_runtime([
             tool_call("ssh_run", {"host_id": "h1", "argv": ["id"]}),

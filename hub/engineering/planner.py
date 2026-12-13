@@ -203,7 +203,7 @@ def prerequisite_tasks(goal, criteria=None):
     return tasks
 
 
-def _duplicates_prereq(title, prereqs):
+def _duplicates_prereq(title, prereqs, goal=""):
     """True when a model task restates a guaranteed setup step."""
     t = title.lower()
     prereq_kinds = {p.get("kind") for p in prereqs}
@@ -219,6 +219,21 @@ def _duplicates_prereq(title, prereqs):
     if "ensure_capability" in prereq_kinds and any(
             k in t for k in ("install", "ensure", "set up", "setup")) and \
             any(cap and cap.split("_")[0] in t for cap in prereq_caps):
+        return True
+    # Generic setup/configuration tasks ("Device setup and
+    # configuration", "Environment setup") restate harness
+    # territory: host/capability setup is guaranteed by the
+    # prerequisite chain. Drop them unless the goal itself is
+    # about configuring a device or environment.
+    goal_text = str(goal or "").lower()
+    goal_is_setup = any(k in goal_text for k in (
+        "tablet", "device", "hardware", "configure", "setup",
+        "set up", "install"))
+    if not goal_is_setup and any(k in t for k in (
+            "device setup", "environment setup", "system setup",
+            "setup and configuration", "setup & configuration",
+            "configure the environment", "configure environment",
+            "host setup", "initial setup")):
         return True
     # Scaffold duplicates (tablet chain guarantees).
     scaffold_ids = {p["id"] for p in prereqs}
@@ -249,7 +264,7 @@ def _merge_prerequisites(model_tasks, goal, criteria=None):
     if not model_tasks:
         return prereqs
     kept = [t for t in model_tasks
-            if not _duplicates_prereq(t["title"], prereqs)]
+            if not _duplicates_prereq(t["title"], prereqs, goal)]
     if not kept:
         return prereqs
     last_prereq = prereqs[-1]["id"] if prereqs else None
