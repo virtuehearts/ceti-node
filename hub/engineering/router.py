@@ -530,12 +530,23 @@ def parse_content_tool_calls(content, tool_names,
     if not spans:
         stripped = content.strip()
         if stripped.startswith(("{", "[")) and _looks_like_call(stripped):
+            # Models sometimes emit several call objects back to
+            # back with no separator; decode them consecutively
+            # instead of failing the whole turn.
+            decoder = json.JSONDecoder()
+            items = []
+            pos = 0
             try:
-                obj = json.loads(stripped)
+                while pos < len(stripped):
+                    while pos < len(stripped) and stripped[pos].isspace():
+                        pos += 1
+                    if pos >= len(stripped):
+                        break
+                    obj, pos = decoder.raw_decode(stripped, pos)
+                    items.extend(obj if isinstance(obj, list) else [obj])
             except Exception:
                 failures += 1
                 return [], content, failures
-            items = obj if isinstance(obj, list) else [obj]
             accepted_before = len(calls)
             for item in items:
                 _accept(item)
