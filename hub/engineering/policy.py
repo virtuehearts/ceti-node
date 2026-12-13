@@ -462,10 +462,14 @@ def authorize(tool, args, job_id, profile, store=None, approval_id=None,
 def confined_path(root, rel, must_exist=False):
     """Resolve ``rel`` inside ``root`` or raise ValueError.
 
-    Rejects absolute paths, ``..``, drive/colon forms, and any
-    symlinked component (parents included) — symlinked parents are
-    never followed. Windows reparse points surface as symlinks to
+    Rejects ``..``, drive/colon forms, and any symlinked
+    component (parents included) — symlinked parents are never
+    followed. Windows reparse points surface as symlinks to
     os.path.islink on CPython, so the same check covers them.
+    Absolute paths are accepted only when they resolve inside
+    the root (models routinely copy absolute paths out of test
+    tracebacks); the remainder then passes the same component
+    checks as a relative path.
     """
     root = os.path.abspath(str(root))
     if not isinstance(rel, str) or not rel:
@@ -473,8 +477,14 @@ def confined_path(root, rel, must_exist=False):
     if "\\" in rel and os.name != "nt":
         # Treat backslash as a separator attempt on POSIX too.
         rel = rel.replace("\\", "/")
-    if os.path.isabs(rel) or re.match(r"^[A-Za-z]:", rel) or rel.startswith("//"):
+    if re.match(r"^[A-Za-z]:", rel) or rel.startswith("//"):
         raise ValueError("path escapes workspace: %r" % rel)
+    if os.path.isabs(rel):
+        real_root = os.path.realpath(root)
+        real_target = os.path.realpath(rel)
+        if os.path.commonpath([real_target, real_root]) != real_root:
+            raise ValueError("path escapes workspace: %r" % rel)
+        rel = os.path.relpath(real_target, real_root)
     parts = [p for p in rel.replace("\\", "/").split("/") if p not in ("", ".")]
     if any(p == ".." for p in parts):
         raise ValueError("path escapes workspace: %r" % rel)

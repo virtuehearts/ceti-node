@@ -1610,7 +1610,12 @@ class Runtime:
                 try:
                     outcome = _tools.execute_tool(_make_ctx(), name, args)
                 except Exception as e:
-                    outcome = {"ok": False,
+                    # An exception inside the tool handler is a
+                    # harness failure (the only tool-result class
+                    # that burns the retry budget); tools that
+                    # validate and report their own errors return
+                    # feedback the model iterates on.
+                    outcome = {"ok": False, "harness_error": True,
                                "error": "%s: %s" % (type(e).__name__, e)}
                 outcome = _policy.redact_value(outcome)
                 status_text = "ok" if outcome.get("ok") else "error"
@@ -1695,28 +1700,25 @@ class Runtime:
                     # it: escalation signal for the next call.
                     capability_missing = True
             if not result.get("ok"):
-                # A tool that ran and reported a negative result
-                # (failing tests, nonzero command exit) is
-                # information the model iterates on — it feeds
-                # diagnosis/escalation but must not burn the retry
-                # budget, or a debugging mission dies on its third
-                # failing test run. Policy denials are likewise
-                # feedback. A missing binary that reaches this
-                # point has already been through capability
-                # recovery above (detect/install/retry); if it is
-                # still missing, recovery cannot fix it and the
-                # result is model feedback ("use python3 / another
-                # tool"), not a harness failure — burning retries
-                # on it only kills the mission while the model
-                # repeats itself. Only harness-level failures
-                # (exception, timeout, sandbox failure) count as
-                # errors. Loop detection guards against spinning.
-                if result.get("exit_code") is not None \
-                        or result.get("category") \
-                        or result.get("missing_binary"):
-                    negative = True
-                else:
+                # Negative results are information the model
+                # iterates on: failing tests, nonzero exits,
+                # policy denials, validation rejections (bad
+                # path, unknown argument), and missing binaries
+                # that survived capability recovery. They feed
+                # diagnosis/escalation but never burn the retry
+                # budget — burning retries on them kills debugging
+                # missions while the model is mid-iteration. Only
+                # harness-level failures burn retries: an
+                # exception inside the tool handler
+                # (harness_error), a sandbox setup failure
+                # (sandbox_error), or a timeout. Loop detection
+                # guards against spinning on feedback.
+                if result.get("harness_error") \
+                        or result.get("sandbox_error") \
+                        or result.get("timed_out"):
                     had_error = True
+                else:
+                    negative = True
                 error_text = str(result.get("error") or result.get("stderr") or "")
             messages.append({"role": "tool", "tool_call_id": call.get("id"),
                              "content": _tool_content(name, result)})

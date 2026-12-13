@@ -159,6 +159,23 @@ class PolicyTests(unittest.TestCase):
         ok = policy.confined_path(self.workspace, "sub/file.txt")
         self.assertTrue(ok.startswith(self.workspace))
 
+    def test_absolute_path_inside_workspace_accepted(self):
+        # Models copy absolute paths out of test tracebacks; an
+        # absolute path resolving inside the workspace is fine,
+        # one resolving outside (including through a symlinked
+        # parent) is still rejected.
+        target = os.path.join(self.workspace, "sub", "file.txt")
+        ok = policy.confined_path(self.workspace, target)
+        self.assertEqual(ok, target)
+        with self.assertRaises(ValueError):
+            policy.confined_path(self.workspace, "/etc/passwd")
+        link = os.path.join(self.workspace, "linkdir")
+        os.symlink(self._tmp.name, link)
+        with self.assertRaises(ValueError):
+            policy.confined_path(
+                self.workspace,
+                os.path.join(self.workspace, "linkdir", "outside.txt"))
+
     def test_prompt_injection_cannot_grant_or_leak_secret(self):
         # A project file tries to grant host privileges and leak a
         # planted dummy secret. Guidance is loaded (redacted) but

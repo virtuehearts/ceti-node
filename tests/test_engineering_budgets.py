@@ -167,6 +167,45 @@ class MissingBinaryAndLoopTests(BudgetTestBase):
         status = self.store.budget_status(job_id)
         self.assertEqual(status["used"]["retries"], 0)
 
+    def test_validation_errors_do_not_burn_retries(self):
+        # read_file with an escaping path is a tool validation
+        # rejection (model feedback), not a harness failure.
+        state = {"i": 0}
+
+        def provider(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 0,
+                                  "completion_tokens": 0,
+                                  "total_tokens": 0},
+                        "provider": "mock", "model": "mock-1"}
+            state["i"] += 1
+            if state["i"] <= 4:
+                return {"message": tool_call(
+                            "read_file", {"path": "/etc/passwd"},
+                            "c%d" % state["i"]),
+                        "usage": {"prompt_tokens": 10,
+                                  "completion_tokens": 5,
+                                  "total_tokens": 15},
+                        "provider": "mock", "model": "mock-1"}
+            return {"message": {"content": "path rejected; "
+                                            "reporting honestly"},
+                    "usage": {"prompt_tokens": 10,
+                              "completion_tokens": 5,
+                              "total_tokens": 15},
+                    "provider": "mock", "model": "mock-1"}
+
+        runtime = self.make_runtime(provider)
+        job_id = runtime.create_job(
+            "read a file",
+            criteria=["file:artifacts/report.md"],
+            budgets={"max_calls": 10, "max_retries": 1},
+            plan_with_provider=False)
+        job = runtime.run_job(job_id)
+        self.assertNotEqual(job["status"], "budget_exhausted")
+        status = self.store.budget_status(job_id)
+        self.assertEqual(status["used"]["retries"], 0)
+
     def test_alternating_calls_trip_loop_correction(self):
         state = {"i": 0}
 
