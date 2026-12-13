@@ -486,7 +486,9 @@ Known Phase A limitations, stated plainly:
 
 ## Capability phase: detect every step, install what's missing
 
-The console tab is now **CETI code**. The harness detects every setup
+The console tab is labelled **code** and sits right of Chat;
+the Hub opens on Chat and remembers the last view selected.
+The harness detects every setup
 step a mission needs and installs missing dependencies itself:
 
 - **Capability registry + detector** (`hub/engineering/capabilities.py`):

@@ -210,11 +210,12 @@ $env:CETI_SANDBOX = "qemu"
 
 ```powershell
 .venv\Scripts\Activate.ps1
-python -m hub
+python -m hub web
 ```
 
-Open `http://127.0.0.1:8900/` and select the **CETI code**
-tab. The header strip should show real telemetry: inference
+Open `http://127.0.0.1:8900/` — the Hub opens on Chat;
+select the **Code** tab (right of Chat). The header strip
+should show real telemetry: inference
 CHAT UP / EMBED UP, GPU name + VRAM from nvidia-smi, and
 isolation `qemu+whpx` (or `qemu+tcg`). If a service is down
 the console says so and shows the fix — it never fabricates
@@ -235,7 +236,7 @@ Configure providers in the console's Providers panel:
 
 ## 7. First mission
 
-1. In the CETI code tab, type an objective, e.g.
+1. In the Code tab, type an objective, e.g.
    "Inspect the application, diagnose the failures,
    implement corrections, run the tests and produce a
    verified report."

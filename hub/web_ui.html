@@ -370,7 +370,7 @@ button.chan .label{color:var(--dim)}
 .ok{color:var(--green);font-weight:700}
 
 /* ---------- Other tabs (panels) ---------- */
-/* ---------- CETI code ---------- */
+/* ---------- code console ---------- */
 #view-console{overflow:hidden}
 .eng-shell{display:flex;flex-direction:column;height:100%;min-height:0}
 .eng-strip{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line-bright);background:var(--panel-2);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
@@ -721,8 +721,8 @@ button.chan .label{color:var(--dim)}
   </svg>
   <div class="name"><span><b>CETI: Uncensored Node</b> 0.0.1 · Built by AI for Humanity</span></div>
   <nav class="view-tabs" aria-label="View">
-    <button class="view-tab" data-tab="console" type="button" aria-pressed="false" onclick="showTab('console')">CETI code</button>
     <button class="view-tab" data-tab="chat" type="button" aria-pressed="true" onclick="showTab('chat')">Chat</button>
+    <button class="view-tab" data-tab="console" type="button" aria-pressed="false" onclick="showTab('console')">code</button>
     <button class="view-tab" data-tab="system" type="button" aria-pressed="false" onclick="showTab('system')">System</button>
     <button class="view-tab" data-tab="node" type="button" aria-pressed="false" onclick="showTab('node')">Node</button>
     <button class="view-tab" data-tab="debug" type="button" aria-pressed="false" onclick="showTab('debug')">Debug</button>
@@ -923,7 +923,7 @@ button.chan .label{color:var(--dim)}
 </div>
 
 <!-- ===== System view ===== -->
-<!-- ===== CETI code ===== -->
+<!-- ===== code console ===== -->
 <div id="view-console" class="tabview" hidden>
 <div class="eng-shell">
   <div class="eng-strip" role="region" aria-label="Console telemetry">
@@ -1680,11 +1680,11 @@ button.chan .label{color:var(--dim)}
 <aside class="drawer" id="session-drawer" aria-label="All sessions" aria-hidden="true">
   <div class="drawer-head"><span>All sessions</span><span class="val" id="drawer-count">0 TOTAL</span><button class="drawer-close" id="drawer-close" type="button" aria-label="Close session list">✕</button></div>
   <div class="drawer-nav" aria-label="Navigate">
-    <button class="drawer-navbtn" data-tab="console" type="button" onclick="showTab('console')">CETI code</button>
     <button class="drawer-navbtn" data-tab="chat" type="button" onclick="showTab('chat')">Chat</button>
+    <button class="drawer-navbtn" data-tab="console" type="button" onclick="showTab('console')">code</button>
     <button class="drawer-navbtn" data-tab="stories" type="button" onclick="showTab('stories')">Stories &amp; Storyboard</button>
     <button class="drawer-navbtn" data-tab="ezines" type="button" onclick="showTab('ezines')">Ezines (100–300 pages)</button>
-    <button class="drawer-navbtn" data-tab="code" type="button" onclick="showTab('code')">Code</button>
+    <button class="drawer-navbtn" data-tab="code" type="button" onclick="showTab('code')">Code agent</button>
     <button class="drawer-navbtn" data-tab="search" type="button" onclick="showTab('search')">Library Search</button>
     <button class="drawer-navbtn" data-tab="memory" type="button" onclick="showTab('memory')">Memory</button>
     <button class="drawer-navbtn" data-tab="debug" type="button" onclick="showTab('debug')">Debug</button>
@@ -4981,7 +4981,7 @@ function collapseVec(){
   vecOpenId = null;
 }
 
-// ---------- CETI code ----------
+// ---------- code console ----------
 // All job/tool/log text is rendered with textContent (or escaped
 // highlighting for the editor); nothing untrusted reaches innerHTML.
 var engJobId='', engAfter=0, engTimer=null, engGen=0, engBusy=false;
@@ -6017,9 +6017,9 @@ $('tempInput').addEventListener('change', function(){ $('teleTemp').textContent 
 if($('nodeLobbyText')) $('nodeLobbyText').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); sendLobby(); } });
 if($('nodeChatText')) $('nodeChatText').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); sendNodeChat(); } });
 showWelcome(); loadStatus(); loadSessions({openChat:true}); loadStories();
-// New sessions land on CETI code; a returning operator
+// New sessions land on Chat; a returning operator
 // gets the last view they selected (ceti_last_tab).
-var _initialTab='console';
+var _initialTab='chat';
 try{ var _savedTab=localStorage.getItem('ceti_last_tab'); if(_savedTab && VIEWS.indexOf(_savedTab)>=0) _initialTab=_savedTab; }catch(e){}
 showTab(_initialTab);
 // Brain pane: AIML + memory + research + BIOS, left of Chat. Read-only;

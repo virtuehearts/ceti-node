@@ -612,12 +612,26 @@ class ConsoleUiStaticTest(unittest.TestCase):
 
     def test_console_tab_and_default(self):
         self.assertIn('data-tab="console"', self.html)
-        # Both top-menu buttons carry Jero's exact label.
-        self.assertEqual(self.html.count(">CETI code</button>"), 2)
+        # Both menu entries (top menu + drawer) carry Jero's label.
+        self.assertEqual(self.html.count(">code</button>"), 2)
         self.assertNotIn("CETI code console", self.html)
+        self.assertNotIn(">CETI code</button>", self.html)
+        # The legacy code-agent drawer entry is disambiguated.
+        self.assertIn(">Code agent</button>", self.html)
+        self.assertNotIn(">Code</button>", self.html)
+        # Top menu order: Chat, then code, then the rest.
+        chat_btn = self.html.index(
+            '<button class="view-tab" data-tab="chat"')
+        code_btn = self.html.index(
+            '<button class="view-tab" data-tab="console"')
+        system_btn = self.html.index(
+            '<button class="view-tab" data-tab="system"')
+        self.assertLess(chat_btn, code_btn)
+        self.assertLess(code_btn, system_btn)
         self.assertIn("const VIEWS=['console'", self.html)
         self.assertIn("ceti_last_tab", self.html)
-        self.assertIn("var _initialTab='console'", self.html)
+        # Fresh loads land on Chat; the last-tab memory still applies.
+        self.assertIn("var _initialTab='chat'", self.html)
         self.assertIn('id="view-console"', self.html)
 
     def test_capabilities_and_schedules_ui(self):
@@ -667,7 +681,7 @@ class ConsoleUiStaticTest(unittest.TestCase):
         # innerHTML; the only console innerHTML is the escaped editor
         # highlight.
         console_js = self.html.split(
-            "// ---------- CETI code ----------")[1].split(
+            "// ---------- code console ----------")[1].split(
             "// ---------- Init ----------")[0]
         for bad in ("engTerm.innerHTML", "engConvo.innerHTML",
                     "engDiff.innerHTML", "engTools.innerHTML",

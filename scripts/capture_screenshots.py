@@ -3,7 +3,9 @@
 
 Usage: capture_screenshots.py <phase>
 Phases:
-  ui       default view, provider manager, budgets, criteria review
+  menu     top-menu verification (Chat default, code right of
+           Chat, last-tab persistence) + screenshots 09/10
+  ui       console view, provider manager, budgets, criteria review
   planned  mission submitted with task graph planned
   midrun   mission mid-execution (tool events + terminal)
   final    mission final state (verification + receipts + telemetry)
@@ -26,14 +28,81 @@ CHROME = ("/home/hatch/.cache/ms-playwright/"
 def open_console(page):
     page.goto(BASE, wait_until="networkidle", timeout=60000)
     page.wait_for_timeout(2500)
-    # CETI code is the default tab; click it if needed.
-    tab = page.locator("text=CETI code").first
+    # The Hub opens on Chat; click the code tab (right of Chat).
+    tab = page.locator('.view-tabs [data-tab="console"]').first
     if tab.count():
         try:
             tab.click(timeout=3000)
             page.wait_for_timeout(1500)
         except Exception:
             pass
+
+
+def _view_state(page):
+    return page.evaluate(
+        "() => ({"
+        " chat: !document.getElementById('view-chat').hidden,"
+        " console: !document.getElementById('view-console').hidden,"
+        " tabs: [...document.querySelectorAll("
+        "   '.view-tabs .view-tab')].map(b => b.dataset.tab),"
+        " labels: [...document.querySelectorAll("
+        "   '.view-tabs .view-tab')].map(b => b.textContent.trim()),"
+        " saved: localStorage.getItem('ceti_last_tab')"
+        "})")
+
+
+def phase_menu(browser):
+    """Verify the top menu: Chat default, code right of Chat,
+    last-tab persistence, fresh-load fallback to Chat."""
+    ctx = browser.new_context(
+        viewport={"width": 1440, "height": 900})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    results = []
+
+    def check(name, cond):
+        results.append((name, bool(cond)))
+        print(("PASS " if cond else "FAIL ") + name)
+
+    page.goto(BASE, wait_until="networkidle", timeout=60000)
+    page.wait_for_timeout(2500)
+    st = _view_state(page)
+    check("fresh load lands on Chat", st["chat"] and not st["console"])
+    check("menu order CHAT,CODE,SYSTEM,NODE,DEBUG,RESEARCH",
+          st["tabs"] == ["chat", "console", "system", "node",
+                         "debug", "research"])
+    check("code label is 'code'", st["labels"][1] == "code")
+    shot(page, "09-chat-default-menu")
+
+    page.locator('.view-tabs [data-tab="console"]').first.click(
+        timeout=5000)
+    page.wait_for_timeout(2000)
+    st = _view_state(page)
+    check("clicking CODE opens the console",
+          st["console"] and not st["chat"])
+    check("last tab persisted as console", st["saved"] == "console")
+    shot(page, "10-code-view")
+
+    page.reload(wait_until="networkidle", timeout=60000)
+    page.wait_for_timeout(2500)
+    st = _view_state(page)
+    check("reload resumes CODE (last tab)",
+          st["console"] and not st["chat"])
+
+    page.evaluate("localStorage.removeItem('ceti_last_tab')")
+    page.reload(wait_until="networkidle", timeout=60000)
+    page.wait_for_timeout(2500)
+    st = _view_state(page)
+    check("cleared storage lands on Chat",
+          st["chat"] and not st["console"])
+
+    print("page errors:", errors)
+    failed = [n for n, ok in results if not ok]
+    ctx.close()
+    if failed:
+        raise SystemExit("menu verification FAILED: %s" % failed)
+    print("menu verification: all %d checks passed" % len(results))
 
 
 def shot(page, name):
@@ -122,6 +191,10 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             executable_path=CHROME, args=["--no-sandbox"])
+        if phase == "menu":
+            phase_menu(browser)
+            browser.close()
+            return
         page = browser.new_page(
             viewport={"width": 1440, "height": 900})
         errors = []
