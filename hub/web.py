@@ -99,6 +99,12 @@ Endpoints (JSON unless noted):
   GET  /api/engineering/jobs/<id> -> mission status, tasks, events, lease, receipts
   GET  /api/engineering/jobs/<id>/events?after=N -> bounded event page after seq N
   POST /api/engineering/jobs/<id>/resume|pause|cancel|steer -> mission control (steer takes {message})
+  POST /api/engineering/jobs/<id>/interrupt -> {redirect?} mid-step interrupt (state/budgets/receipts intact)
+  GET  /api/engineering/jobs/<id>/chat -> job chat transcript, pending steering proposals, clarification state
+  POST /api/engineering/jobs/<id>/chat -> {message} grounded Q&A with citations; steering intents become proposals
+  POST /api/engineering/jobs/<id>/chat/confirm-steer -> {proposal_id, interrupt?} apply confirmed chat steering
+  POST /api/engineering/jobs/<id>/chat/dismiss-steer -> {proposal_id} dismiss a steering proposal
+  POST /api/engineering/jobs/<id>/clarify -> {answers:{qid:text}} or {skip:true} answer planner questions, then launch
   GET  /api/engineering/approvals?job=<id> -> approval requests (exact actions)
   POST /api/engineering/approvals/<id>/decision -> {decision: approve|deny, note?}
   GET  /api/engineering/jobs/<id>/artifacts -> downloadable artifacts for a mission
@@ -3045,6 +3051,9 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 4:
                     self._send_json(bridge.status(jid))
                     return
+                if len(parts) == 5 and parts[4] == "chat":
+                    self._send_json(bridge.chat_history(jid))
+                    return
                 if len(parts) == 5 and parts[4] == "events":
                     raw = (qs.get("after") or ["0"])[0]
                     try:
@@ -3098,7 +3107,8 @@ class Handler(BaseHTTPRequestHandler):
                     acceptance_criteria=body.get("acceptance_criteria"),
                     project=body.get("project"),
                     budget_preset=body.get("budget_preset"),
-                    budgets=body.get("budgets"))
+                    budgets=body.get("budgets"),
+                    clarify=body.get("clarify") is not False)
                 self._send_json(status)
                 return
             if parts == ["api", "engineering", "providers"]:
@@ -3151,6 +3161,35 @@ class Handler(BaseHTTPRequestHandler):
                 message = body.get("message") or body.get("text") \
                     or body.get("steer")
                 self._send_json(bridge.steer(parts[3], message))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "chat":
+                self._send_json(bridge.chat(
+                    parts[3], body.get("message")))
+                return
+            if len(parts) == 6 and parts[2] == "jobs" \
+                    and parts[4] == "chat" \
+                    and parts[5] == "confirm-steer":
+                self._send_json(bridge.confirm_steer(
+                    parts[3], body.get("proposal_id"),
+                    interrupt=bool(body.get("interrupt"))))
+                return
+            if len(parts) == 6 and parts[2] == "jobs" \
+                    and parts[4] == "chat" \
+                    and parts[5] == "dismiss-steer":
+                self._send_json(bridge.dismiss_steer(
+                    parts[3], body.get("proposal_id")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "interrupt":
+                self._send_json(bridge.interrupt(
+                    parts[3], redirect=body.get("redirect")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "clarify":
+                self._send_json(bridge.answer_clarification(
+                    parts[3], answers=body.get("answers"),
+                    skip=bool(body.get("skip"))))
                 return
             if len(parts) == 5 and parts[2] == "jobs" \
                     and parts[4] == "file":

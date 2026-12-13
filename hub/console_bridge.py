@@ -201,6 +201,12 @@ class ConsoleBridge:
         self.lease_ttl = float(lease_ttl)
         self._mutex = threading.RLock()
         self._workers = {}
+        # Jobs whose tracked worker process was seen to exit.
+        # Derivation reports worker_exited for them (a fresh lease
+        # alone would misread as an external running worker), and
+        # queue dispatch skips them — operator Resume is the
+        # explicit retry, same policy as launch_error.
+        self._dead_workers = set()
         self._autonomy_module = autonomy_module
         # store=False forces legacy file mode (kit-only environments
         # and tests); store=None auto-loads the core store.
@@ -520,6 +526,12 @@ class ConsoleBridge:
                 state = "running"
         elif proc is not None and underlying in ("running", "queued"):
             state = "worker_exited"
+        elif jid in self._dead_workers and underlying in (
+                "running", "queued"):
+            # Our tracked worker for this job was seen to exit;
+            # a still-fresh lease was that worker's, not an
+            # external runner's.
+            state = "worker_exited"
         elif underlying == "running":
             lease = self._lease(jid, job)
             expires = lease.get("expires_at")
@@ -688,7 +700,8 @@ class ConsoleBridge:
             project_path=project_path,
             criteria=meta.get("acceptance_criteria") or [],
             budgets=budgets, disclosure_policy=disclosure,
-            profile=capability, plan_with_provider=False)
+            profile=capability, plan_with_provider=False,
+            clarify=bool(meta.get("clarify", True)))
         try:
             return self._runtime.create_job(
                 meta.get("goal_original") or "",
@@ -774,10 +787,22 @@ class ConsoleBridge:
         return [sys.executable, "-m", "hub.autonomy", "--root",
                 str(self.root), "resume", jid]
 
+    def _prune_workers(self):
+        """Drop exited workers, remembering which jobs lost one."""
+        alive = {}
+        for jid, proc in self._workers.items():
+            if proc.poll() is None:
+                alive[jid] = proc
+            else:
+                self._dead_workers.add(jid)
+        self._workers = alive
+
     def _launch(self, jid):
-        """Start the worker. Busy/live-lock conflicts raise
-        RuntimeError; a spawn failure records launch_error on the
-        durable queued job and returns (False, message)."""
+        """Start the worker. A busy worker slot is not an error:
+        the job stays queued and dispatch launches it when a slot
+        frees (returns (False, "queued")). A live-lock conflict
+        raises RuntimeError; a spawn failure records launch_error
+        on the durable queued job and returns (False, message)."""
         job = self._load_job(jid)
         proc = self._workers.get(jid)
         if proc is not None and proc.poll() is None:
@@ -785,11 +810,9 @@ class ConsoleBridge:
         active = sum(1 for p in self._workers.values()
                      if p.poll() is None)
         if active >= self.max_workers:
-            raise RuntimeError(
-                "Phase A supports one active job; resume later")
+            return False, "queued"
         self._reconcile_lock(jid, job)
-        self._workers = {k: p for k, p in self._workers.items()
-                         if p.poll() is None}
+        self._prune_workers()
         if (job.get("status") or "") in (
                 "paused", "interrupted", "waiting_approval"):
             # Requeue before spawning so the worker never reads a
@@ -825,8 +848,80 @@ class ConsoleBridge:
             except Exception:
                 pass
         self._workers[jid] = proc
+        self._dead_workers.discard(jid)
         self._save_fields(jid, {"launch_error": None})
         return True, None
+
+    def _dispatch_next(self):
+        """Launch the oldest queued job when a worker slot is free.
+
+        Opportunistic queue mechanics, not a scheduler: dispatch
+        runs on bridge activity (start/status/list/control), so
+        the console's polling keeps the queue draining while it
+        is open. Jobs with a launch_error are skipped — operator
+        Resume is the explicit retry for a failed spawn.
+        """
+        self._prune_workers()
+        if len(self._workers) >= self.max_workers:
+            return
+        for jid in self._queued_job_ids():
+            if jid in self._dead_workers:
+                continue  # worker exited; Resume is the retry
+            try:
+                launched, _reason = self._launch(jid)
+            except RuntimeError:
+                continue  # live lease / already running elsewhere
+            if launched:
+                return
+
+    def _queued_job_ids(self):
+        """Queued job ids waiting for a worker slot, oldest first.
+
+        A queued job that already has a live tracked worker is
+        not waiting (the worker is picking it up), so it holds
+        no queue position and dispatch leaves it alone.
+        """
+        def _has_live_worker(jid):
+            proc = self._workers.get(jid)
+            return proc is not None and proc.poll() is None
+
+        found, result = self._call(self._store, ("list_jobs",), 200)
+        queued = []
+        if found and isinstance(result, list):
+            for job in result:
+                if not isinstance(job, dict) or not job.get("id"):
+                    continue
+                if (job.get("status") or "") != "queued":
+                    continue
+                if _has_live_worker(str(job["id"])):
+                    continue
+                extra = job.get("extra") if isinstance(
+                    job.get("extra"), dict) else {}
+                if extra.get("launch_error") or job.get(
+                        "launch_error"):
+                    continue
+                queued.append((job.get("created_at") or 0,
+                               str(job["id"])))
+        else:
+            try:
+                children = list(self.root.iterdir())
+            except OSError:
+                children = []
+            for child in children:
+                job_file = child / "job.json"
+                if not child.is_dir() or not job_file.exists():
+                    continue
+                try:
+                    job = self._load_job(child.name)
+                except (ValueError, FileNotFoundError, RuntimeError):
+                    continue
+                if (job.get("status") or "") == "queued" and not \
+                        job.get("launch_error") and not \
+                        _has_live_worker(child.name):
+                    queued.append((job.get("created_at") or 0,
+                                   child.name))
+        queued.sort()
+        return [jid for _created, jid in queued]
 
     def _terminate(self, proc):
         if proc is None:
@@ -878,7 +973,8 @@ class ConsoleBridge:
     # ---- public job operations -------------------------------------------
 
     def start(self, goal, profile, acceptance_criteria=None,
-              project=None, budget_preset=None, budgets=None):
+              project=None, budget_preset=None, budgets=None,
+              clarify=True):
         if not isinstance(goal, str) or not goal.strip() \
                 or len(goal) > 12000:
             raise ValueError("Goal must contain 1-12000 characters")
@@ -906,16 +1002,23 @@ class ConsoleBridge:
             "acceptance_criteria": criteria,
             "budget_preset": budget_preset,
             "budgets": budgets,
+            "clarify": bool(clarify),
             "created_at": time.time(), "launch_error": None,
         }
         with self._mutex:
             jid = self._create_job(goal_text, profile, prof, meta)
+            job = self._load_job(jid)
+            if (job.get("status") or "") == "waiting_clarification":
+                # The planner asked clarifying questions; the job
+                # launches when the operator answers or skips.
+                return self.status(jid)
             try:
                 self._launch(jid)
             except RuntimeError as e:
                 self._save_fields(
                     jid, {"launch_error": _trunc(str(e), 300)})
                 raise
+            self._dispatch_next()
         return self.status(jid)
 
     @staticmethod
@@ -980,15 +1083,26 @@ class ConsoleBridge:
             if active:
                 raise RuntimeError("Job already running")
             underlying = job.get("status") or "queued"
+            if underlying == "waiting_clarification":
+                raise ValueError(
+                    "Job is waiting for clarification answers; "
+                    "answer or skip to proceed")
             if underlying not in _RESUMABLE and state != "worker_exited":
                 raise ValueError(
                     "Only queued/interrupted/paused jobs can resume")
+            # Resume is the explicit retry for a failed spawn:
+            # clear launch_error so queue dispatch can pick the
+            # job up when a worker slot frees. Same for a worker
+            # seen to exit: the operator's Resume re-arms it.
+            self._save_fields(jid, {"launch_error": None})
+            self._dead_workers.discard(jid)
             try:
                 self._launch(jid)
             except RuntimeError as e:
                 self._save_fields(
                     jid, {"launch_error": _trunc(str(e), 300)})
                 raise
+            self._dispatch_next()
         return self.status(jid)
 
     def pause(self, jid):
@@ -1013,6 +1127,7 @@ class ConsoleBridge:
                 self._terminate(self._workers.get(jid))
                 self._release_lease(jid)
                 self._clear_dead_lock(jid)
+            self._dispatch_next()
         return self.status(jid)
 
     def _release_lease(self, jid):
@@ -1049,6 +1164,7 @@ class ConsoleBridge:
                 # a terminated worker cannot; settle it durably.
                 self._save_fields(jid, {"status": "cancelled",
                                         "cancelled_at": time.time()})
+            self._dispatch_next()
         return self.status(jid)
 
     def _clear_dead_lock(self, jid):
@@ -1103,6 +1219,224 @@ class ConsoleBridge:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps({"time": time.time(),
                                 "message": message}) + "\n")
+
+    # ---- conversational layer -------------------------------------------
+
+    def _queue_position(self, jid, state):
+        if state != "queued":
+            return None
+        proc = self._workers.get(jid)
+        if proc is not None and proc.poll() is None:
+            return None  # a worker has it; not waiting for a slot
+        queued = self._queued_job_ids()
+        # Jobs with a launch_error are excluded from dispatch but
+        # still occupy a visible queue slot; count all queued.
+        if jid not in queued:
+            queued = queued + [jid]
+        return queued.index(jid) + 1
+
+    def _clarification_view(self, jid, job):
+        found, result = self._call(
+            self._store, ("get_clarification",), jid)
+        record = result if found and isinstance(result, dict) else {}
+        if not record:
+            extra = job.get("extra") if isinstance(
+                job.get("extra"), dict) else {}
+            record = extra.get("clarification") or {}
+        if not isinstance(record, dict) or not record:
+            return None
+        return {
+            "status": record.get("status") or "",
+            "questions": [
+                {"id": q.get("id"), "text": _trunc(q.get("text"), 300)}
+                for q in (record.get("questions") or [])
+                if isinstance(q, dict)][:3],
+            "reasons": [_trunc(r, 200)
+                        for r in (record.get("reasons") or [])][:4],
+            "answers": {str(k): _trunc(v, 500) for k, v in
+                        (record.get("answers") or {}).items()},
+            "source": record.get("source") or "",
+        }
+
+    def _interrupt_view(self, jid, job):
+        found, result = self._call(
+            self._store, ("interrupt_record",), jid)
+        record = result if found and isinstance(result, dict) else {}
+        if not record:
+            extra = job.get("extra") if isinstance(
+                job.get("extra"), dict) else {}
+            record = extra.get("interrupt") or {}
+        if not isinstance(record, dict) or not record.get(
+                "requested_at"):
+            return None
+        return {
+            "requested_at": record.get("requested_at"),
+            "settled_at": record.get("settled_at"),
+            "phase": record.get("phase") or "",
+            "redirect": _trunc(record.get("redirect"), 500),
+            "pending": not record.get("settled_at"),
+        }
+
+    def _pending_proposals(self, jid):
+        found, result = self._call_any(("chat_history",), jid)
+        if found and isinstance(result, dict):
+            proposals = result.get("pending_proposals") or []
+            return [{"proposal_id": p.get("proposal_id"),
+                     "text": _trunc(p.get("text"), 1000),
+                     "created_at": p.get("created_at")}
+                    for p in proposals if isinstance(p, dict)][:10]
+        return []
+
+    def chat(self, jid, message):
+        """Operator chat about a job: grounded, cited answers;
+        steering intents become confirmable proposals."""
+        if not isinstance(message, str) or not message.strip() \
+                or len(message) > 4000:
+            raise ValueError(
+                "Chat message must contain 1-4000 characters")
+        with self._mutex:
+            self._load_job(jid)
+            found, result = self._call_any(
+                ("chat",), jid, message.strip())
+            if not found:
+                raise RuntimeError(
+                    "job chat unavailable in this runtime")
+            return result
+
+    def chat_history(self, jid):
+        with self._mutex:
+            self._load_job(jid)
+            found, result = self._call_any(("chat_history",), jid)
+            if not found:
+                raise RuntimeError(
+                    "job chat unavailable in this runtime")
+            return result
+
+    def confirm_steer(self, jid, proposal_id, interrupt=False):
+        """Apply a confirmed chat steering proposal. With
+        interrupt=True the in-flight step is cancelled and the
+        steering lands as the resume redirect."""
+        if not isinstance(proposal_id, str) or not _ID_RE.fullmatch(
+                proposal_id or ""):
+            raise ValueError("Invalid proposal ID")
+        with self._mutex:
+            job = self._load_job(jid)
+            state, active, external = self._derive_status(jid, job)
+            if state in TERMINAL_STATUSES:
+                raise RuntimeError("Job already finished")
+            found, result = self._call_any(
+                ("confirm_steer",), jid, proposal_id,
+                bool(interrupt))
+            if not found:
+                raise RuntimeError(
+                    "chat steering unavailable in this runtime")
+            if not result.get("ok"):
+                raise ValueError(result.get("error")
+                                 or "proposal not pending")
+            if interrupt and active:
+                self._terminate_and_settle(jid)
+            out = self.status(jid)
+            out["steer_applied"] = result.get("applied")
+            out["proposal_id"] = proposal_id
+            return out
+
+    def dismiss_steer(self, jid, proposal_id):
+        if not isinstance(proposal_id, str) or not _ID_RE.fullmatch(
+                proposal_id or ""):
+            raise ValueError("Invalid proposal ID")
+        with self._mutex:
+            self._load_job(jid)
+            found, result = self._call_any(
+                ("dismiss_steer",), jid, proposal_id)
+            if not found:
+                raise RuntimeError(
+                    "chat steering unavailable in this runtime")
+            if not result.get("ok"):
+                raise ValueError(result.get("error")
+                                 or "proposal not pending")
+            return self.status(jid)
+
+    def _terminate_and_settle(self, jid):
+        """Terminate the bridge-owned worker and settle the
+        pending interrupt durably (journal, checkpoint, receipt,
+        redirect). External workers settle at their next check."""
+        self._terminate(self._workers.get(jid))
+        self._release_lease(jid)
+        self._clear_dead_lock(jid)
+        self._call_any(("settle_interrupt",), jid, "worker_terminated")
+
+    def interrupt(self, jid, redirect=None):
+        """Mid-step operator interrupt: cancel the in-flight step,
+        keep state/budgets/receipts intact, queue the redirect."""
+        if redirect is not None and (
+                not isinstance(redirect, str)
+                or len(redirect) > 4000):
+            raise ValueError(
+                "Redirect must contain at most 4000 characters")
+        with self._mutex:
+            job = self._load_job(jid)
+            state, active, external = self._derive_status(jid, job)
+            if state in TERMINAL_STATUSES:
+                raise RuntimeError("Job already finished")
+            found, result = self._call_any(
+                ("interrupt",), jid, (redirect or "").strip())
+            if not found:
+                # Legacy fallback: pause + steer-file redirect.
+                if active:
+                    self._terminate(self._workers.get(jid))
+                    self._release_lease(jid)
+                    self._clear_dead_lock(jid)
+                self._save_fields(jid, {"status": "paused",
+                                        "paused_at": time.time()})
+                if redirect and redirect.strip():
+                    self._append_steer_file(jid, redirect.strip())
+                result = {"ok": True, "legacy": True}
+            elif active:
+                # The runtime recorded the request and is waiting
+                # on the worker loop; terminate the worker so the
+                # in-flight provider call cancels now, then settle.
+                self._terminate_and_settle(jid)
+            self._dispatch_next()
+            out = self.status(jid)
+            out["interrupt_result"] = result
+            out["worker_external"] = external
+            return out
+
+    def answer_clarification(self, jid, answers=None, skip=False):
+        """Answer (or skip) planner clarification questions, then
+        launch the finalized job."""
+        with self._mutex:
+            job = self._load_job(jid)
+            if (job.get("status") or "") != "waiting_clarification":
+                raise ValueError(
+                    "Job is not waiting for clarification")
+            if skip:
+                found, result = self._call_any(
+                    ("skip_clarification",), jid)
+            else:
+                if not isinstance(answers, dict):
+                    raise ValueError("answers must be an object")
+                clean = {}
+                for key, value in list(answers.items())[:3]:
+                    if isinstance(key, str) and isinstance(
+                            value, str) and len(value) <= 2000:
+                        clean[key] = value
+                found, result = self._call_any(
+                    ("answer_clarification",), jid, clean)
+            if not found:
+                raise RuntimeError(
+                    "clarification unavailable in this runtime")
+            if not result.get("ok"):
+                raise ValueError(result.get("error")
+                                 or "clarification failed")
+            try:
+                self._launch(jid)
+            except RuntimeError as e:
+                self._save_fields(
+                    jid, {"launch_error": _trunc(str(e), 300)})
+                raise
+            self._dispatch_next()
+            return self.status(jid)
 
     # ---- status / events ---------------------------------------------------
 
@@ -1170,7 +1504,10 @@ class ConsoleBridge:
                         "tool_call_source", "exit_code", "ok",
                         "dimension", "actor", "command",
                         "tool_calls", "escalation_reason",
-                        "tool_parse_failures"):
+                        "tool_parse_failures", "proposal_id",
+                        "fallback", "phase", "interrupt",
+                        "budget_exhausted", "citations",
+                        "invalid_citations", "source"):
                 if key in data and isinstance(
                         data[key], (str, int, float, bool)):
                     detail[key] = _trunc(str(data[key]), 200) \
@@ -1442,6 +1779,7 @@ class ConsoleBridge:
 
     def status(self, jid):
         with self._mutex:
+            self._dispatch_next()
             job = self._load_job(jid)
             state, active, external = self._derive_status(jid, job)
             proc = self._workers.get(jid)
@@ -1513,6 +1851,11 @@ class ConsoleBridge:
                 },
                 "receipts": self._receipt_summary(jid),
                 "context": self._context_stats(jid, job, usage),
+                "queue_group": self._queue_group(state, active),
+                "queue_position": self._queue_position(jid, state),
+                "clarification": self._clarification_view(jid, job),
+                "interrupt": self._interrupt_view(jid, job),
+                "pending_proposals": self._pending_proposals(jid),
                 "created_at": job.get("created_at"),
                 "updated_at": job.get("updated_at") or heartbeat,
                 "log_tail": self._log_tail(jid),
@@ -1540,40 +1883,77 @@ class ConsoleBridge:
                                  and all_events[-1]["seq"] > next_seq),
             }
 
+    # Queue groups in display order: running work first, then
+    # jobs waiting on the operator, then the FIFO queue, then
+    # held jobs, then finished work (newest first).
+    _QUEUE_GROUPS = (
+        ("running", 0), ("waiting", 1), ("queued", 2),
+        ("held", 3), ("done", 4))
+
+    @classmethod
+    def _queue_group(cls, state, active):
+        if active or state in ("running", "cancelling"):
+            return "running"
+        if state in ("waiting_approval", "waiting_clarification"):
+            return "waiting"
+        if state == "queued":
+            return "queued"
+        if state in TERMINAL_STATUSES:
+            return "done"
+        return "held"
+
     def list_jobs(self, limit=50):
         if not isinstance(limit, int) or isinstance(limit, bool) \
                 or not 1 <= limit <= 200:
             raise ValueError("limit must be 1-200")
         with self._mutex:
-            found, result = self._call(
-                self._store, ("list_jobs", "jobs"), limit)
-            summaries = []
-            if found and isinstance(result, list) and result:
-                for job in result[:limit]:
-                    if isinstance(job, dict) and job.get("id"):
-                        summaries.append(
-                            self._summary(str(job["id"]), job))
-                return summaries
-            entries = []
-            try:
-                children = list(self.root.iterdir())
-            except OSError:
-                children = []
-            for child in children:
-                job_file = child / "job.json"
-                if not child.is_dir() or not job_file.exists():
-                    continue
-                try:
-                    entries.append((job_file.stat().st_mtime, child.name))
-                except OSError:
-                    continue
-            entries.sort(reverse=True)
-            for _mtime, jid in entries[:limit]:
-                try:
-                    summaries.append(self._summary(jid, self._load_job(jid)))
-                except (ValueError, FileNotFoundError, RuntimeError):
-                    continue
+            self._dispatch_next()
+            summaries = self._all_summaries()
+            order = dict(self._QUEUE_GROUPS)
+            queued = [s for s in summaries
+                      if s["queue_group"] == "queued"]
+            queued.sort(key=lambda s: (s.get("created_at") or 0,
+                                       s["id"]))
+            for position, summary in enumerate(queued, 1):
+                summary["queue_position"] = position
+            summaries.sort(key=lambda s: (
+                order[s["queue_group"]],
+                s.get("queue_position") or 0,
+                -(s.get("updated_at") or s.get("created_at") or 0)
+                if s["queue_group"] == "done" else 0,
+                s["id"]))
+            return summaries[:limit]
+
+    def _all_summaries(self):
+        found, result = self._call(
+            self._store, ("list_jobs", "jobs"), 200)
+        summaries = []
+        if found and isinstance(result, list) and result:
+            for job in result[:200]:
+                if isinstance(job, dict) and job.get("id"):
+                    summaries.append(
+                        self._summary(str(job["id"]), job))
             return summaries
+        entries = []
+        try:
+            children = list(self.root.iterdir())
+        except OSError:
+            children = []
+        for child in children:
+            job_file = child / "job.json"
+            if not child.is_dir() or not job_file.exists():
+                continue
+            try:
+                entries.append((job_file.stat().st_mtime, child.name))
+            except OSError:
+                continue
+        entries.sort(reverse=True)
+        for _mtime, jid in entries[:200]:
+            try:
+                summaries.append(self._summary(jid, self._load_job(jid)))
+            except (ValueError, FileNotFoundError, RuntimeError):
+                continue
+        return summaries
 
     def _summary(self, jid, job):
         state, active, _e = self._derive_status(jid, job)
@@ -1583,6 +1963,8 @@ class ConsoleBridge:
             "id": jid,
             "status": state,
             "worker_active": active,
+            "queue_group": self._queue_group(state, active),
+            "queue_position": None,
             "goal": _trunc(job.get("goal_original")
                            or job.get("goal") or "", 200),
             "model": job.get("model") or "",
@@ -1593,6 +1975,7 @@ class ConsoleBridge:
             "total_tokens": usage.get("total_tokens"),
             "created_at": job.get("created_at"),
             "updated_at": job.get("updated_at"),
+            "launch_error": job.get("launch_error"),
         }
 
     # ---- approvals -----------------------------------------------------------
