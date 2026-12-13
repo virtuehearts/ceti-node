@@ -15,7 +15,11 @@ Usage:
 
 Modes share the same task and budget:
   worker    Qwen3.5-0.8B only (llama-server :11450)
-  reasoner  Qwen2.5-Coder-7B only (llama-server :11451)
+  reasoner  Qwen2.5-Coder-3B only (llama-server :11451;
+            the 7B Q4_K_M weights + KV exceed this sandbox's
+            6 GB cgroup alongside resident services and
+            mmap-thrash to <1 tok/s; the RTX 3060 runbook
+            uses the 7B on GPU)
   switch    worker first, escalation to reasoner authorized
 
 Results land in benchmarks/live-coding/results/<mode>-<ts>.json
@@ -52,7 +56,7 @@ BUDGETS = {"max_calls": 40, "max_input_tokens": 400000,
 MODELS = {
     "worker": {"name": "Qwen3.5-0.8B-Q4_K_M", "port": 11450,
                "quant": "Q4_K_M", "role": "worker"},
-    "reasoner": {"name": "Qwen2.5-Coder-7B-Instruct-Q4_K_M",
+    "reasoner": {"name": "Qwen2.5-Coder-3B-Instruct-Q4_K_M",
                  "port": 11451, "quant": "Q4_K_M", "role": "reasoner"},
 }
 
