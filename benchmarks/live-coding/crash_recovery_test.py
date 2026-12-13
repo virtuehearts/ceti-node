@@ -90,8 +90,11 @@ def main():
         priority=0, context_limit=8192)
     router = _router.Router(profiles=[profile], store=store)
     cap = _policy.CapabilityProfile()
-    rt = _runtime.Runtime(store, data_dir=os.path.join(run_root, "regula"),
-                          provider=router, profile=cap)
+    # Match the autonomy CLI's ledger location (<root>/regula-data)
+    # so receipts issued by the worker subprocess verify here.
+    rt = _runtime.Runtime(
+        store, data_dir=os.path.join(run_root, "regula-data"),
+        provider=router, profile=cap)
     job_id = rt.create_job(OBJECTIVE, project_path=APP,
                            criteria=CRITERIA, budgets=dict(BUDGETS),
                            disclosure_policy="local_only",
@@ -110,11 +113,15 @@ def main():
     print("worker pid:", worker.pid, flush=True)
 
     # Let the mission do real work, then kill the whole tree.
-    deadline = time.time() + args.kill_after
+    # Planning alone takes minutes on a CPU sandbox, so wait for
+    # actual finished tool executions, not a fixed delay.
+    deadline = time.time() + max(args.kill_after, 900)
     saw_tool_call = False
     while time.time() < deadline:
         journal = store.journal_list(job_id)
-        if journal:
+        finished = [r for r in journal
+                    if r.get("status") == "finished"]
+        if len(finished) >= 2:
             saw_tool_call = True
             break
         if worker.poll() is not None:
@@ -138,9 +145,18 @@ def main():
     print("killed; orphan workers:", orphans, flush=True)
 
     # Restart: fresh store/runtime objects on the same directory,
-    # exactly like a CETI-node restart.
+    # exactly like a CETI-node restart. The dead worker's lease
+    # (180 s TTL, kept fresh by its heartbeat thread while alive)
+    # must expire before recover() reconciles the job to
+    # interrupted; poll like a real restart would.
     store2 = _store.Store(run_root)
-    recovered = store2.recover()
+    recovered = {"interrupted_jobs": []}
+    recover_deadline = time.time() + 300
+    while time.time() < recover_deadline:
+        recovered = store2.recover()
+        if job_id in recovered.get("interrupted_jobs", []):
+            break
+        time.sleep(10)
     after_restart = store2.get_job(job_id)
     after_usage = store2.usage_totals(job_id)
     after_journal = store2.journal_list(job_id)
@@ -154,10 +170,7 @@ def main():
             or OBJECTIVE.split(",")[0] in (after_restart.get("goal")
                                            or ""),
         "status_reconciled":
-            after_restart["status"] in ("interrupted", "paused",
-                                        "running", "queued",
-                                        "reported", "verified_complete",
-                                        "budget_exhausted"),
+            after_restart["status"] == "interrupted",
         "budget_calls_preserved":
             (after_restart.get("calls") or 0)
             >= (before.get("calls") or 0),
@@ -186,7 +199,7 @@ def main():
     final = store2.get_job(job_id)
     final_journal = store2.journal_list(job_id)
     receipt_check = _receipts.verify_all(
-        store2, os.path.join(run_root, "regula"), job_id)
+        store2, os.path.join(run_root, "regula-data"), job_id)
 
     # Completed operations must not be needlessly repeated: count
     # journal rows that finished before the kill and confirm their
@@ -203,8 +216,16 @@ def main():
         receipt_check.get("ok") or receipt_check.get("verified")
         or (receipt_check.get("count", 0) > 0
             and receipt_check.get("failed", 0) == 0))
-    checks["mission_resumed"] = final["status"] in (
-        "verified_complete", "reported", "budget_exhausted", "failed")
+    # Resumed = the mission made real progress after the restart
+    # (more calls than at kill time) and reached a stable state.
+    # "paused" (loop detection's second trip) is a legitimate
+    # resumed outcome: the mission ran, the guard stopped a spin,
+    # and an operator can resume it — not a recovery failure.
+    checks["mission_resumed"] = (
+        (final.get("calls") or 0) > (before.get("calls") or 0)
+        and final["status"] in (
+            "verified_complete", "reported", "budget_exhausted",
+            "failed", "paused"))
 
     result = {
         "job_id": job_id,
@@ -212,7 +233,13 @@ def main():
         "pre_kill": {"status": before["status"],
                      "calls": before.get("calls"),
                      "journal_rows": len(before_journal),
+                     "usage": before_usage,
                      "tasks": len(before_tasks)},
+        "post_restart": {"status": after_restart["status"],
+                         "calls": after_restart.get("calls"),
+                         "journal_rows": len(after_journal),
+                         "usage": after_usage,
+                         "tasks": len(after_tasks)},
         "post_restart_status": after_restart["status"],
         "unknown_journal_rows": len(unknown_rows),
         "final_status": final["status"],
