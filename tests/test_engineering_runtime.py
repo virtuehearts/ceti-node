@@ -171,6 +171,23 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("loop_correction", kinds)
         self.assertIn("loop_detected", kinds)
 
+    def test_result_hash_ignores_embedded_timings(self):
+        # Test-runner output embeds elapsed time in text
+        # ("Ran 13 tests in 0.042s"); identical failures with
+        # different embedded timings are the same spin and must
+        # hash identically, or loop detection never trips
+        # (regression: reasoner benchmark looped edit+run_tests
+        # five times without a correction).
+        from hub.engineering.runtime import _result_hash
+        a = {"ok": False,
+             "output": "Ran 13 tests in 0.042s\nFAILED (failures=4)"}
+        b = {"ok": False,
+             "output": "Ran 13 tests in 0.317s\nFAILED (failures=4)"}
+        c = {"ok": False,
+             "output": "Ran 13 tests in 0.042s\nFAILED (failures=3)"}
+        self.assertEqual(_result_hash(a), _result_hash(b))
+        self.assertNotEqual(_result_hash(a), _result_hash(c))
+
     def test_permission_denial_recorded_and_fed_back(self):
         runtime, _p = self.make_runtime([
             tool_call("ssh_run", {"host_id": "h1", "argv": ["id"]}),

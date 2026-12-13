@@ -12,6 +12,7 @@ memory, and bounded sub-agent delegation all persist in SQLite.
 import hashlib
 import json
 import os
+import re
 import time
 import uuid
 
@@ -107,15 +108,35 @@ _VOLATILE_RESULT_KEYS = {"duration_s", "latency_s", "ttft_s",
                          "finished_at", "timestamp", "elapsed_s"}
 
 
+_VOLATILE_TEXT_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:ms|µs|us|ns|s|sec|secs|second|seconds)\b"
+    r"|\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?")
+
+
+def _normalize_volatile(value):
+    """Strip timing/timestamp noise from strings before hashing.
+
+    Test runners embed elapsed time in their output text
+    ("Ran 13 tests in 0.042s"); without normalization every
+    repeat hashes differently and loop detection never trips.
+    """
+    if isinstance(value, str):
+        return _VOLATILE_TEXT_RE.sub("<t>", value)
+    if isinstance(value, dict):
+        return {k: _normalize_volatile(v) for k, v in value.items()
+                if k not in _VOLATILE_RESULT_KEYS}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_volatile(v) for v in value]
+    return value
+
+
 def _result_hash(result):
     """Hash of a tool result for loop detection. Volatile
     timing fields are excluded: an identical call producing
     identical output in 0.41s vs 0.43s is the same spin, and
     hashing the duration would hide the loop forever."""
-    if isinstance(result, dict):
-        result = {k: v for k, v in result.items()
-                  if k not in _VOLATILE_RESULT_KEYS}
-    raw = json.dumps(result, sort_keys=True, default=str)
+    raw = json.dumps(_normalize_volatile(result), sort_keys=True,
+                     default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
