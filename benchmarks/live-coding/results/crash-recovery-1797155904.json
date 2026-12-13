@@ -1,0 +1,60 @@
+{
+  "job_id": "9c2e7723784644a681081425202efe82",
+  "model": "Qwen3.5-0.8B-Q4_K_M",
+  "pre_kill": {
+    "status": "running",
+    "calls": 3,
+    "journal_rows": 4,
+    "usage": {
+      "calls": 3,
+      "prompt_tokens": 12579,
+      "completion_tokens": 1012,
+      "total_tokens": 13591,
+      "cost": null,
+      "retrieved_bytes": 6156,
+      "retrieved_files": 11,
+      "compaction_count": 0
+    },
+    "tasks": 5
+  },
+  "post_restart": {
+    "status": "interrupted",
+    "calls": 3,
+    "journal_rows": 4,
+    "usage": {
+      "calls": 3,
+      "prompt_tokens": 12579,
+      "completion_tokens": 1012,
+      "total_tokens": 13591,
+      "cost": null,
+      "retrieved_bytes": 6156,
+      "retrieved_files": 11,
+      "compaction_count": 0
+    },
+    "tasks": 5
+  },
+  "post_restart_status": "interrupted",
+  "unknown_journal_rows": 0,
+  "final_status": "paused",
+  "final_calls": 24,
+  "receipts": {
+    "total": 28,
+    "verified": 28,
+    "rate": 1.0,
+    "failures": []
+  },
+  "checks": {
+    "objective_preserved": true,
+    "status_reconciled": true,
+    "budget_calls_preserved": true,
+    "usage_preserved": true,
+    "journal_preserved": true,
+    "tasks_preserved": true,
+    "no_orphan_workers": true,
+    "saw_real_work_before_kill": true,
+    "completed_ops_not_repeated": true,
+    "receipt_chain_valid": true,
+    "mission_resumed": true
+  },
+  "passed": true
+}
