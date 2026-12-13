@@ -359,6 +359,62 @@ genuine**.
   approval-gated as honestly-labelled restricted_subprocess;
   adb keeps Landlock+netns with the seccomp socket block lifted
   for its loopback server.
+- Escape evidence (actual attempts, `scripts/sandbox_escape_tests.py`):
+  **19/19 PASS** under landlock+netns+seccomp — /etc/shadow,
+  ~/.ssh/id_ed25519, ~/MEMORY.md, symlink-to-/etc, /proc/1/environ
+  reads blocked; writes to /tmp and ~ blocked; subprocess and
+  interpreter escapes blocked; TCP/DNS/host-loopback exfiltration
+  blocked; fork bomb contained (timed out, 0 survivors); memory
+  bomb killed. /etc/passwd readable by design (world-readable NSS
+  file; /etc grants are file-level, narrowed from wholesale).
+- **Windows (Jero's primary platform):** Landlock/seccomp/netns do
+  not exist there, so the executor never falls back to unrestricted
+  execution. Two layers: (1) Job Objects containment (kill-on-close,
+  process/memory/time caps — resource containment only, never
+  labelled isolation); (2) the **QEMU guest backend** below is the
+  genuine-isolation path. Without QEMU, isolation-required tools
+  fail closed with an operator-facing error; the only override is
+  the operator flag `allow_unsandboxed_execution` plus a fresh
+  per-action approval, for execute_workspace only. Win32 platform
+  logic is unit-tested with simulated platform probes.
+- **QEMU sandbox backend** (`hub/engineering/qemu_sandbox.py`):
+  untrusted execution runs in a warm QEMU guest (boot once per
+  workspace, reused across tool calls); workspace + control
+  channels shared via virtio-9p; network off by default
+  (`-nic none`; slirp user-net only on explicit allow_network);
+  CPU/RAM/time capped; guest image is a pinned Alpine 3.21.3
+  initramfs (kernel + initramfs SHA-256 verified against a build
+  manifest before boot; tampered guests never boot), built
+  reproducibly by `scripts/build_qemu_guest.py`. Backend
+  selection: explicit > `CETI_SANDBOX` env > auto (Landlock on
+  Linux, QEMU where Landlock is absent — i.e. Windows). Accel
+  probed honestly (WHPX/KVM/HVF/TCG). Escape suite against the
+  QEMU backend: **19/19 PASS** (host files absent in guest, no
+  network route, fork/memory bombs contained). Measured overhead
+  on this sandbox (TCG, no /dev/kvm): guest boot 78.7 s,
+  trivial-command round trip 0.58 s, `compileall` 23.0 s;
+  WHPX/KVM are expected to boot in seconds (stated as
+  expectation, not measured here). Guests are stopped at host
+  exit (atexit) so they cannot orphan.
+
+### 6b. Mya agent as a hosted WORKER backend
+
+`hub/engineering/worker_backends.py` defines the worker-backend
+interface (objective + workspace + budget slice + policy →
+structured results + evidence; the console verifier and REGULA
+receipts stay authoritative). The existing Mya agent
+(`jero-agent-v2`, Jero.os.001) is **hosted in-process**, not
+driven over HTTP: its chat backend routes through the console
+router, its shell/file tools execute through the console
+executor + policy (its own shell policy still applies as a
+second layer), every material action is receipted by the
+console, and the budget slice is enforced by call count. Only
+shell/files/calc/time are enabled; fetch/browse/memory/build/
+node stay off. The agent's persona/memory remain its own
+(per-delegation data dir seeded from the agent's files).
+Tested delegation path: console → Mya worker → sandboxed tool
+execution → evidence → independent verifier pass, with budget
+slice enforcement proven (3 tests).
 
 ### 7. Live coding benchmark
 
@@ -368,7 +424,46 @@ hash-pinned; success = held-out tests pass. Details and numbers:
 [../../benchmarks/live-coding/README.md](../../benchmarks/live-coding/README.md)
 and `benchmarks/live-coding/results/`.
 
-<!-- BENCHMARK RESULTS: filled after the runs complete -->
+**Worker (Qwen3.5-0.8B-Q4_K_M, ctx 8192, CPU):** 8 runs; the
+first seven each exposed a real harness defect (test-discovery
+fallback, retry semantics, context budgeting + overflow
+compaction, binary aliasing, cumulative loop detection,
+in-workspace absolute paths, loop-hash volatility, planner
+setup-task duplication) — each fixed and regression-tested.
+Final run 8: **0/6 defects, held-out 13/26, 10 calls, 982 s,
+48,334 tokens, receipts 12/12, tests hash-unchanged**; the
+mission paused on the second loop-detection trip after the
+0.8B fixated on editing test files with wrong paths and never
+read the application source. Honest capability limit of the
+0.8B worker on this task; the harness behaved correctly
+(loop correction, pause, receipts, no test tampering).
+
+**Reasoner (Qwen2.5-Coder-3B-Instruct-Q4_K_M, ctx 8192, CPU):**
+the 7B Q4_K_M cannot run on this sandbox (weights + KV exceed
+the 6 GB cgroup alongside resident services; mmap thrash
+measured at 56% iowait, <1 tok/s) — the RTX 3060 runbook uses
+the 7B on GPU. The 3B (2.10 GB) emits content-parsed tool
+calls the harness handles (~1.9 tok/s decode, ~17 tok/s
+prompt on this 1.5-core sandbox).
+
+<!-- REASONER + SWITCH RESULTS: filled after the runs complete -->
+
+**Cloud validation (Deliverable B, `scripts/benchmark_live.py`):**
+same task/budget/verifier across providers. Quick preset:
+OpenRouter qwen/qwen3-coder-next 1/6 defects ($0.0086), AMD
+DeepSeek-V4.1-Flash 4/6 (input-token budget exhausted),
+NVIDIA nemotron-3.5-lightning-30b-a3b 0/6. Standard preset:
+OpenRouter 3/6 → 4/6 after harness fixes ($0.0526 → $0.0325),
+AMD 3/6, NVIDIA 0/6; receipts 100% in every run; no run
+verified_complete yet — models fix the visible-test defects
+and miss held-out edge cases, and input-token burn
+(~15k tokens/call of resent context) is the binding budget.
+Validation exposed and fixed: privacy-gate disclosure value,
+provider 404 fail-fast (no tool-capable endpoint for the old
+OpenRouter default), verify_task success misclassified as
+error, missing finish guidance, truncated tool-arg JSON,
+verification-failure feedback, planner criteria sanitization.
+Full tables: `benchmarks/live-coding/results/live-benchmark-*.md`.
 
 ### 8. Crash recovery
 
@@ -410,13 +505,34 @@ one pre-existing failure (TTS bundle, above) is fixed; the skip
 is the Windows-only TTS.bat test. Live-model results are
 recorded separately from mocked tests in §7–§8.
 
+### Architecture + runbooks
+
+- `docs/ARCHITECTURE.md`: the host + plugin-slot model (Jero's
+  AI-DAW framing) mapped to real interfaces — inference engines
+  as instrument plugins, tools/skills/worker backends as
+  effects, sandbox backends as output stages, the router as
+  mixer/patchbay (WORKER/REASONER/VERIFIER channels, escalation
+  sends), missions as tracks, REGULA_CORE as master bus. The
+  console's Channels panel reflects the patchbay where the
+  machinery exists.
+- `docs/engineering/RTX3060-RUNBOOK.md`: exact Windows
+  install/launch commands for the RTX 3060 workstation (venv,
+  llama.cpp CUDA/Vulkan, 6 GB VRAM model/context sizing, QEMU +
+  WHPX setup, first mission).
+- `docs/engineering/BENCHMARK-RUNBOOK.md` +
+  `scripts/benchmark_live.py`: the repeatable multi-provider
+  benchmark (local GPU / OpenRouter / AMD / NVIDIA, env-only
+  keys, JSON + Markdown results).
+- Screenshots: `docs/engineering/screenshots/` (console UI,
+  mission sequence, test suite).
+
 ### Release gate
 
-Per Jero's explicit instruction, Phase A.1 is **uncommitted** on
-`feat/ceti-code-console`. The diff summary + test evidence are
-reported to Jero for authorization to commit. No claim is made
-that CETI outperforms OpenClaw/Hermes — comparable benchmarks
-(Phase D) have not run.
+Jero authorized incremental checkpoint commits on
+`feat/ceti-code-console` (2026-12-12 19:03) and a **branch
+release** (20:10): push the branch, prerelease tag + zip asset,
+no merge to main. No claim is made that CETI outperforms
+OpenClaw/Hermes — comparable benchmarks (Phase D) have not run.
 
 ## Standing rules
 
