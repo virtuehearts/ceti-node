@@ -1617,6 +1617,16 @@ class Runtime:
             signature = tool_outcome["signature"]
             if signature:
                 loop_counts[signature] = loop_counts.get(signature, 0) + 1
+            # Per-call counting too: a model re-reading the same
+            # files in varying group combinations produces a
+            # different group signature every turn and evades
+            # group-level detection (switch benchmark). Any
+            # single call (tool+args) repeated to the limit is
+            # the same spin.
+            for call_sig in tool_outcome.get("call_signatures") or []:
+                loop_counts[call_sig] = loop_counts.get(call_sig, 0) + 1
+                if loop_counts[call_sig] >= LOOP_REPEAT_LIMIT:
+                    signature = call_sig
             last_result_hash = tool_outcome["result_hash"]
             if signature and loop_counts.get(signature, 0) >= LOOP_REPEAT_LIMIT:
                 if loop_corrections == 0:
@@ -2011,6 +2021,7 @@ class Runtime:
         combined_hash = _result_hash(result_hashes)
         return {"status": "ok", "messages": messages,
                 "signature": signature + ":" + combined_hash[:12],
+                "call_signatures": list(signatures),
                 "result_hash": combined_hash,
                 "had_error": had_error, "negative": negative,
                 "error_text": error_text,

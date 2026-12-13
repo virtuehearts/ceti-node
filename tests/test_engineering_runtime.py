@@ -171,6 +171,37 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("loop_correction", kinds)
         self.assertIn("loop_detected", kinds)
 
+    def test_loop_detection_counts_individual_calls(self):
+        # A model re-reading the same files in varying group
+        # combinations produces a different group signature
+        # every turn; per-call counting must still trip
+        # (switch benchmark: 14 calls of rotating reads, no
+        # correction).
+        def pair(a, b):
+            return {"content": None, "tool_calls": [
+                {"id": "x1", "type": "function",
+                 "function": {"name": "read_file",
+                              "arguments": json.dumps(
+                                  {"path": a})}},
+                {"id": "x2", "type": "function",
+                 "function": {"name": "read_file",
+                              "arguments": json.dumps(
+                                  {"path": b})}}]}
+        runtime, _p = self.make_runtime([
+            pair("a.txt", "b.txt"),
+            pair("b.txt", "a.txt"),
+            pair("a.txt", "b.txt"),
+            pair("b.txt", "a.txt"),
+            pair("a.txt", "b.txt"),
+            pair("b.txt", "a.txt"),
+        ])
+        job_id = runtime.create_job("read forever")
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "paused")
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("loop_correction", kinds)
+        self.assertIn("loop_detected", kinds)
+
     def test_result_hash_ignores_embedded_timings(self):
         # Test-runner output embeds elapsed time in text
         # ("Ran 13 tests in 0.042s"); identical failures with
