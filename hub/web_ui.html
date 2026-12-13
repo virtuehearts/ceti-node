@@ -1054,6 +1054,11 @@ button.chan .label{color:var(--dim)}
       <div class="eng-row"><span>DECODE SPEED</span><b id="engTokS">unknown</b></div>
       <div class="eng-row"><span>PROMPT SPEED</span><b id="engPromptS">unknown</b></div>
       <div class="eng-row"><span>ROLE / TOOL SOURCE</span><b id="engRoleSrc">unknown</b></div>
+      <div class="eng-sec"><span>Channels</span><span class="val">router patchbay</span></div>
+      <div class="eng-row"><span>WORKER</span><b id="engChWorker">—</b></div>
+      <div class="eng-row"><span>REASONER</span><b id="engChReasoner">—</b></div>
+      <div class="eng-row"><span>VERIFIER</span><b id="engChVerifier">deterministic</b></div>
+      <div class="small" id="engChNote">Escalation sends WORKER → REASONER on tool-parse failures, loops, compile failures, missing capability, or context overflow. Switches are receipted; verification stays deterministic.</div>
       <div class="eng-sec"><span>Mission budget</span><span class="val" id="engBudgetState">—</span></div>
       <div id="engBudgetBars"><span class="small">No mission budget loaded.</span></div>
       <div class="eng-controls" id="engBudgetMore" hidden>
@@ -5735,6 +5740,26 @@ function engRenderInference(){
     (lc.switched_from ? ' · switched from ' + lc.switched_from : ''));
   const iso=t.isolation||{};
   engSet('engIsolation', iso.label || 'unknown');
+  engRenderChannels(lc);
+}
+function engRenderChannels(lc){
+  const provs=(window.engProviderList||[]);
+  const pick=function(role){
+    const hit=provs.find(function(p){ return p.enabled && (p.role_hint||'')===role; });
+    return hit ? (hit.name + ' · ' + (hit.model||'')) : '—';
+  };
+  const anyLocal=provs.find(function(p){ return p.enabled && !p.external; });
+  engSet('engChWorker', pick('worker')!=='—' ? pick('worker') :
+    (anyLocal ? (anyLocal.name + ' · ' + (anyLocal.model||'')) : '—'));
+  engSet('engChReasoner', pick('reasoner'));
+  const role=(lc||{}).role||'';
+  engSet('engChVerifier', role==='verifier' ? 'deterministic + model review (advisory)' : 'deterministic');
+  const mark=function(id, active){
+    const el=$(id); if(el) el.style.color = active ? 'var(--acc, #17cfff)' : '';
+  };
+  mark('engChWorker', role==='worker');
+  mark('engChReasoner', role==='reasoner');
+  mark('engChVerifier', role==='verifier');
 }
 function engBudgetBar(label, used, limit, fmt){
   const row=engEl('div','eng-row');
@@ -5790,7 +5815,9 @@ async function engLoadProviders(){
   try{
     const j=await engApi('/providers');
     engProvidersData=j.providers||[];
+    window.engProviderList=engProvidersData;
     engRenderProviders(j);
+    engRenderChannels((engTele||{}).last_call||{});
   }catch(e){
     const box=$('engProviders'); box.textContent='';
     box.appendChild(engEl('span','small','Providers unavailable: ' + e.message));
