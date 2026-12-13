@@ -75,6 +75,58 @@ class FakeStore:
         return self.leases.get(jid)
 
 
+# Captured before any test patches subprocess.Popen: the fake
+# factory delegates non-worker spawns (sandbox probes) to it.
+_REAL_POPEN = subprocess.Popen
+
+
+class FakeProc:
+    """Stateful stand-in for a worker subprocess.
+
+    poll() returns the current return code; terminate()/kill()
+    flip it, so tests survive any number of liveness polls (the
+    queue dispatch polls workers on every bridge call).
+    """
+
+    def __init__(self, pid=424242):
+        self.pid = pid
+        self._rc = None
+        self.terminate_calls = 0
+
+    def poll(self):
+        return self._rc
+
+    def terminate(self):
+        self.terminate_calls += 1
+        if self._rc is None:
+            self._rc = -15
+
+    def kill(self):
+        if self._rc is None:
+            self._rc = -9
+
+    def wait(self, timeout=None):
+        return self._rc
+
+
+def fake_popen_factory(procs):
+    """Popen side_effect: fake only worker launches.
+
+    The executor's sandbox probes also spawn processes through
+    subprocess.Popen (patched module-wide here); those delegate
+    to the real Popen so probe results stay truthful. Worker
+    commands end in ("worker"|"resume", job_id).
+    """
+    def factory(*args, **kwargs):
+        argv = list(args[0]) if args else []
+        if len(argv) >= 2 and argv[-2] in ("worker", "resume"):
+            proc = FakeProc(pid=424242 + len(procs))
+            procs.append(proc)
+            return proc
+        return _REAL_POPEN(*args, **kwargs)
+    return factory
+
+
 class ConsoleBridgeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -90,7 +142,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_start(self, popen):
         popen.return_value.poll.return_value = None
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         self.assertTrue(j["worker_active"])
         self.assertEqual(j["status"], "queued")
         self.assertFalse(popen.call_args.kwargs["shell"])
@@ -115,31 +167,45 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_worker_exit(self, popen):
         popen.return_value.poll.return_value = 1
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         self.assertEqual(j["status"], "worker_exited")
         self.assertFalse(j["worker_active"])
 
+    @patch("hub.console_bridge.os.killpg",
+           side_effect=ProcessLookupError)
     @patch("hub.console_bridge.subprocess.Popen")
-    def test_active_job_guard(self, popen):
-        popen.return_value.poll.return_value = None
-        self.bridge.start("audit", "local")
-        with self.assertRaises(RuntimeError):
-            self.bridge.start("second", "local")
-        # The rejected start still left a durable queued job.
+    def test_second_start_queues_then_dispatches(self, popen, _killpg):
+        # The console is a jobs queue: a second mission submitted
+        # while a worker runs is queued (submit-and-forget), not
+        # rejected, and dispatches when the worker slot frees.
+        procs = []
+        popen.side_effect = fake_popen_factory(procs)
+        first = self.bridge.start("audit", "local", clarify=False)
+        self.assertTrue(first["worker_active"])
+        second = self.bridge.start("second", "local", clarify=False)
+        self.assertEqual(second["status"], "queued")
+        self.assertFalse(second["worker_active"])
+        self.assertEqual(second["queue_position"], 1)
+        self.assertFalse(second["launch_error"])
+        self.assertEqual(len(procs), 1)
         jobs = self.bridge.list_jobs()
-        self.assertEqual(len(jobs), 2)
-        queued = [j for j in jobs if not j["worker_active"]]
-        self.assertEqual(len(queued), 1)
-        status = self.bridge.status(queued[0]["id"])
-        self.assertEqual(status["status"], "queued")
-        self.assertTrue(status["launch_error"])
+        self.assertEqual([j["queue_group"] for j in jobs],
+                         ["running", "queued"])
+        # The first worker exits; the next bridge call dispatches
+        # the queued job into the freed slot.
+        procs[0]._rc = 0
+        jobs = self.bridge.list_jobs()
+        self.assertEqual(len(procs), 2)
+        by_id = {j["id"]: j for j in jobs}
+        self.assertTrue(by_id[second["id"]]["worker_active"])
+        self.assertIsNone(by_id[second["id"]]["queue_position"])
 
     # ---- launch failure / leases ---------------------------------------
 
     @patch("hub.console_bridge.subprocess.Popen",
            side_effect=OSError("no python"))
     def test_launch_failure_leaves_queued_with_error(self, popen):
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         self.assertEqual(j["status"], "queued")
         self.assertFalse(j["worker_active"])
         self.assertIn("launch failed", j["launch_error"])
@@ -157,18 +223,20 @@ class ConsoleBridgeTests(unittest.TestCase):
         job.update(fields)
         job_file.write_text(json.dumps(job), encoding="utf-8")
 
+    @patch("hub.console_bridge.os.killpg",
+           side_effect=ProcessLookupError)
     @patch("hub.console_bridge.subprocess.Popen")
-    def test_stale_lock_reconciled_on_resume(self, popen):
-        popen.return_value.poll.return_value = 1
-        j = self.bridge.start("audit", "local")
+    def test_stale_lock_reconciled_on_resume(self, popen, _killpg):
+        procs = []
+        popen.side_effect = fake_popen_factory(procs)
+        j = self.bridge.start("audit", "local", clarify=False)
         jid = j["id"]
+        procs[0]._rc = 1  # worker died
         # Simulate a crashed worker: status running, lock with dead pid.
         self._set_status(jid, "running")
         (self.root / jid / "run.lock").write_text(
             "4194303", encoding="utf-8")
         self.assertEqual(self.bridge.status(jid)["status"], "worker_exited")
-        # exited worker through derive/launch, live again for status
-        popen.return_value.poll.side_effect = [1, 1, 1, 1, None]
         resumed = self.bridge.resume(jid)
         self.assertTrue(resumed["worker_active"])
         self.assertFalse((self.root / jid / "run.lock").exists())
@@ -176,7 +244,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_live_lock_blocks_resume(self, popen):
         popen.return_value.poll.return_value = 1
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         jid = j["id"]
         self._set_status(jid, "running")
         (self.root / jid / "run.lock").write_text(
@@ -186,32 +254,30 @@ class ConsoleBridgeTests(unittest.TestCase):
 
     # ---- control operations ---------------------------------------------
 
+    @patch("hub.console_bridge.os.killpg",
+           side_effect=ProcessLookupError)
     @patch("hub.console_bridge.subprocess.Popen")
-    def test_pause_then_resume(self, popen):
-        proc = popen.return_value
-        proc.poll.return_value = None
-        proc.pid = 424242
-        j = self.bridge.start("audit", "local")
-        # derive poll, terminate poll, wait poll, final status poll
-        proc.poll.side_effect = [None, None, -15, -15]
+    def test_pause_then_resume(self, popen, _killpg):
+        procs = []
+        popen.side_effect = fake_popen_factory(procs)
+        j = self.bridge.start("audit", "local", clarify=False)
         paused = self.bridge.pause(j["id"])
         self.assertEqual(paused["status"], "paused")
-        proc.terminate.assert_called()
-        # dead worker through derive/launch, live again for status
-        proc.poll.side_effect = [-15, -15, -15, -15, None, None]
+        self.assertGreaterEqual(procs[0].terminate_calls, 1)
         resumed = self.bridge.resume(j["id"])
         self.assertTrue(resumed["worker_active"])
+        self.assertEqual(len(procs), 2)
 
+    @patch("hub.console_bridge.os.killpg",
+           side_effect=ProcessLookupError)
     @patch("hub.console_bridge.subprocess.Popen")
-    def test_cancel_sets_flag_and_terminates(self, popen):
-        proc = popen.return_value
-        proc.poll.return_value = None
-        proc.pid = 424243
-        j = self.bridge.start("audit", "local")
-        proc.poll.side_effect = [None, None, -15, -15, -15, -15]
+    def test_cancel_sets_flag_and_terminates(self, popen, _killpg):
+        procs = []
+        popen.side_effect = fake_popen_factory(procs)
+        j = self.bridge.start("audit", "local", clarify=False)
         cancelled = self.bridge.cancel(j["id"])
         self.assertEqual(cancelled["status"], "cancelled")
-        proc.terminate.assert_called()
+        self.assertGreaterEqual(procs[0].terminate_calls, 1)
         self.assertTrue((self.root / j["id"] / "cancel.flag").exists())
         again = self.bridge.cancel(j["id"])
         self.assertEqual(again["status"], "cancelled")
@@ -219,7 +285,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_cancel_terminal_job_conflicts(self, popen):
         popen.return_value.poll.return_value = 0
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         self._set_status(j["id"], "reported", report="done")
         with self.assertRaises(RuntimeError):
             self.bridge.cancel(j["id"])
@@ -227,7 +293,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_steer_records_instruction(self, popen):
         popen.return_value.poll.return_value = 1
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         out = self.bridge.steer(j["id"], "check the partitions next")
         self.assertFalse(out["steer_queued"])
         events = self.bridge.events(j["id"], after_seq=0)
@@ -249,7 +315,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_events_after_seq_paging(self, popen):
         popen.return_value.poll.return_value = 1
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         store = self.bridge._store
         if store is not None and hasattr(store, "add_event"):
             for kind, detail in (("diagnose", "ok"),
@@ -283,7 +349,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_artifacts_and_traversal_denial(self, popen):
         popen.return_value.poll.return_value = 1
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         report = self.bridge._workspace_dir(j["id"]) / "artifacts" \
             / "out.md"
         report.parent.mkdir(parents=True, exist_ok=True)
@@ -303,7 +369,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_workspace_file_save_read_and_confinement(self, popen):
         popen.return_value.poll.return_value = None
-        j = self.bridge.start("edit", "local")
+        j = self.bridge.start("edit", "local", clarify=False)
         saved = self.bridge.save_workspace_file(
             j["id"], "notes/operator.md", "operator note\n")
         self.assertEqual(saved["size"], len("operator note\n"))
@@ -375,7 +441,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_verify_empty_ledger_is_unknown(self, popen):
         popen.return_value.poll.return_value = 1
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         out = self.bridge.verify(j["id"])
         self.assertEqual(out["status"], "unknown")
         self.assertFalse(out["verified"])
@@ -386,7 +452,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_telemetry_unknown_gpu_and_cost(self, popen, _which):
         popen.return_value.poll.return_value = None
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         tele = self.bridge.telemetry(j["id"])
         self.assertFalse(tele["gpu"]["available"])
         self.assertIsNone(tele["gpu"]["util_pct"])
@@ -401,7 +467,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     @patch("hub.console_bridge.subprocess.Popen")
     def test_context_efficiency_from_job_telemetry(self, popen):
         popen.return_value.poll.return_value = 1
-        j = self.bridge.start("audit", "local")
+        j = self.bridge.start("audit", "local", clarify=False)
         store = self.bridge._store
         if store is not None and hasattr(store, "record_usage"):
             store.record_usage(
@@ -456,7 +522,7 @@ class ConsoleBridgeTests(unittest.TestCase):
             self.root,
             {"local": Profile("http://localhost:8080/v1", "mock")},
             self.tmp.name, store=store)
-        j = bridge.start("audit", "local")
+        j = bridge.start("audit", "local", clarify=False)
         jid = j["id"]
         store.jobs[jid].update({
             "status": "running", "model": "mock",
@@ -496,7 +562,7 @@ class ConsoleBridgeTests(unittest.TestCase):
     def test_approvals_roundtrip(self):
         with patch("hub.console_bridge.subprocess.Popen") as popen:
             popen.return_value.poll.return_value = 1
-            j = self.bridge.start("audit", "local")
+            j = self.bridge.start("audit", "local", clarify=False)
         store = self.bridge._store
         if store is not None and hasattr(store, "create_approval"):
             approval = store.create_approval(
@@ -529,7 +595,7 @@ class ConsoleBridgeTests(unittest.TestCase):
             self.tmp.name, store=False, autonomy_module=False)
         with patch("hub.console_bridge.subprocess.Popen") as popen:
             popen.return_value.poll.return_value = None
-            j = bridge.start("audit", "local")
+            j = bridge.start("audit", "local", clarify=False)
             self.assertTrue(j["worker_active"])
             self.assertEqual(j["status"], "queued")
             argv = popen.call_args.args[0]
@@ -585,10 +651,15 @@ class ConsoleBridgeTests(unittest.TestCase):
 
     def test_manual_terminal_confined(self):
         # manual_terminal runs a REAL sandboxed command through the
-        # executor, so only the job launch is mocked.
+        # executor, so only the job launch is mocked (sandbox
+        # probes delegate to the real Popen; a blanket mock would
+        # poison the executor's probe cache and misroute the
+        # command into the QEMU guest).
+        procs = []
         with patch("hub.console_bridge.subprocess.Popen") as popen:
-            popen.return_value.poll.return_value = 0
-            j = self.bridge.start("audit", "local")
+            popen.side_effect = fake_popen_factory(procs)
+            j = self.bridge.start("audit", "local", clarify=False)
+            procs[0]._rc = 0  # worker exited; terminal is operator-run
         out = self.bridge.manual_terminal(j["id"], "echo hello-manual")
         self.assertEqual(out["actor"], "operator")
         self.assertEqual(out["exit_code"], 0)

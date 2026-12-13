@@ -55,10 +55,11 @@ class FakeBridge:
         return [{"id": JOB_ID, "status": "queued", "goal": "audit"}]
 
     def start(self, goal, profile, acceptance_criteria=None,
-              project=None, budget_preset=None, budgets=None):
+              project=None, budget_preset=None, budgets=None,
+              clarify=True):
         self.calls.append(("start", goal, profile,
                            acceptance_criteria, project,
-                           budget_preset, budgets))
+                           budget_preset, budgets, clarify))
         if not isinstance(goal, str) or not goal.strip():
             raise ValueError("Goal must contain 1-12000 characters")
         if profile != "local":
@@ -161,6 +162,44 @@ class FakeBridge:
         if not message:
             raise ValueError("Steer message must contain 1-4000 characters")
         return {"id": jid, "status": "running", "steer_queued": True}
+
+    def chat(self, jid, message):
+        self.calls.append(("chat", jid, message))
+        if not message:
+            raise ValueError("Chat message must contain 1-4000 characters")
+        return {"ok": True, "answer": "Per the record [E1].",
+                "citations": [{"tag": "E1", "kind": "job",
+                               "ref": jid, "label": "job"}],
+                "fallback": False, "proposal": None}
+
+    def chat_history(self, jid):
+        self.calls.append(("chat_history", jid))
+        return {"entries": [], "pending_proposals": [],
+                "clarification": None, "interrupt": None}
+
+    def confirm_steer(self, jid, proposal_id, interrupt=False):
+        self.calls.append(("confirm_steer", jid, proposal_id, interrupt))
+        if not proposal_id:
+            raise ValueError("proposal_id is required")
+        return {"id": jid, "status": "running",
+                "steer_applied": "interrupt" if interrupt
+                else "next_step_boundary",
+                "proposal_id": proposal_id}
+
+    def dismiss_steer(self, jid, proposal_id):
+        self.calls.append(("dismiss_steer", jid, proposal_id))
+        if not proposal_id:
+            raise ValueError("proposal_id is required")
+        return {"id": jid, "status": "running"}
+
+    def interrupt(self, jid, redirect=None):
+        self.calls.append(("interrupt", jid, redirect))
+        return {"id": jid, "status": "paused",
+                "interrupt": {"settled_at": 1.0, "phase": "test"}}
+
+    def answer_clarification(self, jid, answers=None, skip=False):
+        self.calls.append(("answer_clarification", jid, answers, skip))
+        return {"id": jid, "status": "queued", "worker_active": True}
 
     def approvals(self, job_id=None):
         self.calls.append(("approvals", job_id))
@@ -325,6 +364,14 @@ class EngineeringWebTest(unittest.TestCase):
         call = [c for c in self.fake.calls if c[0] == "start"][0]
         self.assertEqual(call[5], "deep")
         self.assertEqual(call[6], {"max_calls": 90})
+        # Clarification defaults on; an explicit false opts out.
+        self.assertIs(call[7], True)
+        status, _ = self._post_json("/api/engineering/jobs", {
+            "goal": "fix the tests", "profile": "local",
+            "clarify": False})
+        self.assertEqual(status, 200)
+        call = [c for c in self.fake.calls if c[0] == "start"][-1]
+        self.assertIs(call[7], False)
         status, _ = self._post_json("/api/engineering/jobs", {
             "goal": "fix the tests", "profile": "local",
             "budget_preset": "unlimited"})
@@ -430,6 +477,64 @@ class EngineeringWebTest(unittest.TestCase):
         status, _ = self._post_json(
             "/api/engineering/jobs/%s/steer" % JOB_ID, {})
         self.assertEqual(status, 400)
+
+    def test_chat_routes(self):
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/chat" % JOB_ID,
+            {"message": "what failed?"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["citations"])
+        status, _ = self._post_json(
+            "/api/engineering/jobs/%s/chat" % JOB_ID, {})
+        self.assertEqual(status, 400)
+        status, body = self._get_json(
+            "/api/engineering/jobs/%s/chat" % JOB_ID)
+        self.assertEqual(status, 200)
+        self.assertIn("entries", body)
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/chat/confirm-steer" % JOB_ID,
+            {"proposal_id": "p1", "interrupt": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["steer_applied"], "interrupt")
+        status, _ = self._post_json(
+            "/api/engineering/jobs/%s/chat/confirm-steer" % JOB_ID, {})
+        self.assertEqual(status, 400)
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/chat/dismiss-steer" % JOB_ID,
+            {"proposal_id": "p1"})
+        self.assertEqual(status, 200)
+
+    def test_interrupt_and_clarify_routes(self):
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/interrupt" % JOB_ID,
+            {"redirect": "try the other approach"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "paused")
+        self.assertIn(("interrupt", JOB_ID, "try the other approach"),
+                      self.fake.calls)
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/clarify" % JOB_ID,
+            {"answers": {"q1": "runtime.py"}})
+        self.assertEqual(status, 200)
+        self.assertIn(("answer_clarification", JOB_ID,
+                       {"q1": "runtime.py"}, False), self.fake.calls)
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/clarify" % JOB_ID,
+            {"skip": True})
+        self.assertEqual(status, 200)
+        self.assertIn(("answer_clarification", JOB_ID, None, True),
+                      self.fake.calls)
+
+    def test_chat_cross_origin_denied(self):
+        status, _ = self._post_json(
+            "/api/engineering/jobs/%s/chat" % JOB_ID,
+            {"message": "what failed?"},
+            headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        status, _ = self._post_json(
+            "/api/engineering/jobs/%s/interrupt" % JOB_ID, {},
+            headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
 
     def test_approvals_and_decision(self):
         status, body = self._get_json(
@@ -674,6 +779,16 @@ class ConsoleUiStaticTest(unittest.TestCase):
                        "/api/engineering", "/jobs/", "/events?after=",
                        "/approvals", "/artifacts/", "/verify",
                        "/telemetry", "/file?path=", "acceptance_criteria"):
+            self.assertIn(marker, self.html, marker)
+
+    def test_conversational_layer_markers(self):
+        for marker in ("Jobs queue", "Talk to this job", "engChat",
+                       "engChatSend", "engInterrupt", "engClarify",
+                       "Queue mission", "/chat", "/interrupt",
+                       "/clarify", "confirm-steer", "dismiss-steer",
+                       "engChatQuick", "engRenderProposals",
+                       "engRenderClarify", "Just proceed",
+                       "Interrupt & apply"):
             self.assertIn(marker, self.html, marker)
 
     def test_untrusted_text_rendering(self):
