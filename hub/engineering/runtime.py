@@ -101,7 +101,20 @@ def _is_context_overflow(error_text):
         ("length", "exceed", "too long", "overflow", "window", "limit"))
 
 
+_VOLATILE_RESULT_KEYS = {"duration_s", "latency_s", "ttft_s",
+                         "prompt_ms", "tokens_per_sec",
+                         "prompt_per_second", "started_at",
+                         "finished_at", "timestamp", "elapsed_s"}
+
+
 def _result_hash(result):
+    """Hash of a tool result for loop detection. Volatile
+    timing fields are excluded: an identical call producing
+    identical output in 0.41s vs 0.43s is the same spin, and
+    hashing the duration would hide the loop forever."""
+    if isinstance(result, dict):
+        result = {k: v for k, v in result.items()
+                  if k not in _VOLATILE_RESULT_KEYS}
     raw = json.dumps(result, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -545,6 +558,118 @@ class Runtime:
                 "provider": result.get("provider", ""),
                 "model": result.get("model", ""),
                 "advisory_only": True, "verified": False}
+
+    def delegate_to_worker(self, job_id, task_id, objective,
+                           backend_name="mya-agent", max_calls=12):
+        """Delegate a bounded sub-task to a worker backend.
+
+        The worker (e.g. the hosted Mya agent) executes under
+        console policy, budgets, and receipts; its summary is a
+        claim recorded as an event — completion still requires
+        the deterministic verifier. Usage flows through
+        _call_provider so mission budget accounting stays exact.
+        """
+        from . import worker_backends as _workers
+        job = self.store.get_job(job_id)
+        if job is None:
+            return {"ok": False, "error": "job not found"}
+        backend = _workers.get_backend(backend_name)
+        if backend is None:
+            return {"ok": False,
+                    "error": "unknown worker backend: %s" % backend_name}
+        dimension = self._budget_dimension(job)
+        if dimension:
+            return {"ok": False, "error": "budget_exhausted",
+                    "dimension": dimension}
+        config = job["config"] or {}
+        profile = _policy.CapabilityProfile.from_dict(
+            config.get("profile") or {})
+        disclosure = config.get("disclosure_policy") or "local_only"
+        budgets = config.get("budgets") or {}
+        remaining = max(0, int(budgets.get("max_calls") or 0)
+                        - int(job.get("calls") or 0))
+        slice_calls = max(1, min(int(max_calls or 12), remaining or 1))
+        workspace = job["workspace"]
+        runtime = self
+
+        class _RouterAdapter:
+            def complete(self, messages=None, tools=None, kind="chat",
+                         role="worker", disclosure_policy="local_only",
+                         allow_escalation=False):
+                request = {"messages": messages or [],
+                           "max_tokens": 1024, "temperature": 0.3,
+                           "kind": kind, "role": role,
+                           "tools": tools}
+                result = runtime._call_provider(
+                    request, job_id, profile, disclosure,
+                    task_id=task_id)
+                usage = result.get("usage") or {}
+                return {
+                    "content": (result.get("message") or {}).get(
+                        "content") or "",
+                    "prompt_tokens": usage.get("prompt_tokens") or 0,
+                    "completion_tokens":
+                        usage.get("completion_tokens") or 0}
+
+        action_counter = [0]
+
+        def on_action(action):
+            action_counter[0] += 1
+            idem = "%s:%s:worker:%d" % (job_id, task_id,
+                                        action_counter[0])
+            try:
+                _receipts.issue_receipt(
+                    self.store, self.data_dir, job_id, idem,
+                    tool="worker:%s" % action.get("tool"),
+                    task_id=task_id, step=action_counter[0],
+                    provider=backend_name, model=backend_name,
+                    policy_decision={
+                        "category": "execute_workspace",
+                        "allowed": not action.get("denied"),
+                        "reason": "worker backend action under "
+                                  "console policy"},
+                    exit_status="ok" if action.get("ok") else "error",
+                    artifact_hashes=[],
+                    detail=str(action.get("argv")
+                               or action.get("args") or "")[:300])
+            except Exception:
+                self.store.add_event(job_id, "receipt_failed",
+                                     "worker:%s" % action.get("tool"),
+                                     task_id=task_id)
+            self.store.add_event(
+                job_id, "worker_action",
+                "%s %s" % (action.get("tool"),
+                           "ok" if action.get("ok") else "failed"),
+                task_id=task_id,
+                data={"tool": action.get("tool"),
+                      "ok": bool(action.get("ok"))})
+
+        spec = {"objective": objective, "workspace": workspace,
+                "profile": profile,
+                "budget_slice": {"max_calls": slice_calls},
+                "router": _RouterAdapter(),
+                "disclosure_policy": disclosure,
+                "on_action": on_action}
+        self.store.add_event(
+            job_id, "worker_delegation_started", objective[:300],
+            task_id=task_id,
+            data={"backend": backend_name, "max_calls": slice_calls})
+        result = backend.delegate(spec)
+        self.store.update_job(
+            job_id,
+            calls=int(job.get("calls") or 0) + result.usage["calls"])
+        self.store.add_event(
+            job_id, "worker_delegation", result.summary[:500],
+            task_id=task_id,
+            data={"backend": backend_name, "status": result.status,
+                  "calls": result.usage["calls"],
+                  "advisory_only": True})
+        out = result.to_dict()
+        out["ok"] = result.status == "completed_claim"
+        out["verified"] = False
+        out["note"] = ("worker output is a claim; run verify_task "
+                       "against the acceptance criteria")
+        return out
 
     def cancel(self, job_id):
         job = self.store.get_job(job_id)
@@ -1577,10 +1702,15 @@ class Runtime:
                     profile=profile,
                     cancel_check=lambda: (self.store.get_job(job_id) or {}).get("status") == "cancelling",
                     approval_consumed=bool(approval_consumed),
-                    delegate=lambda a: self.delegate(
-                        job_id, a.get("goal") or "",
-                        max_calls=a.get("max_calls"),
-                        criteria=a.get("criteria") or []),
+                    delegate=lambda a: (
+                        self.delegate_to_worker(
+                            job_id, task["id"], a.get("goal") or "",
+                            backend_name=a.get("backend") or "mya-agent",
+                            max_calls=a.get("max_calls") or 12)
+                        if a.get("backend") else self.delegate(
+                            job_id, a.get("goal") or "",
+                            max_calls=a.get("max_calls"),
+                            criteria=a.get("criteria") or [])),
                     verify=lambda a: _verifier.verify_criteria(
                         self.store, job_id, workspace,
                         a.get("criteria") or task["criteria"],

@@ -228,8 +228,9 @@ _register(ToolSpec("verify_task", "Run independent acceptance verification.",
                    {"criteria": {"type": "array"}}, [], _verify_task,
                    "read", True))
 _register(ToolSpec("delegate_task",
-                   "Delegate a bounded sub-task to a child job (depth/budget/capability capped).",
+                   "Delegate a bounded sub-task to a child job (depth/budget/capability capped), or to a worker backend such as the hosted Mya agent (backend='mya-agent'; runs under console policy/budgets/receipts; output is a claim until verified).",
                    {"goal": _STR, "max_calls": _INT,
+                    "backend": _STR,
                     "criteria": {"type": "array"}}, ["goal"],
                    _delegate_task, "execute_workspace", False))
 _register(ToolSpec("tool_discovery", "List the available tools.",
