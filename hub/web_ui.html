@@ -402,6 +402,50 @@ button.chan .label{color:var(--dim)}
 .eng-editor-wrap pre code{color:var(--ink);display:block;will-change:transform}
 .eng-editor-wrap textarea{position:absolute;inset:0;width:100%;height:100%;padding:8px;background:transparent;color:transparent;caret-color:var(--phos);font-family:var(--mono);font-size:12px;line-height:1.5;white-space:pre;resize:none;border:none}
 .eng-editor-wrap textarea::selection{background:rgba(23,207,255,.25)}
+.eng-fb-crumbs{display:flex;flex-wrap:wrap;gap:2px;align-items:center;font-size:11px;margin:4px 0}
+.eng-fb-crumbs button{padding:2px 6px;font-size:11px;text-transform:none;letter-spacing:0}
+.eng-fb-crumbs .sep{color:var(--faint)}
+.eng-fb-list{display:flex;flex-direction:column;gap:2px;max-height:320px;overflow-y:auto;border:1px solid var(--line);padding:4px;background:var(--panel-2)}
+.eng-fb-list:focus{outline:1px solid var(--phos-dim)}
+.eng-fb-row{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:11.5px;padding:4px 6px;cursor:pointer;border:1px solid transparent;white-space:nowrap}
+.eng-fb-row .nm{overflow:hidden;text-overflow:ellipsis}
+.eng-fb-row .meta{color:var(--dim);font-size:10.5px;flex:none}
+.eng-fb-row:hover{border-color:var(--line-bright)}
+.eng-fb-row.sel{border-color:var(--phos-dim);background:var(--panel-3);color:var(--phos)}
+.eng-fb-row .tag{color:var(--amber);font-size:10px}
+.eng-fb-panel{margin-top:6px;border:1px solid var(--line);padding:6px;background:var(--panel-2)}
+.eng-fb-panel .ops{display:flex;flex-wrap:wrap;gap:4px}
+.eng-fb-panel .ops button{font-size:11px;padding:4px 8px}
+.eng-fb-panel .ops button.danger{color:var(--red);border-color:var(--red)}
+.eng-fb-form{margin-top:6px;display:flex;flex-direction:column;gap:6px;font-size:11.5px}
+.eng-fb-form input{width:100%}
+.eng-fb-form .row{display:flex;gap:4px;flex-wrap:wrap}
+.eng-fb-form .row button{font-size:11px;padding:4px 8px}
+.eng-fb-form .row button.danger{color:var(--red);border-color:var(--red)}
+.eng-fb-note{font-size:11px;color:var(--dim);margin-top:4px}
+.eng-view-toggle{display:flex;gap:4px;margin:6px 0}
+.eng-view-toggle button[aria-pressed="true"]{color:var(--phos);border-color:var(--phos-dim)}
+.eng-md{border:1px solid var(--line-bright);background:#0c0f12;padding:12px 16px;max-height:420px;overflow-y:auto;font-size:13px;line-height:1.55;color:var(--ink)}
+.eng-md h1,.eng-md h2,.eng-md h3,.eng-md h4,.eng-md h5,.eng-md h6{color:var(--ink-bright);margin:.7em 0 .4em;line-height:1.3}
+.eng-md h1{font-size:20px;border-bottom:1px solid var(--line);padding-bottom:.3em}
+.eng-md h2{font-size:16px;border-bottom:1px solid var(--line);padding-bottom:.25em}
+.eng-md h3{font-size:14px}
+.eng-md p{margin:.5em 0}
+.eng-md a{color:var(--phos)}
+.eng-md code{font-family:var(--mono);font-size:12px;background:var(--panel-3);padding:1px 5px}
+.eng-md pre{background:#05070a;border:1px solid var(--line);padding:8px;overflow-x:auto}
+.eng-md pre code{background:transparent;padding:0}
+.eng-md table{border-collapse:collapse;margin:.6em 0;font-size:12px}
+.eng-md th,.eng-md td{border:1px solid var(--line-bright);padding:4px 8px}
+.eng-md th{background:var(--panel-3);color:var(--ink-bright)}
+.eng-md blockquote{border-left:3px solid var(--phos-dim);margin:.6em 0;padding:2px 10px;color:var(--dim)}
+.eng-md img{max-width:100%}
+.eng-md hr{border:none;border-top:1px solid var(--line);margin:1em 0}
+.eng-md ul,.eng-md ol{margin:.4em 0;padding-left:22px}
+.eng-imgview{border:1px solid var(--line-bright);background:#0c0f12;padding:10px;text-align:center}
+.eng-imgview img{max-width:100%;max-height:420px}
+.eng-preview{width:100%;height:340px;border:1px solid var(--line-bright);background:#fff}
+.eng-binview{border:1px solid var(--line-bright);background:#0c0f12;padding:12px;font-size:12px}
 .eng-hl-kw{color:var(--phos)}
 .eng-hl-str{color:var(--amber)}
 .eng-hl-com{color:var(--faint)}
@@ -964,17 +1008,13 @@ button.chan .label{color:var(--dim)}
       <label class="small" for="engProfile">Project / operator profile</label>
       <select id="engProfile" style="width:100%" onchange="engProfileChange()"></select>
       <div class="small" id="engProjectLine">—</div>
-      <pre class="eng-tree-static" aria-label="Workspace tree">ceti-node/
-  AGENTS.md
-  SECURITY.md
-  hub/
-  autonomy/
-  tests/
-  artifacts/</pre>
       <div class="eng-sec"><span>Jobs queue</span><button type="button" id="engRefreshJobs" onclick="engRefreshJobs()">Refresh</button></div>
       <div class="eng-list" id="engJobs"><span class="small">No jobs loaded.</span></div>
-      <div class="eng-sec"><span>Workspace files</span></div>
-      <div class="eng-list" id="engFiles"><span class="small">Load a mission to list its files.</span></div>
+      <div class="eng-sec"><span>Workspace files</span><button type="button" id="engFbRefresh" onclick="engFbRefresh()">Refresh</button></div>
+      <div class="eng-fb-crumbs" id="engFbCrumbs"><span class="small">Load a mission to browse its workspace.</span></div>
+      <div class="eng-fb-list" id="engFbList" role="listbox" tabindex="0" aria-label="Workspace files"></div>
+      <div class="eng-fb-panel" id="engFbPanel"></div>
+      <input type="file" id="engFbUploadInput" hidden aria-label="Upload a file into the workspace">
       <div class="eng-sec"><span>Agent skills</span></div>
       <div class="eng-list" id="engSkills"><span class="small">—</span></div>
       <div class="eng-sec"><span>Checkpoints</span></div>
@@ -1048,14 +1088,19 @@ button.chan .label{color:var(--dim)}
       </div>
       <div class="eng-sec"><span>Task graph / progress</span><span class="val" id="engTaskProgress">—</span></div>
       <div class="eng-list" id="engTasks"><span class="small">No tasks recorded.</span></div>
-      <div class="eng-sec"><span>Code editor</span><span class="val" id="engEditorName">untitled</span></div>
-      <div class="eng-editor-wrap">
+      <div class="eng-sec"><span>File</span><span class="val" id="engEditorName">untitled</span></div>
+      <div class="eng-view-toggle" id="engViewToggle" hidden></div>
+      <div class="eng-editor-wrap" id="engEditorWrap">
         <pre aria-hidden="true"><code id="engCodeView"></code></pre>
         <textarea id="engEditor" spellcheck="false" aria-label="Code editor" oninput="engHighlight()" onscroll="engEditorScroll()"></textarea>
       </div>
+      <div class="eng-md" id="engMdView" hidden></div>
+      <div class="eng-imgview" id="engImgView" hidden></div>
+      <iframe class="eng-preview" id="engHtmlPreview" sandbox="allow-scripts" hidden title="HTML preview (sandboxed)"></iframe>
+      <div class="eng-binview" id="engBinView" hidden></div>
       <div class="eng-controls">
         <button type="button" id="engSaveFile" onclick="engSaveFile()">Save editor file</button>
-        <span class="small">Operator edits are confined to the job workspace and checkpointed.</span>
+        <span class="small" id="engFileNote">Operator edits are confined to the job workspace and checkpointed.</span>
       </div>
       <div class="eng-sec"><span>File diffs</span></div>
       <pre class="eng-diff" id="engDiff">No diffs recorded.</pre>
@@ -5022,6 +5067,10 @@ var engProfiles=[], engJob=null, engEvents=[], engArtifactsData=[];
 var engTele=null, engVerifyData=null, engSystem=null, engInited=false;
 var engPollCount=0, engPollErrors=0;
 var engBudgetPresets={}, engProvidersData=[], engConvoSeq=0;
+var engFbJob='', engFbDir='', engFbParent=null, engFbEntries=[], engFbSel='';
+var engFbPendingUpload=null, engFbInited=false;
+var engView={path:'', kind:'', mode:'', editable:false};
+var engFileData=null;
 const ENG_TERMINAL=['reported','completed','done','failed','cancelled','canceled','budget_exhausted','error','verified_complete'];
 
 async function engApi(path, body){
@@ -5055,6 +5104,7 @@ function engEl(tag, cls, text){
 function engInit(){
   if(engInited){ engRefreshJobs(); if(engJobId) engWatch(engJob); return; }
   engInited=true;
+  engFbInit();
   engLoadProfiles();
   engRefreshJobs();
   engLoadTelemetry();
@@ -5591,17 +5641,10 @@ function engRenderJob(job){
     row.appendChild(engEl('b','',engTime(c.created_at)));
     cps.appendChild(row);
   });
-  // Files
-  const files=$('engFiles');
-  files.textContent='';
-  const fileList=job.workspace_files||[];
-  if(!fileList.length) files.appendChild(engEl('span','small','No workspace files yet.'));
-  fileList.forEach(function(f){
-    const b=engEl('button','eng-file-btn',f);
-    b.type='button';
-    b.addEventListener('click', function(){ engOpenFile(f); });
-    files.appendChild(b);
-  });
+  // Workspace file browser: bind to this job once. Polling
+  // must not rebuild the browser — selection and inline forms
+  // live there; it refreshes on job change and after file ops.
+  if(engFbJob!==engJobId){ engFbJob=engJobId; engFbSel=''; engFbLoad(''); }
   engRenderEvents(job);
   engRenderTelemetry();
   engRenderRegula();
@@ -5877,33 +5920,398 @@ async function engOpenArtifact(a){
       '/artifacts/' + encodeURIComponent(a.id), {credentials:'same-origin'});
     if(!r.ok) throw new Error('Artifact fetch failed (' + r.status + ')');
     const text=await r.text();
+    engView={path:'', kind:'artifact', mode:'edit', editable:false};
+    engFileData=null;
+    engShowPane('engEditorWrap');
     $('engEditor').value=text;
     engSet('engEditorName', a.name||a.id);
+    $('engSaveFile').disabled=true;
+    engSet('engFileNote', 'Artifact preview — read-only here; use Download in the Artifacts pane.');
     engHighlight();
     if(/\.(diff|patch)$/i.test(a.name||'')) engSet('engDiff', engStripAnsi(text));
   }catch(e){ engSet('engState', e.message); }
 }
+function engShowPane(id){
+  ['engEditorWrap','engMdView','engImgView','engHtmlPreview','engBinView'].forEach(function(p){
+    $(p).hidden = p!==id;
+  });
+  if(id!=='engHtmlPreview') $('engHtmlPreview').removeAttribute('src');
+}
+function engClearView(){
+  engView={path:'', kind:'', mode:'', editable:false};
+  engFileData=null;
+  engShowPane('engEditorWrap');
+  $('engEditor').value='';
+  engSet('engEditorName', 'untitled');
+  $('engSaveFile').disabled=true;
+  $('engViewToggle').hidden=true;
+  engSet('engFileNote', 'Operator edits are confined to the job workspace and checkpointed.');
+  engHighlight();
+}
+function engFbRawUrl(path, download){
+  return '/api/engineering/jobs/' + encodeURIComponent(engJobId) +
+    '/files/raw?path=' + encodeURIComponent(path) + (download ? '&download=1' : '');
+}
+function engViewToggleBuild(modes, current, onPick){
+  const box=$('engViewToggle');
+  box.textContent='';
+  box.hidden=false;
+  modes.forEach(function(m){
+    const b=engEl('button','',m[1]);
+    b.type='button';
+    b.setAttribute('aria-pressed', m[0]===current ? 'true' : 'false');
+    b.addEventListener('click', function(){ onPick(m[0]); });
+    box.appendChild(b);
+  });
+}
+function engShowEditor(){
+  engShowPane('engEditorWrap');
+  $('engEditor').value=engFileData.content||'';
+  engHighlight();
+}
+function engShowFile(j){
+  engFileData=j;
+  engView={path:j.path, kind:j.kind, mode:'', editable:!!j.editable};
+  engSet('engEditorName', j.path);
+  $('engSaveFile').disabled=!j.editable;
+  const toggle=$('engViewToggle');
+  toggle.textContent=''; toggle.hidden=true;
+  if(j.kind==='image'){
+    engShowPane('engImgView');
+    const pane=$('engImgView');
+    pane.textContent='';
+    const img=document.createElement('img');
+    img.alt=j.path;
+    img.src=engFbRawUrl(j.path, false);
+    const meta=engEl('div','small', j.path + ' · ' + fmtBytes(j.size) + ' · ' + (j.content_type||'image'));
+    img.addEventListener('load', function(){
+      meta.textContent=j.path + ' · ' + fmtBytes(j.size) + ' · ' + (j.content_type||'image') +
+        ' · ' + img.naturalWidth + '×' + img.naturalHeight;
+    });
+    const dl=engEl('button','','Download'); dl.type='button';
+    dl.addEventListener('click', function(){ engFbDownload(j.path); });
+    pane.append(img, meta, dl);
+    engSet('engFileNote', 'Image view — served confined from the workspace.');
+    return;
+  }
+  if(j.kind==='binary'){
+    engShowPane('engBinView');
+    const pane=$('engBinView');
+    pane.textContent='';
+    pane.appendChild(engEl('div','', 'Binary file (' + fmtBytes(j.size) + ') — not shown in the editor.'));
+    const dl=engEl('button','','Download'); dl.type='button';
+    dl.addEventListener('click', function(){ engFbDownload(j.path); });
+    pane.appendChild(dl);
+    engSet('engFileNote', 'Binary files are download-only in the console.');
+    return;
+  }
+  if(j.kind==='markdown'){
+    const show=function(mode){
+      engView.mode=mode;
+      engViewToggleBuild([['rendered','Rendered'],['edit','Edit']], mode, show);
+      if(mode==='rendered'){
+        engShowPane('engMdView');
+        const engMdView=$('engMdView');
+        // Server-rendered, allowlist-sanitized HTML (raw HTML in
+        // the source renders inert). This is the one console
+        // surface fed by innerHTML.
+        engMdView.innerHTML = j.markdown_html || '';
+        engSet('engFileNote', 'Rendered markdown — Edit switches to the editor.');
+      }else{
+        engShowEditor();
+        engSet('engFileNote', j.truncated ? 'Truncated view — saving disabled to protect the rest of the file.' : 'Editing markdown source.');
+      }
+    };
+    show('rendered');
+    return;
+  }
+  if(j.kind==='html'){
+    const show=function(mode){
+      engView.mode=mode;
+      engViewToggleBuild([['edit','Edit'],['preview','Preview']], mode, show);
+      if(mode==='preview'){
+        engShowPane('engHtmlPreview');
+        $('engHtmlPreview').src=engFbRawUrl(j.path, false) + '&t=' + Date.now();
+        engSet('engFileNote', 'Sandboxed preview — scripts run in an opaque origin, never the console origin.');
+      }else{
+        engShowEditor();
+        engSet('engFileNote', j.truncated ? 'Truncated view — saving disabled to protect the rest of the file.' : 'Editing HTML — Preview renders it sandboxed.');
+      }
+    };
+    show('edit');
+    return;
+  }
+  engView.mode='edit';
+  engShowEditor();
+  engSet('engFileNote', j.truncated
+    ? 'Truncated view — first 256 KiB of ' + fmtBytes(j.size) + '. Saving disabled to protect the rest of the file.'
+    : 'Operator edits are confined to the job workspace and checkpointed.');
+}
 async function engOpenFile(path){
-  const match=engArtifactsData.find(function(a){ return a.path===path; });
-  if(match){ engOpenArtifact(match); return; }
   if(!engJobId){ engSet('engEditorName', path + ' (load a mission first)'); return; }
   try{
     const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file?path=' + encodeURIComponent(path));
-    $('engEditor').value=j.content||'';
-    engSet('engEditorName', j.path||path);
-    engHighlight();
+    engShowFile(j);
   }catch(e){ engSet('engEditorName', path + ' (' + e.message + ')'); }
 }
 async function engSaveFile(){
   await engAct(async function() {
     if(!engJobId) throw new Error('Load a job first');
-    const name=($('engEditorName').textContent||'').trim();
-    const path=name.replace(/ \(.*\)$/, '');
-    if(!path || path==='untitled') throw new Error('Open a workspace file first');
-    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file', {path:path, content:$('engEditor').value});
-    engSet('engEditorName', out.path + ' · saved ' + fmtBytes(out.size));
+    if(!engView.path || !engView.editable) throw new Error('This view is not editable');
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file', {path:engView.path, content:$('engEditor').value});
     await engLoadArtifacts();
-    await engPollOnce(engGen);
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file?path=' + encodeURIComponent(out.path));
+    engShowFile(j);
+    engSet('engEditorName', out.path + ' · saved ' + fmtBytes(out.size));
+    engFbRefresh();
+  });
+}
+
+// ---------- workspace file browser ----------
+// Highlight-and-panel: click selects an entry, the options
+// panel below the list carries every action. No per-row
+// buttons. All operations go through the confined bridge
+// routes; the browser never widens AI tool permissions.
+function engFbNote(msg){ const n=$('engFbNote'); if(n) n.textContent=msg||''; }
+function engFbSelEntry(){
+  return engFbEntries.find(function(e){ return e.path===engFbSel; }) || null;
+}
+function engFbParentOf(path){
+  const i=path.lastIndexOf('/');
+  return i<0 ? '' : path.slice(0, i);
+}
+function engFbJoin(dir, name){ return dir ? dir + '/' + name : name; }
+async function engFbLoad(dir){
+  if(!engJobId) return;
+  try{
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/files?path=' + encodeURIComponent(dir||''));
+    engFbDir=j.path||''; engFbParent=j.parent; engFbEntries=j.entries||[];
+    if(!engFbEntries.some(function(e){ return e.path===engFbSel; }))
+      engFbSel=engFbEntries.length ? engFbEntries[0].path : '';
+    engFbRenderCrumbs(); engFbRenderList(); engFbRenderPanel();
+    if(j.truncated) engFbNote('Listing truncated at 1000 entries.');
+  }catch(e){ engFbNote(e.message); }
+}
+function engFbRefresh(){ engFbLoad(engFbDir); }
+function engFbRenderCrumbs(){
+  const box=$('engFbCrumbs');
+  box.textContent='';
+  const root=engEl('button','','workspace'); root.type='button';
+  root.addEventListener('click', function(){ engFbLoad(''); });
+  box.appendChild(root);
+  if(!engFbDir) return;
+  let acc='';
+  engFbDir.split('/').forEach(function(seg){
+    acc=acc ? acc + '/' + seg : seg;
+    const target=acc;
+    box.appendChild(engEl('span','sep','/'));
+    const b=engEl('button','',seg); b.type='button';
+    b.addEventListener('click', function(){ engFbLoad(target); });
+    box.appendChild(b);
+  });
+}
+function engFbRenderList(){
+  const list=$('engFbList');
+  list.textContent='';
+  if(!engFbEntries.length){
+    list.appendChild(engEl('span','small','Empty folder.'));
+    return;
+  }
+  engFbEntries.forEach(function(e){
+    const row=engEl('div','eng-fb-row' + (e.path===engFbSel ? ' sel' : ''));
+    row.setAttribute('role','option');
+    row.setAttribute('aria-selected', e.path===engFbSel ? 'true' : 'false');
+    const label=e.kind==='dir' ? e.name + '/' : e.name;
+    const nm=engEl('span','nm',label);
+    row.appendChild(nm);
+    if(e.kind==='symlink') row.appendChild(engEl('span','tag','symlink'));
+    else if(e.kind==='file') row.appendChild(engEl('span','meta',fmtBytes(e.size)));
+    else if(e.kind==='other') row.appendChild(engEl('span','tag','special'));
+    row.addEventListener('click', function(){
+      engFbSel=e.path; engFbRenderList(); engFbRenderPanel();
+    });
+    row.addEventListener('dblclick', function(){ engFbSel=e.path; engFbOpenSel(); });
+    list.appendChild(row);
+  });
+}
+function engFbBtn(id, label, fn, danger){
+  const b=engEl('button', danger ? 'danger' : '', label);
+  b.type='button'; b.id=id;
+  b.addEventListener('click', fn);
+  return b;
+}
+function engFbRenderPanel(){
+  const panel=$('engFbPanel');
+  panel.textContent='';
+  const e=engFbSelEntry();
+  const ops=engEl('div','ops');
+  const open=engFbBtn('engFbOpen', e && e.kind==='dir' ? 'Open folder' : 'Open', engFbOpenSel);
+  open.disabled=!e || e.kind==='symlink' || e.kind==='other';
+  const rename=engFbBtn('engFbRename', 'Rename', function(){ engFbForm('rename'); });
+  rename.disabled=!e;
+  const del=engFbBtn('engFbDelete', 'Delete', function(){ engFbForm('delete'); }, true);
+  del.disabled=!e;
+  const nf=engFbBtn('engFbNewFile', 'New file', function(){ engFbForm('newfile'); });
+  const nd=engFbBtn('engFbNewFolder', 'New folder', function(){ engFbForm('newfolder'); });
+  const up=engFbBtn('engFbUpload', 'Upload', function(){ $('engFbUploadInput').click(); });
+  const dl=engFbBtn('engFbDownload', 'Download', function(){ if(e) engFbDownload(e.path); });
+  dl.disabled=!e || e.kind!=='file';
+  ops.append(open, rename, del, nf, nd, up, dl);
+  panel.appendChild(ops);
+  const form=engEl('div','eng-fb-form'); form.id='engFbForm';
+  panel.appendChild(form);
+  const note=engEl('div','eng-fb-note'); note.id='engFbNote';
+  if(e && e.kind==='symlink')
+    note.textContent='Symlink — opening is refused by confinement; rename/delete act on the link itself.';
+  panel.appendChild(note);
+}
+function engFbForm(kind){
+  const form=$('engFbForm');
+  if(!form) return;
+  form.textContent='';
+  const e=engFbSelEntry();
+  const row=engEl('div','row');
+  const cancel=engFbBtn('engFbCancel', 'Cancel', function(){ form.textContent=''; });
+  if(kind==='rename' && e){
+    const input=document.createElement('input');
+    input.id='engFbRenameInput'; input.value=e.path;
+    input.setAttribute('aria-label','New path');
+    form.appendChild(engEl('span','','Rename / move to (workspace path):'));
+    form.appendChild(input);
+    row.append(engFbBtn('engFbRenameGo', 'Rename', engFbDoRename), cancel);
+  }else if(kind==='delete' && e){
+    form.appendChild(engEl('span','',
+      'Delete permanently: ' + e.path + '?' +
+      (e.kind==='dir' ? ' Folders delete recursively.' : '')));
+    row.append(engFbBtn('engFbDeleteGo', 'Delete', engFbDoDelete, true), cancel);
+  }else if(kind==='newfile' || kind==='newfolder'){
+    const input=document.createElement('input');
+    input.id='engFbCreateInput';
+    input.placeholder=kind==='newfile' ? 'file name (e.g. notes.md)' : 'folder name';
+    input.setAttribute('aria-label', kind==='newfile' ? 'New file name' : 'New folder name');
+    form.appendChild(engEl('span','',
+      (kind==='newfile' ? 'New file in ' : 'New folder in ') +
+      (engFbDir ? engFbDir + '/' : 'workspace root') + ':'));
+    form.appendChild(input);
+    row.append(engFbBtn('engFbCreateGo', 'Create', function(){ engFbDoCreate(kind); }), cancel);
+  }else if(kind==='overwrite' && engFbPendingUpload){
+    form.appendChild(engEl('span','',
+      'Already exists: ' + engFbPendingUpload.name + '. Overwrite it?'));
+    row.append(engFbBtn('engFbOverwriteGo', 'Overwrite', function(){
+      const p=engFbPendingUpload; engFbPendingUpload=null;
+      engFbDoUpload(p.file, true);
+    }), cancel);
+  }
+  form.appendChild(row);
+}
+function engFbOpenSel(){
+  const e=engFbSelEntry();
+  if(!e) return;
+  if(e.kind==='dir') engFbLoad(e.path);
+  else if(e.kind==='file') engOpenFile(e.path);
+}
+function engFbDownload(path){
+  const a=document.createElement('a');
+  a.href=engFbRawUrl(path, true);
+  a.setAttribute('download','');
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+async function engFbDoRename(){
+  const e=engFbSelEntry();
+  const v=($('engFbRenameInput').value||'').trim();
+  if(!e || !v) return;
+  await engAct(async function(){
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/files/rename',
+      {path:e.path, new_path:v});
+    if(engView.path===e.path) engView.path=out.path;
+    engFbSel=out.path;
+    await engFbLoad(engFbParentOf(out.path));
+    engFbNote('Renamed to ' + out.path);
+  });
+}
+async function engFbDoDelete(){
+  const e=engFbSelEntry();
+  if(!e) return;
+  await engAct(async function(){
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/files/delete',
+      {path:e.path});
+    if(engView.path===e.path || engView.path.indexOf(e.path + '/')===0) engClearView();
+    engFbSel='';
+    await engFbLoad(engFbDir);
+    engFbNote('Deleted ' + out.path + ' (' + out.files + ' file(s), ' + fmtBytes(out.bytes) + ')');
+  });
+}
+async function engFbDoCreate(kind){
+  const name=($('engFbCreateInput').value||'').trim();
+  if(!name) return;
+  await engAct(async function(){
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/files/create',
+      {path:engFbJoin(engFbDir, name), kind:kind==='newfile' ? 'file' : 'dir', content:''});
+    engFbSel=out.path;
+    if(out.kind==='dir'){ await engFbLoad(out.path); }
+    else { await engFbLoad(engFbDir); engOpenFile(out.path); }
+  });
+}
+async function engFbDoUpload(file, overwrite){
+  await engAct(async function(){
+    const url='/api/engineering/jobs/' + encodeURIComponent(engJobId) +
+      '/files/upload?dir=' + encodeURIComponent(engFbDir) +
+      '&name=' + encodeURIComponent(file.name) + (overwrite ? '&overwrite=1' : '');
+    const r=await fetch(url, {method:'POST', credentials:'same-origin',
+      headers:{'Content-Type':'application/octet-stream'}, body:file});
+    const j=await r.json().catch(function(){ return {}; });
+    if(r.status===409){ engFbPendingUpload={file:file, name:file.name}; engFbForm('overwrite'); return; }
+    if(!r.ok) throw new Error(j.error || ('Upload failed (' + r.status + ')'));
+    engFbSel=j.path;
+    await engFbLoad(engFbDir);
+    engFbNote('Uploaded ' + j.path + ' (' + fmtBytes(j.size) + ')');
+  });
+}
+function engFbResolveRel(baseDir, rel){
+  const parts=(baseDir ? baseDir.split('/') : []).concat(rel.split('/'));
+  const out=[];
+  parts.forEach(function(p){
+    if(p==='' || p==='.') return;
+    if(p==='..') out.pop();
+    else out.push(p);
+  });
+  return out.join('/');
+}
+function engFbInit(){
+  if(engFbInited) return;
+  engFbInited=true;
+  $('engFbUploadInput').addEventListener('change', function(ev){
+    const f=ev.target.files && ev.target.files[0];
+    ev.target.value='';
+    if(f) engFbDoUpload(f, false);
+  });
+  $('engFbList').addEventListener('keydown', function(ev){
+    if(!engFbEntries.length) return;
+    const idx=engFbEntries.findIndex(function(e){ return e.path===engFbSel; });
+    if(ev.key==='ArrowDown' || ev.key==='ArrowUp'){
+      ev.preventDefault();
+      const next=ev.key==='ArrowDown'
+        ? Math.min(engFbEntries.length-1, idx+1)
+        : Math.max(0, idx-1);
+      engFbSel=engFbEntries[next].path;
+      engFbRenderList(); engFbRenderPanel();
+    }else if(ev.key==='Enter'){
+      ev.preventDefault(); engFbOpenSel();
+    }else if(ev.key==='Backspace' && engFbParent!==null){
+      ev.preventDefault(); engFbLoad(engFbParent);
+    }
+  });
+  $('engMdView').addEventListener('click', function(ev){
+    const a=ev.target.closest ? ev.target.closest('[data-fb-open]') : null;
+    if(!a) return;
+    ev.preventDefault();
+    const target=engFbResolveRel(engFbParentOf(engView.path), a.getAttribute('data-fb-open'));
+    if(!target) return;
+    engFbSel=target;
+    engFbLoad(engFbParentOf(target));
+    engOpenFile(target);
   });
 }
 
