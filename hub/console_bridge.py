@@ -1507,7 +1507,11 @@ class ConsoleBridge:
                         "tool_parse_failures", "proposal_id",
                         "fallback", "phase", "interrupt",
                         "budget_exhausted", "citations",
-                        "invalid_citations", "source"):
+                        "invalid_citations", "source",
+                        # operator file-browser audit payload
+                        # (workspace-relative paths + content
+                        # hashes; no secret material)
+                        "path", "files", "bytes", "sha256", "size"):
                 if key in data and isinstance(
                         data[key], (str, int, float, bool)):
                     detail[key] = _trunc(str(data[key]), 200) \
@@ -2277,7 +2281,15 @@ class ConsoleBridge:
             raise FileNotFoundError("unknown artifact")
 
     def workspace_file(self, jid, path):
-        """Read one text file from the job workspace (editor view)."""
+        """Read one workspace file for the viewer (kind-aware).
+
+        Text kinds return content (truncated at the view cap
+        with ``truncated`` set, never silently cut); binary and
+        image kinds return no content — the viewer offers the
+        raw route / download instead of dumping bytes into the
+        editor. Markdown additionally returns server-rendered,
+        sanitized HTML for the GitHub-style reading view.
+        """
         with self._mutex:
             self._load_job(jid)
             workspace = self._workspace_dir(jid)
@@ -2287,14 +2299,32 @@ class ConsoleBridge:
                                           must_exist=True))
             except ImportError:
                 full = self._confined_fallback(workspace, path)
+                if not full.exists():
+                    raise FileNotFoundError(
+                        "no such file: %r" % path)
             if not full.is_file():
                 raise FileNotFoundError("unknown workspace file")
             size = full.stat().st_size
-            if size > 262144:
-                raise ValueError("workspace file too large to preview")
-            return {"path": path, "size": size,
-                    "content": full.read_text(encoding="utf-8",
-                                               errors="replace")}
+            with open(full, "rb") as f:
+                head = f.read(8192)
+            kind = self._fb_file_kind(full, head)
+            result = {
+                "path": path, "size": size, "kind": kind,
+                "content_type": self._fb_content_type(full, kind),
+                "content": None, "truncated": False,
+                "editable": False,
+            }
+            if kind in ("text", "markdown", "html"):
+                with open(full, "rb") as f:
+                    raw = f.read(self._FB_VIEW_LIMIT)
+                result["truncated"] = size > self._FB_VIEW_LIMIT
+                result["content"] = raw.decode("utf-8",
+                                               errors="replace")
+                result["editable"] = not result["truncated"]
+                if kind == "markdown":
+                    result["markdown_html"] = self._fb_markdown_html(
+                        jid, workspace, path, result["content"])
+            return result
 
     def save_workspace_file(self, jid, path, content):
         """Operator manual edit: confined, size-capped, checkpointed.
@@ -2354,6 +2384,343 @@ class ConsoleBridge:
         if workspace not in full.parents and full != workspace:
             raise ValueError("path escapes workspace")
         return full
+
+    # ---- workspace file browser (operator) -----------------------------------
+    # Operator file management for the console. Every path goes
+    # through the same confinement as the AI file tools
+    # (confined_path: no .., no absolute escape, no symlinked
+    # components), so the browser cannot reach outside the job
+    # workspace. These routes are operator-initiated only; they
+    # do not widen what the AI's policy-bound tools may do.
+    # Mutations record an operator event on the job (auditable
+    # in the event log); no REGULA receipt is fabricated for
+    # operator file management.
+
+    _FB_VIEW_LIMIT = 262144            # text view cap; truncate beyond
+    _FB_UPLOAD_LIMIT = 8 * 1024 * 1024
+    _FB_LIST_LIMIT = 1000
+    _FB_IMAGE_TYPES = {
+        ".png": "image/png", ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg", ".gif": "image/gif",
+        ".webp": "image/webp", ".svg": "image/svg+xml",
+        ".bmp": "image/bmp", ".ico": "image/x-icon",
+    }
+
+    def _fb_confined(self, workspace, path, must_exist=False):
+        try:
+            from .engineering.policy import confined_path
+            return Path(confined_path(str(workspace), path,
+                                      must_exist=must_exist))
+        except ImportError:
+            full = self._confined_fallback(workspace, path)
+            if must_exist and not full.exists():
+                raise FileNotFoundError("no such file: %r" % path)
+            return full
+
+    @staticmethod
+    def _fb_name(name):
+        if not isinstance(name, str) or not name \
+                or name in (".", "..") or len(name) > 255 \
+                or "/" in name or "\\" in name or "\x00" in name:
+            raise ValueError("invalid file name: %r" % (name,))
+        return name
+
+    def _fb_parent_and_name(self, workspace, path):
+        """Confined (parent_dir, final_name) for entry operations.
+
+        The parent chain passes full confinement (no symlinked
+        components); the final component is validated as a bare
+        name and handled with lstat semantics, so rename/delete
+        can act on a symlink itself without ever following it.
+        Content operations (read/serve) still use confined_path
+        on the whole path and refuse symlinks outright.
+        """
+        if not isinstance(path, str) or not path.strip("/"):
+            raise ValueError("path must name a workspace entry")
+        clean = path.replace("\\", "/").strip("/")
+        parent_rel, _, name = clean.rpartition("/")
+        self._fb_name(name)
+        if parent_rel:
+            parent = self._fb_confined(workspace, parent_rel,
+                                       must_exist=True)
+        else:
+            parent = Path(workspace)
+        if not parent.is_dir():
+            raise FileNotFoundError("parent folder not found")
+        return parent, name
+
+    @staticmethod
+    def _fb_rel(workspace, full):
+        return Path(full).relative_to(Path(workspace)).as_posix()
+
+    def _fb_event(self, jid, kind, detail, data):
+        self._call_any(("add_event",), jid, kind, detail, data=data)
+
+    def list_workspace_dir(self, jid, path=""):
+        """One directory level of the job workspace (file browser)."""
+        with self._mutex:
+            self._load_job(jid)
+            workspace = self._workspace_dir(jid)
+            workspace.mkdir(parents=True, exist_ok=True)
+            if path:
+                full = self._fb_confined(workspace, path,
+                                         must_exist=True)
+            else:
+                full = Path(workspace)
+            if not full.is_dir():
+                raise ValueError("not a folder: %r" % path)
+            entries = []
+            truncated = False
+            for child in full.iterdir():
+                if len(entries) >= self._FB_LIST_LIMIT:
+                    truncated = True
+                    break
+                try:
+                    st = child.lstat()
+                except OSError:
+                    continue
+                if child.is_symlink():
+                    kind = "symlink"
+                elif child.is_dir():
+                    kind = "dir"
+                elif child.is_file():
+                    kind = "file"
+                else:
+                    kind = "other"
+                entries.append({
+                    "name": child.name,
+                    "path": self._fb_rel(workspace, child),
+                    "kind": kind,
+                    "size": st.st_size if kind == "file" else None,
+                    "modified": st.st_mtime,
+                })
+            entries.sort(key=lambda e: (
+                0 if e["kind"] == "dir" else 1, e["name"].lower()))
+            rel = self._fb_rel(workspace, full) \
+                if full != Path(workspace) else ""
+            parent = None
+            if rel:
+                parent = rel.rpartition("/")[0]
+            return {"path": rel, "parent": parent,
+                    "entries": entries, "truncated": truncated}
+
+    @classmethod
+    def _fb_file_kind(cls, full, head):
+        ext = Path(full).suffix.lower()
+        if ext in cls._FB_IMAGE_TYPES:
+            return "image"
+        if b"\x00" in head:
+            return "binary"
+        if ext in (".md", ".markdown"):
+            return "markdown"
+        if ext in (".html", ".htm"):
+            return "html"
+        return "text"
+
+    @classmethod
+    def _fb_content_type(cls, full, kind):
+        ext = Path(full).suffix.lower()
+        if ext in cls._FB_IMAGE_TYPES:
+            return cls._FB_IMAGE_TYPES[ext]
+        import mimetypes
+        guessed = mimetypes.guess_type(str(full))[0]
+        if guessed:
+            return guessed
+        return "text/plain" if kind in ("text", "markdown", "html") \
+            else "application/octet-stream"
+
+    def _fb_markdown_html(self, jid, workspace, rel_path, content):
+        from .engineering.markdown_render import render_markdown
+        base_dir = rel_path.rpartition("/")[0]
+
+        def image_url(src):
+            src = src.split("#", 1)[0].split("?", 1)[0]
+            if not src:
+                return None
+            joined = (base_dir + "/" + src) if base_dir else src
+            try:
+                full = self._fb_confined(workspace, joined,
+                                         must_exist=True)
+            except (ValueError, FileNotFoundError):
+                return None
+            if not full.is_file():
+                return None
+            return ("/api/engineering/jobs/%s/files/raw?path=%s"
+                    % (urllib.parse.quote(jid, safe=""),
+                       urllib.parse.quote(
+                           self._fb_rel(workspace, full), safe="")))
+
+        return render_markdown(content, image_url=image_url)
+
+    def workspace_file_raw(self, jid, path):
+        """Confined raw file for image view / HTML preview / download."""
+        with self._mutex:
+            self._load_job(jid)
+            workspace = self._workspace_dir(jid)
+            full = self._fb_confined(workspace, path, must_exist=True)
+            if not full.is_file():
+                raise FileNotFoundError("unknown workspace file")
+            size = full.stat().st_size
+            with open(full, "rb") as f:
+                head = f.read(8192)
+            kind = self._fb_file_kind(full, head)
+            return full, self._fb_content_type(full, kind), size, kind
+
+    def rename_workspace_entry(self, jid, path, new_path):
+        """Rename or move one workspace entry (no clobbering)."""
+        with self._mutex:
+            self._load_job(jid)
+            workspace = self._workspace_dir(jid)
+            src_parent, src_name = self._fb_parent_and_name(
+                workspace, path)
+            src = src_parent / src_name
+            if not os.path.lexists(src):
+                raise FileNotFoundError("no such entry: %r" % path)
+            dst_parent, dst_name = self._fb_parent_and_name(
+                workspace, new_path)
+            dst = dst_parent / dst_name
+            if os.path.lexists(dst):
+                raise RuntimeError(
+                    "destination already exists: %r" % new_path)
+            kind = ("symlink" if src.is_symlink()
+                    else "dir" if src.is_dir() else "file")
+            os.rename(src, dst)
+            new_rel = self._fb_rel(workspace, dst)
+            self._fb_event(
+                jid, "operator_file_rename",
+                "operator renamed %s to %s" % (path, new_rel),
+                {"from": path, "to": new_rel, "kind": kind})
+            return {"path": new_rel, "kind": kind}
+
+    def delete_workspace_entry(self, jid, path):
+        """Delete one workspace entry (folders recursively)."""
+        with self._mutex:
+            self._load_job(jid)
+            workspace = self._workspace_dir(jid)
+            parent, name = self._fb_parent_and_name(workspace, path)
+            full = parent / name
+            if not os.path.lexists(full):
+                raise FileNotFoundError("no such entry: %r" % path)
+            rel = self._fb_rel(workspace, full)
+            files = 0
+            total = 0
+            sha = ""
+            if full.is_symlink() or not full.is_dir():
+                kind = "symlink" if full.is_symlink() else "file"
+                if kind == "file":
+                    total = full.stat().st_size
+                    files = 1
+                    if total <= 16 * 1024 * 1024:
+                        sha = hashlib.sha256(
+                            full.read_bytes()).hexdigest()
+                os.unlink(full)
+            else:
+                kind = "dir"
+                for root, dirs, names in os.walk(full):
+                    dirs[:] = [d for d in dirs
+                               if not os.path.islink(
+                                   os.path.join(root, d))]
+                    for fname in names:
+                        files += 1
+                        try:
+                            total += os.lstat(
+                                os.path.join(root, fname)).st_size
+                        except OSError:
+                            pass
+                shutil.rmtree(full)
+            self._fb_event(
+                jid, "operator_file_delete",
+                "operator deleted %s (%s, %d file(s), %d bytes)"
+                % (rel, kind, files, total),
+                {"path": rel, "kind": kind, "files": files,
+                 "bytes": total, "sha256": sha})
+            return {"path": rel, "kind": kind, "files": files,
+                    "bytes": total}
+
+    def create_workspace_entry(self, jid, path, kind, content=""):
+        """Create an empty file or a folder in the workspace."""
+        if kind not in ("file", "dir"):
+            raise ValueError("kind must be file or dir")
+        if kind == "file":
+            if not isinstance(content, str):
+                raise ValueError("content must be text")
+            data = content.encode("utf-8")
+            if len(data) > self._FB_VIEW_LIMIT:
+                raise ValueError(
+                    "workspace file too large (max 256 KiB)")
+        with self._mutex:
+            self._load_job(jid)
+            workspace = self._workspace_dir(jid)
+            workspace.mkdir(parents=True, exist_ok=True)
+            parent, name = self._fb_parent_and_name(workspace, path)
+            full = parent / name
+            if os.path.lexists(full):
+                raise RuntimeError("already exists: %r" % path)
+            if kind == "dir":
+                full.mkdir()
+                size = None
+            else:
+                fd, tmp = tempfile.mkstemp(dir=str(parent))
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                    os.replace(tmp, full)
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                size = len(data)
+            rel = self._fb_rel(workspace, full)
+            self._fb_event(
+                jid, "operator_file_create",
+                "operator created %s %s" % (kind, rel),
+                {"path": rel, "kind": kind, "size": size})
+            return {"path": rel, "kind": kind, "size": size}
+
+    def upload_workspace_file(self, jid, dir_path, name, data,
+                              overwrite=False):
+        """Store uploaded bytes as one workspace file (size-capped)."""
+        if not isinstance(data, (bytes, bytearray)):
+            raise ValueError("upload body must be bytes")
+        if len(data) > self._FB_UPLOAD_LIMIT:
+            raise ValueError(
+                "upload too large (max %d MiB)"
+                % (self._FB_UPLOAD_LIMIT // (1024 * 1024)))
+        self._fb_name(name)
+        with self._mutex:
+            self._load_job(jid)
+            workspace = self._workspace_dir(jid)
+            workspace.mkdir(parents=True, exist_ok=True)
+            if dir_path:
+                parent = self._fb_confined(workspace, dir_path,
+                                           must_exist=True)
+            else:
+                parent = Path(workspace)
+            if not parent.is_dir():
+                raise ValueError("upload target is not a folder")
+            full = parent / name
+            if full.is_symlink():
+                raise ValueError(
+                    "refusing to upload through a symlink; "
+                    "delete the link first")
+            if full.is_dir():
+                raise ValueError("a folder with that name exists")
+            if os.path.lexists(full) and not overwrite:
+                raise RuntimeError("already exists: %r" % name)
+            fd, tmp = tempfile.mkstemp(dir=str(parent))
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(bytes(data))
+                os.replace(tmp, full)
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            sha = hashlib.sha256(bytes(data)).hexdigest()
+            rel = self._fb_rel(workspace, full)
+            self._fb_event(
+                jid, "operator_file_upload",
+                "operator uploaded %s (%d bytes)" % (rel, len(data)),
+                {"path": rel, "size": len(data), "sha256": sha})
+            return {"path": rel, "size": len(data), "sha256": sha}
 
     # ---- verification & telemetry ----------------------------------------------
 

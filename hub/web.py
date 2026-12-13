@@ -108,8 +108,14 @@ Endpoints (JSON unless noted):
   GET  /api/engineering/approvals?job=<id> -> approval requests (exact actions)
   POST /api/engineering/approvals/<id>/decision -> {decision: approve|deny, note?}
   GET  /api/engineering/jobs/<id>/artifacts -> downloadable artifacts for a mission
-  GET  /api/engineering/jobs/<id>/file?path= -> one workspace text file (editor)
+  GET  /api/engineering/jobs/<id>/file?path= -> one workspace file view (kind-aware: text/markdown/html/image/binary)
   POST /api/engineering/jobs/<id>/file -> {path, content} operator edit, checkpointed
+  GET  /api/engineering/jobs/<id>/files?path= -> workspace folder listing (file browser)
+  GET  /api/engineering/jobs/<id>/files/raw?path=&download=1 -> raw file bytes (image view, sandboxed HTML preview, download)
+  POST /api/engineering/jobs/<id>/files/rename -> {path, new_path} operator rename/move (no clobber)
+  POST /api/engineering/jobs/<id>/files/delete -> {path} operator delete (folders recursive)
+  POST /api/engineering/jobs/<id>/files/create -> {path, kind: file|dir, content?} operator create
+  POST /api/engineering/jobs/<id>/files/upload?dir=&name=&overwrite=1 -> raw-body upload, 8 MiB cap
   GET  /api/engineering/jobs/<id>/artifacts/<artifact_id> -> one artifact, scoped to the job
   GET  /api/engineering/jobs/<id>/verify -> REGULA receipt verification for a mission
   GET  /api/engineering/telemetry?job=<id> -> GPU/context/usage/cost/heartbeat (unknown when unmeasured)
@@ -737,6 +743,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        if path.startswith("/api/engineering/jobs/") \
+                and path.endswith("/files/upload"):
+            # Raw-body upload: must run before the JSON reader
+            # consumes the request body.
+            self._eng_upload(parsed, path)
+            return
         body = self._read_json()
         if path == "/api/servers/restart":
             self._servers_restart(body)
@@ -3070,6 +3082,18 @@ class Handler(BaseHTTPRequestHandler):
                     file_path = (qs.get("path") or [""])[0]
                     self._send_json(bridge.workspace_file(jid, file_path))
                     return
+                if len(parts) == 5 and parts[4] == "files":
+                    dir_path = (qs.get("path") or [""])[0]
+                    self._send_json(
+                        bridge.list_workspace_dir(jid, dir_path))
+                    return
+                if len(parts) == 6 and parts[4] == "files" \
+                        and parts[5] == "raw":
+                    self._eng_file_raw(
+                        jid, (qs.get("path") or [""])[0],
+                        download=(qs.get("download") or ["0"])[0]
+                        in ("1", "true"))
+                    return
                 if len(parts) == 5 and parts[4] == "verify":
                     self._send_json(bridge.verify(jid))
                     return
@@ -3196,6 +3220,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(bridge.save_workspace_file(
                     parts[3], body.get("path"), body.get("content")))
                 return
+            if len(parts) == 6 and parts[2] == "jobs" \
+                    and parts[4] == "files" \
+                    and parts[5] in ("rename", "delete", "create"):
+                if parts[5] == "rename":
+                    self._send_json(bridge.rename_workspace_entry(
+                        parts[3], body.get("path"),
+                        body.get("new_path")))
+                elif parts[5] == "delete":
+                    self._send_json(bridge.delete_workspace_entry(
+                        parts[3], body.get("path")))
+                else:
+                    self._send_json(bridge.create_workspace_entry(
+                        parts[3], body.get("path"),
+                        body.get("kind") or "file",
+                        content=body.get("content") or ""))
+                return
             if len(parts) == 5 and parts[2] == "approvals" \
                     and parts[4] == "decision":
                 decided = bridge.decide_approval(
@@ -3223,6 +3263,91 @@ class Handler(BaseHTTPRequestHandler):
                         parts[3], parts[4] == "enable"))
                 return
             self._send_json({"error": "not found"}, status=404)
+        except Exception as e:
+            self._eng_fail(e)
+
+    def _eng_file_raw(self, jid, file_path, download=False):
+        """Serve one workspace file's bytes (confined).
+
+        Images render inline in the viewer; HTML is served for
+        the sandboxed preview iframe. Scriptable types (HTML,
+        SVG) carry a CSP sandbox so even direct navigation
+        runs in an opaque origin, never the console's. The
+        preview iframe adds its own sandbox attribute; the
+        combination keeps previewed pages functional (scripts
+        run for HTML) without origin access.
+        """
+        try:
+            path, ctype, size, kind = _engineering_bridge(
+            ).workspace_file_raw(jid, file_path)
+        except Exception as e:
+            self._eng_fail(e)
+            return
+        name = re.sub(r"[^A-Za-z0-9._-]", "_",
+                      os.path.basename(str(path))) or "file"
+        if ctype.startswith("text/") or kind in (
+                "text", "markdown", "html"):
+            ctype = ctype + "; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        if kind == "html":
+            self.send_header("Content-Security-Policy",
+                             "sandbox allow-scripts")
+        elif ctype.startswith("image/svg"):
+            self.send_header("Content-Security-Policy", "sandbox")
+        if download:
+            self.send_header("Content-Disposition",
+                             'attachment; filename="%s"' % name)
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError,
+                ConnectionAbortedError, OSError):
+            pass
+
+    def _eng_upload(self, parsed, path):
+        """Raw-body workspace upload (bypasses the JSON reader).
+
+        Same-origin guarded like every engineering POST; the
+        bridge enforces confinement and the size cap. The body
+        is read at most cap+1 bytes so an oversized upload is
+        rejected without buffering it whole.
+        """
+        if not self._eng_origin_ok():
+            self._send_json({"error": "cross-origin request denied"},
+                            status=403)
+            return
+        parts = self._eng_parts(path)
+        if len(parts) != 6 or parts[2] != "jobs" \
+                or parts[4] != "files" or parts[5] != "upload":
+            self._send_json({"error": "not found"}, status=404)
+            return
+        qs = parse_qs(parsed.query)
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            length = 0
+        cap = 8 * 1024 * 1024
+        if length > cap:
+            self._send_json({"error": "upload too large (max 8 MiB)"},
+                            status=413)
+            return
+        data = self.rfile.read(length) if length else b""
+        try:
+            result = _engineering_bridge().upload_workspace_file(
+                parts[3], (qs.get("dir") or [""])[0],
+                (qs.get("name") or [""])[0], data,
+                overwrite=(qs.get("overwrite") or ["0"])[0]
+                in ("1", "true"))
+            self._send_json(result)
         except Exception as e:
             self._eng_fail(e)
 

@@ -244,6 +244,77 @@ class FakeBridge:
             raise ValueError("path escapes workspace")
         return {"path": path, "size": len(content or ""), "sha256": "x"}
 
+    def list_workspace_dir(self, jid, path=""):
+        self.calls.append(("list_workspace_dir", jid, path))
+        if ".." in (path or ""):
+            raise ValueError("path escapes workspace")
+        if path == "missing":
+            raise FileNotFoundError("no such folder")
+        return {"path": path or "", "parent": None,
+                "entries": [{"name": "a.txt", "path": "a.txt",
+                             "kind": "file", "size": 3,
+                             "modified": 1.0}],
+                "truncated": False}
+
+    def workspace_file_raw(self, jid, path):
+        self.calls.append(("workspace_file_raw", jid, path))
+        if ".." in (path or ""):
+            raise ValueError("path escapes workspace")
+        if path == "ghost.png":
+            raise FileNotFoundError("unknown workspace file")
+        kinds = {".png": ("image/png", "image", b"\x89PNG"),
+                 ".html": ("text/html", "html", b"<p>hi</p>"),
+                 ".svg": ("image/svg+xml", "image", b"<svg/>")}
+        ext = "." + (path or "").rpartition(".")[2]
+        ctype, kind, data = kinds.get(
+            ext, ("text/plain", "text", b"abc"))
+        tmp = tempfile.NamedTemporaryFile(
+            delete=False, suffix=ext)
+        tmp.write(data)
+        tmp.close()
+        self._raw_tmp = tmp.name
+        return Path(tmp.name), ctype, len(data), kind
+
+    def rename_workspace_entry(self, jid, path, new_path):
+        self.calls.append(
+            ("rename_workspace_entry", jid, path, new_path))
+        if ".." in (path or "") or ".." in (new_path or ""):
+            raise ValueError("path escapes workspace")
+        if new_path == "exists.txt":
+            raise RuntimeError("destination already exists")
+        return {"path": new_path, "kind": "file"}
+
+    def delete_workspace_entry(self, jid, path):
+        self.calls.append(("delete_workspace_entry", jid, path))
+        if ".." in (path or ""):
+            raise ValueError("path escapes workspace")
+        if path == "ghost.txt":
+            raise FileNotFoundError("no such entry")
+        return {"path": path, "kind": "file", "files": 1, "bytes": 3}
+
+    def create_workspace_entry(self, jid, path, kind, content=""):
+        self.calls.append(
+            ("create_workspace_entry", jid, path, kind, content))
+        if ".." in (path or ""):
+            raise ValueError("path escapes workspace")
+        if kind not in ("file", "dir"):
+            raise ValueError("kind must be file or dir")
+        if path == "exists.txt":
+            raise RuntimeError("already exists")
+        return {"path": path, "kind": kind,
+                "size": len(content or "") if kind == "file" else None}
+
+    def upload_workspace_file(self, jid, dir_path, name, data,
+                              overwrite=False):
+        self.calls.append(("upload_workspace_file", jid, dir_path,
+                           name, len(data or b""), overwrite))
+        if ".." in (name or "") or "/" in (name or ""):
+            raise ValueError("invalid file name")
+        if name == "exists.txt" and not overwrite:
+            raise RuntimeError("already exists")
+        return {"path": name, "size": len(data or b""),
+                "sha256": "y"}
+
     def telemetry(self, job_id=None):
         self.calls.append(("telemetry", job_id))
         return {
@@ -589,6 +660,133 @@ class EngineeringWebTest(unittest.TestCase):
             {"path": "../escape.txt", "content": "x"})
         self.assertEqual(status, 400)
 
+    def test_file_browser_routes(self):
+        status, body = self._get_json(
+            "/api/engineering/jobs/%s/files" % JOB_ID)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["entries"][0]["name"], "a.txt")
+        status, _ = self._get_json(
+            "/api/engineering/jobs/%s/files?path=..%%2F" % JOB_ID)
+        self.assertEqual(status, 400)
+        status, _ = self._get_json(
+            "/api/engineering/jobs/%s/files?path=missing" % JOB_ID)
+        self.assertEqual(status, 404)
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/files/rename" % JOB_ID,
+            {"path": "a.txt", "new_path": "sub/b.txt"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["path"], "sub/b.txt")
+        status, _ = self._post_json(
+            "/api/engineering/jobs/%s/files/rename" % JOB_ID,
+            {"path": "a.txt", "new_path": "exists.txt"})
+        self.assertEqual(status, 409)
+        status, _ = self._post_json(
+            "/api/engineering/jobs/%s/files/rename" % JOB_ID,
+            {"path": "a.txt", "new_path": "../escape.txt"})
+        self.assertEqual(status, 400)
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/files/delete" % JOB_ID,
+            {"path": "a.txt"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["files"], 1)
+        status, _ = self._post_json(
+            "/api/engineering/jobs/%s/files/delete" % JOB_ID,
+            {"path": "ghost.txt"})
+        self.assertEqual(status, 404)
+        status, body = self._post_json(
+            "/api/engineering/jobs/%s/files/create" % JOB_ID,
+            {"path": "newdir", "kind": "dir"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["kind"], "dir")
+        status, _ = self._post_json(
+            "/api/engineering/jobs/%s/files/create" % JOB_ID,
+            {"path": "x.txt", "kind": "socket"})
+        self.assertEqual(status, 400)
+
+    def test_file_raw_route(self):
+        status, raw, headers = self._request(
+            "GET", "/api/engineering/jobs/%s/files/raw?path=pic.png"
+            % JOB_ID)
+        self.assertEqual(status, 200)
+        self.assertEqual(raw, b"\x89PNG")
+        self.assertEqual(headers.get("Content-Type"), "image/png")
+        self.assertEqual(headers.get("X-Content-Type-Options"),
+                         "nosniff")
+        status, _raw, headers = self._request(
+            "GET",
+            "/api/engineering/jobs/%s/files/raw?path=page.html"
+            % JOB_ID)
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", headers.get("Content-Type", ""))
+        self.assertEqual(headers.get("Content-Security-Policy"),
+                         "sandbox allow-scripts")
+        status, _raw, headers = self._request(
+            "GET",
+            "/api/engineering/jobs/%s/files/raw?path=doc.svg"
+            % JOB_ID)
+        self.assertEqual(headers.get("Content-Security-Policy"),
+                         "sandbox")
+        status, _raw, headers = self._request(
+            "GET",
+            "/api/engineering/jobs/%s/files/raw?path=pic.png"
+            "&download=1" % JOB_ID)
+        self.assertIn("attachment",
+                      headers.get("Content-Disposition", ""))
+        status, _ = self._get_json(
+            "/api/engineering/jobs/%s/files/raw?path=ghost.png"
+            % JOB_ID)
+        self.assertEqual(status, 404)
+        status, _ = self._get_json(
+            "/api/engineering/jobs/%s/files/raw?path=..%%2Fsecret"
+            % JOB_ID)
+        self.assertEqual(status, 400)
+
+    def _upload(self, query, data, headers=None):
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/api/engineering/jobs/%s/files/upload?%s"
+            % (self.port, JOB_ID, query), data=data,
+            headers={"Content-Type": "application/octet-stream",
+                     **(headers or {})}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8"))
+
+    def test_upload_route(self):
+        status, body = self._upload("name=up.bin", b"\x01\x02\x03")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["size"], 3)
+        call = [c for c in self.fake.calls
+                if c[0] == "upload_workspace_file"][-1]
+        self.assertEqual(call[3:6], ("up.bin", 3, False))
+        status, _ = self._upload("name=exists.txt", b"x")
+        self.assertEqual(status, 409)
+        status, _ = self._upload("name=exists.txt&overwrite=1", b"x")
+        self.assertEqual(status, 200)
+        status, _ = self._upload("name=..%2Fevil.txt", b"x")
+        self.assertEqual(status, 400)
+        status, _ = self._upload(
+            "name=up.bin", b"x",
+            headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+
+    def test_upload_oversized_rejected_by_header(self):
+        # Header-only probe: the route must 413 on Content-Length
+        # before reading the body.
+        sock = socket.create_connection(("127.0.0.1", self.port),
+                                        timeout=10)
+        try:
+            sock.sendall(
+                ("POST /api/engineering/jobs/%s/files/upload"
+                 "?name=big.bin HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                 "Content-Length: %d\r\nConnection: close\r\n\r\n"
+                 % (JOB_ID, 8 * 1024 * 1024 + 1)).encode("ascii"))
+            response = sock.recv(4096).decode("latin-1")
+        finally:
+            sock.close()
+        self.assertIn("413", response.splitlines()[0])
+
     def test_unknown_engineering_route_404(self):
         status, _ = self._get_json("/api/engineering/nope")
         self.assertEqual(status, 404)
@@ -790,6 +988,30 @@ class ConsoleUiStaticTest(unittest.TestCase):
                        "engRenderClarify", "Just proceed",
                        "Interrupt & apply"):
             self.assertIn(marker, self.html, marker)
+
+    def test_file_browser_markers(self):
+        for marker in ("Workspace files", "engFbCrumbs", "engFbList",
+                       "engFbPanel", "engFbOpen", "engFbRename",
+                       "engFbDelete", "engFbNewFile", "engFbNewFolder",
+                       "engFbUpload", "engFbDownload", "engFbRefresh",
+                       "engMdView", "engImgView", "engHtmlPreview",
+                       "engBinView", "engViewToggle",
+                       'sandbox="allow-scripts"',
+                       "/files/raw", "/files/rename", "/files/delete",
+                       "/files/create", "/files/upload",
+                       "markdown_html", "data-fb-open",
+                       "Delete permanently"):
+            self.assertIn(marker, self.html, marker)
+        # The markdown pane is the one console surface fed by
+        # innerHTML, and only from the server-sanitized field.
+        console_js = self.html.split(
+            "// ---------- code console ----------")[1].split(
+            "// ---------- Init ----------")[0]
+        self.assertIn("engMdView.innerHTML", console_js)
+        self.assertIn("markdown_html", console_js)
+        for bad in ("engFbList.innerHTML", "engFbPanel.innerHTML",
+                    "engImgView.innerHTML"):
+            self.assertNotIn(bad, console_js, bad)
 
     def test_untrusted_text_rendering(self):
         # Console renderers must not assign job/tool/log content via
