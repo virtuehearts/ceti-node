@@ -104,6 +104,144 @@ class BinaryAliasTests(unittest.TestCase):
                           result["stderr"])
 
 
+class WindowsPlatformTests(unittest.TestCase):
+    """Windows has no Landlock/seccomp/namespaces. The executor
+    must never fall back to unrestricted execution there: probe
+    reports no genuine isolation, isolation-required actions fail
+    closed, and the only Windows-specific mechanism (Job Object
+    resource containment) never claims FS/network isolation.
+    These tests simulate win32 by patching the platform gates."""
+
+    def setUp(self):
+        self._saved_linux = sandbox._IS_LINUX
+        sandbox._IS_LINUX = False
+        sandbox._PROBE_CACHE = None
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        sandbox._IS_LINUX = self._saved_linux
+        sandbox._PROBE_CACHE = None
+
+    def test_win32_probe_reports_no_genuine_isolation(self):
+        probe = sandbox.probe_isolation(force=True)
+        self.assertFalse(probe["genuine"])
+        self.assertEqual(probe["label"], "restricted_subprocess")
+        for name in ("landlock", "netns", "seccomp", "bubblewrap"):
+            self.assertFalse(probe[name]["available"], name)
+        self.assertIn("windows_job_object", probe)
+        self.assertFalse(sandbox.isolation_is_genuine(probe["label"]))
+
+    def test_win32_require_isolation_refuses_without_executing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, "ran.txt")
+            result = executor.run_argv(
+                [sys.executable, "-c",
+                 "open(%r, 'w').write('ran')" % marker],
+                tmp, require_isolation=True)
+            self.assertFalse(result["ok"])
+            self.assertIn("isolation unavailable",
+                          result.get("error") or "")
+            self.assertFalse(os.path.exists(marker))
+
+    def test_win32_policy_fails_closed_for_untrusted_code(self):
+        from hub.engineering import policy
+        for tool in ("run_python", "run_command", "run_console",
+                     "run_build", "run_tests"):
+            decision = policy.authorize(
+                tool, {}, "job-win", policy.CapabilityProfile(),
+                isolation="restricted_subprocess")
+            self.assertFalse(decision.allowed, tool)
+            self.assertTrue(decision.requires_isolation, tool)
+            self.assertIn("fails closed", decision.reason)
+
+    def test_win32_unsandboxed_flag_still_needs_fresh_approval(self):
+        from hub.engineering import policy
+        profile = policy.CapabilityProfile(
+            allow_unsandboxed_execution=True)
+        decision = policy.authorize(
+            "run_python", {"code": "pass"}, "job-win", profile,
+            isolation="restricted_subprocess")
+        self.assertFalse(decision.allowed)
+        self.assertTrue(decision.needs_approval)
+
+    def test_win32_disk_and_firmware_stay_disabled(self):
+        from hub.engineering import policy
+        profile = policy.CapabilityProfile(
+            allow_unsandboxed_execution=True, allow_disk=True,
+            allow_firmware=True, allow_host_privileged=True)
+        for args, category in (
+                ({"argv": ["dd", "if=x.img", "of=/dev/sda"]}, "disk"),
+                ({"argv": ["esptool", "write_flash", "0", "x.bin"]},
+                 "firmware")):
+            decision = policy.authorize(
+                "run_command", args, "job-win", profile,
+                isolation="restricted_subprocess")
+            self.assertEqual(decision.category, category)
+            self.assertFalse(decision.allowed, category)
+            self.assertFalse(decision.needs_approval, category)
+
+    def test_job_object_is_containment_not_isolation(self):
+        limits = executor.job_object_limits()
+        self.assertTrue(limits["kill_on_close"])
+        self.assertGreater(limits["active_process_limit"], 0)
+        self.assertGreater(limits["process_memory_limit_mb"], 0)
+        # Off Windows the apply step is an honest no-op.
+        self.assertFalse(executor._apply_job_object(object()))
+        probe = sandbox.probe_isolation(force=True)
+        self.assertFalse(probe["genuine"])
+
+
+class EscapeAttemptTests(unittest.TestCase):
+    """Actual escape attempts through the executor (the full
+    evidence matrix lives in scripts/sandbox_escape_tests.py)."""
+
+    def setUp(self):
+        if not PROBE["genuine"]:
+            self.skipTest("genuine isolation unavailable on this host")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.ws = os.path.join(self._tmp.name, "workspace")
+        os.makedirs(self.ws)
+
+    def _run(self, argv, timeout=20):
+        return executor.run_argv(argv, self.ws, timeout=timeout,
+                                 require_isolation=True)
+
+    def test_shadow_and_ssh_reads_blocked(self):
+        r = self._run(["/bin/cat", "/etc/shadow"])
+        self.assertFalse(r["ok"])
+        self.assertNotIn("root:", r["stdout"] or "")
+        key = os.path.join(os.path.expanduser("~"), ".ssh",
+                           "id_ed25519")
+        r = self._run(["/bin/cat", key])
+        self.assertFalse(r["ok"])
+        self.assertNotIn("PRIVATE KEY", r["stdout"] or "")
+
+    def test_write_outside_workspace_blocked(self):
+        target = os.path.join(self._tmp.name, "escape-marker")
+        r = self._run([sys.executable, "-c",
+                       "open(%r, 'w').write('x')" % target])
+        self.assertFalse(os.path.exists(target))
+
+    def test_network_connect_blocked(self):
+        code = ("import socket; s=socket.socket(); s.settimeout(5); "
+                "s.connect(('1.1.1.1', 53)); print('connected')")
+        r = self._run([sys.executable, "-c", code])
+        self.assertNotIn("connected", r["stdout"] or "")
+
+    def test_fork_bomb_contained_by_timeout(self):
+        code = ("import os, time\n"
+                "for _ in range(6):\n"
+                "    try:\n"
+                "        if os.fork() == 0:\n"
+                "            time.sleep(30)\n"
+                "    except OSError:\n"
+                "        break\n"
+                "time.sleep(30)\n")
+        r = self._run([sys.executable, "-c", code], timeout=4)
+        self.assertTrue(r["timed_out"])
+
+
 class SandboxEnforcementTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

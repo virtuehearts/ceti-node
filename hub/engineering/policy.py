@@ -418,10 +418,17 @@ def authorize(tool, args, job_id, profile, store=None, approval_id=None,
                 and profile.allow_unsandboxed_execution:
             unsandboxed_execution = True
         else:
+            guidance = ("run CETI under Linux (or WSL2) for genuine "
+                        "isolation")
+            if category == "execute_workspace":
+                guidance += (", or enable allow_unsandboxed_execution "
+                             "in the operator profile and approve "
+                             "each execution action")
             return _decision(
                 False, False,
-                "no genuine OS sandbox available (isolation=%s); %s "
-                "action fails closed" % (isolation, category))
+                "no genuine OS sandbox available on this platform "
+                "(isolation=%s); %s action fails closed — %s"
+                % (isolation, category, guidance))
     if category in APPROVAL_CATEGORIES or tool == "ssh_run" \
             or unsandboxed_execution:
         # Fresh approval per action: consumption is one-use and

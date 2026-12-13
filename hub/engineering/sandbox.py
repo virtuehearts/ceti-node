@@ -104,7 +104,16 @@ _SECCOMP_HARDEN = {
 }
 _SECCOMP_ENOSYS = {"x86_64": [425, 426, 427], "aarch64": [425, 426, 427]}
 
-_SYSTEM_RO_DIRS = ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/sys")
+_SYSTEM_RO_DIRS = ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/sys")
+# /etc is NOT granted wholesale: it holds secrets (/etc/shadow,
+# private keys, service credentials). Only the resolver/NSS/
+# timezone files ordinary tools need are granted, file by file,
+# plus the public CA bundle directory. /etc/passwd and /etc/group
+# are world-readable by design and contain no secrets.
+_ETC_RO_FILES = ("/etc/passwd", "/etc/group", "/etc/nsswitch.conf",
+                 "/etc/resolv.conf", "/etc/hosts", "/etc/localtime",
+                 "/etc/ld.so.cache", "/etc/os-release", "/etc/gitconfig")
+_ETC_RO_DIRS = ("/etc/ssl/certs",)
 _PROC_RO_FILES = ("/proc/cpuinfo", "/proc/meminfo", "/proc/version",
                   "/proc/uptime", "/proc/loadavg", "/proc/stat",
                   "/proc/filesystems", "/proc/cmdline")
@@ -229,6 +238,17 @@ def _apply_landlock(workspace, path_dirs=(), extra_ro=(), extra_rw=(),
         # System directories: read + execute.
         for directory in _SYSTEM_RO_DIRS:
             _add(directory, _LL_RO_DIR, is_dir=True)
+        # /etc: individual non-secret files + public CA certs only.
+        for etc_file in _ETC_RO_FILES:
+            _add(etc_file, _LL_RO_FILE, is_dir=False)
+        for etc_dir in _ETC_RO_DIRS:
+            _add(etc_dir, _LL_RO_DIR, is_dir=True)
+        # Debian/Ubuntu python's sitecustomize symlinks into
+        # /etc/pythonX.Y/; grant just that file so interpreters
+        # start without a permission-error banner.
+        import glob as _glob
+        for site_file in _glob.glob("/etc/python*/sitecustomize.py"):
+            _add(site_file, _LL_RO_FILE, is_dir=False)
         # /proc: own process dir + a small set of host-info files.
         # The whole /proc tree is deliberately not granted: other
         # processes' environ/cmdline would leak parent secrets.
@@ -540,6 +560,36 @@ def _probe_bubblewrap():
                 "reason": "bwrap probe failed: %s" % type(e).__name__}
 
 
+def _probe_job_object():
+    """Windows Job Object availability (resource containment only).
+
+    A Job Object caps processes/memory/CPU time and reaps the
+    process tree on close; it does not confine the filesystem or
+    the network, so it never contributes to ``genuine``.
+    """
+    if os.name != "nt":
+        return {"available": False,
+                "reason": "Windows Job Objects require Windows "
+                          "(platform: %s)" % sys.platform}
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return {"available": False,
+                    "reason": "CreateJobObjectW failed"}
+        kernel32.CloseHandle(job)
+        return {"available": True,
+                "reason": "Job Object create/close probed; resource "
+                          "containment only, not FS/network isolation"}
+    except Exception as e:
+        return {"available": False,
+                "reason": "Job Object probe failed: %s"
+                          % type(e).__name__}
+
+
 def probe_isolation(force=False):
     """Probe every isolation mechanism by real enforcement (cached).
 
@@ -559,6 +609,7 @@ def probe_isolation(force=False):
             "netns": {"available": False, "reason": reason},
             "seccomp": {"available": False, "reason": reason},
             "bubblewrap": {"available": False, "reason": reason},
+            "windows_job_object": _probe_job_object(),
             "label": "restricted_subprocess", "genuine": False}
         _PROBE_CACHE = result
         return result

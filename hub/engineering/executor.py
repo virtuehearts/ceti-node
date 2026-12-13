@@ -250,6 +250,114 @@ def prepare_workspace(store, job_id, project_path=None):
     return workspace, method
 
 
+def job_object_limits():
+    """Windows Job Object limits for model-code subprocesses.
+
+    Resource containment only (kill-on-close tree reaping, active
+    process cap, per-process memory cap, job CPU-time cap). A Job
+    Object does NOT confine the filesystem or the network, so it
+    never makes isolation "genuine": the label stays
+    restricted_subprocess and isolation-required tools still fail
+    closed on Windows.
+    """
+    return {"kill_on_close": True, "active_process_limit": 64,
+            "process_memory_limit_mb": 2048, "job_time_limit_s": 3600}
+
+
+_JOB_HANDLES = {}
+
+
+def _apply_job_object(proc):
+    """Assign ``proc`` to a Windows Job Object. Returns True when
+    the assignment succeeded. No-op (False) off Windows or on any
+    API failure — callers must not treat False as isolation."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _BasicLimit(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD)]
+
+        class _IoCounters(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_uint64) for name in (
+                "ReadOperationCount", "WriteOperationCount",
+                "OtherOperationCount", "ReadTransferCount",
+                "WriteTransferCount", "OtherTransferCount")]
+
+        class _ExtendedLimit(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _BasicLimit),
+                ("IoInfo", _IoCounters),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        limits = job_object_limits()
+        info = _ExtendedLimit()
+        # JOB_OBJECT_LIMIT_JOB_TIME | ACTIVE_PROCESS |
+        # PROCESS_MEMORY | KILL_ON_JOB_CLOSE
+        info.BasicLimitInformation.LimitFlags = 0x4 | 0x8 | 0x100 | 0x2000
+        info.BasicLimitInformation.PerJobUserTimeLimit = int(
+            limits["job_time_limit_s"]) * 10_000_000
+        info.BasicLimitInformation.ActiveProcessLimit = int(
+            limits["active_process_limit"])
+        info.ProcessMemoryLimit = int(
+            limits["process_memory_limit_mb"]) * 1024 * 1024
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p,
+                                              wintypes.LPCWSTR]
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return False
+        # JobObjectExtendedLimitInformation = 9
+        if not kernel32.SetInformationJobObject(
+                job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            kernel32.CloseHandle(job)
+            return False
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        # PROCESS_SET_QUOTA | PROCESS_TERMINATE
+        handle = kernel32.OpenProcess(0x0100 | 0x0001, False, proc.pid)
+        if not handle:
+            kernel32.CloseHandle(job)
+            return False
+        assigned = bool(kernel32.AssignProcessToJobObject(job, handle))
+        kernel32.CloseHandle(handle)
+        if not assigned:
+            kernel32.CloseHandle(job)
+            return False
+        _JOB_HANDLES[proc.pid] = job
+        return True
+    except Exception:
+        return False
+
+
+def _release_job_object(proc):
+    """Close the job handle; KILL_ON_JOB_CLOSE reaps any child
+    processes the main process left behind."""
+    job = _JOB_HANDLES.pop(getattr(proc, "pid", None), None)
+    if job is None:
+        return
+    try:
+        import ctypes
+        ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(job)
+    except Exception:
+        pass
+
+
 def _kill_tree(proc):
     try:
         if os.name == "nt":
@@ -273,6 +381,18 @@ def _rlimits():
             resource.setrlimit(resource.RLIMIT_FSIZE,
                                (256 * 1024 * 1024, 256 * 1024 * 1024))
             resource.setrlimit(resource.RLIMIT_NOFILE, (512, 512))
+            # Fork-bomb + memory-bomb containment for non-root
+            # hosts (root bypasses NPROC; timeout + process-group
+            # kill remain the guard there).
+            try:
+                resource.setrlimit(resource.RLIMIT_NPROC, (512, 512))
+            except (ValueError, OSError):
+                pass
+            try:
+                resource.setrlimit(resource.RLIMIT_AS,
+                                   (8 * 1024 ** 3, 8 * 1024 ** 3))
+            except (ValueError, OSError):
+                pass
         return _apply
     except Exception:
         return None
@@ -402,6 +522,7 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
             kwargs["preexec_fn"] = _preexec
     started = time.time()
     proc = subprocess.Popen(run_argv_list, **kwargs)
+    job_object = _apply_job_object(proc) if os.name == "nt" else False
     timed_out = False
     cancelled = False
     try:
@@ -423,6 +544,8 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
     except Exception:
         _kill_tree(proc)
         raise
+    finally:
+        _release_job_object(proc)
     duration = time.time() - started
     result = {"ok": proc.returncode == 0 and not timed_out and not cancelled,
               "exit_code": proc.returncode,
@@ -430,6 +553,10 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
               "stderr": (stderr or "")[:max_output],
               "timed_out": timed_out, "cancelled": cancelled,
               "isolation": label, "duration_s": round(duration, 3)}
+    if os.name == "nt":
+        # Resource containment status only; never an isolation
+        # claim (see job_object_limits).
+        result["job_object"] = job_object
     if sandbox_fn is not None and \
             proc.returncode == _sandbox.SANDBOX_EXIT_CODE and \
             _sandbox.SANDBOX_FAIL_MARKER in (stderr or ""):
