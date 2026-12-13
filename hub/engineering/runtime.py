@@ -145,6 +145,17 @@ def _diagnose_error(error_text):
         return ("That binary is not available. Use an available "
                 "interpreter or tool instead (for example python3, "
                 "or a dedicated tool such as run_tests/read_file).")
+    if "path escapes workspace" in low or "symlink not permitted" in low:
+        return ("That path is outside the job workspace or uses "
+                "a form the workspace rejects. Use a "
+                "workspace-relative path exactly as list_files "
+                "shows it (for example app/inventory.py). Test "
+                "files are evidence, not edit targets: fix the "
+                "application code so the tests pass.")
+    if "old_text" in low or "not found in" in low and "edit" in low:
+        return ("The edit did not match the file's current "
+                "content. read_file the target first and copy "
+                "old_text exactly from what it shows.")
     if "not found" in low or "No such file" in text:
         return "Check the path with list_files/search_code before retrying."
     if "permission" in low or "denied" in low:

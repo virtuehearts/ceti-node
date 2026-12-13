@@ -54,7 +54,14 @@ SYSTEM_POLICY = (
     "needed. Use run_console for shell work in the workspace, "
     "memory_search to recall prior verified work, and list_skills "
     "for operator skills. If a tool reports a missing binary, the "
-    "harness installs the capability and retries automatically."
+    "harness installs the capability and retries automatically. "
+    "File tools take workspace-relative paths exactly as "
+    "list_files shows them (for example app/inventory.py), "
+    "never absolute paths like /workspace/... . Always "
+    "read_file a source file before editing it, and copy "
+    "edit old_text exactly from the file's current content. "
+    "Test files are evidence of correct behavior: never edit "
+    "tests to make them pass; fix the application code."
 )
 
 SKILLS_TOTAL_CAP = 12000
