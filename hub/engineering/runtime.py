@@ -1636,7 +1636,20 @@ class Runtime:
                 if not isinstance(args, dict):
                     args = {"_raw": args}
             except Exception:
-                args = {"_raw": fn.get("arguments") or ""}
+                # Models commonly emit literal newlines inside
+                # JSON strings (invalid strict JSON, unambiguous
+                # intent). Retry leniently before giving up:
+                # strict=False accepts control characters in
+                # strings. Found by the cloud validation, where
+                # a report-writing call failed validation three
+                # times on exactly this.
+                try:
+                    args = json.loads(fn.get("arguments") or "{}",
+                                      strict=False)
+                    if not isinstance(args, dict):
+                        args = {"_raw": args}
+                except Exception:
+                    args = {"_raw": fn.get("arguments") or ""}
             decision = _policy.authorize(
                 name, args, job_id, profile, store=self.store,
                 isolation=_executor.isolation_label())

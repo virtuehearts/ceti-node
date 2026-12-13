@@ -61,7 +61,13 @@ SYSTEM_POLICY = (
     "read_file a source file before editing it, and copy "
     "edit old_text exactly from the file's current content. "
     "Test files are evidence of correct behavior: never edit "
-    "tests to make them pass; fix the application code."
+    "tests to make them pass; fix the application code. When "
+    "the work is done and the tests pass, write the report "
+    "artifact the criteria name and finish with a plain "
+    "summary message (no tool call): mission verification "
+    "then runs automatically against the acceptance criteria. "
+    "Do not loop re-running tests or verify_task after they "
+    "pass."
 )
 
 SKILLS_TOTAL_CAP = 12000

@@ -244,7 +244,7 @@ def verify_criteria(store, job_id, workspace, criteria, task_id="",
     criteria = normalize_criteria(criteria)
     results = []
     if not criteria:
-        return {"verified": False, "results": [],
+        return {"verified": False, "ok": False, "results": [],
                 "reason": "no acceptance criteria: no independent check can run"}
     all_ok = True
     for criterion in criteria:
@@ -263,5 +263,10 @@ def verify_criteria(store, job_id, workspace, criteria, task_id="",
                         "detail": detail, "evidence_id": evidence_id,
                         "path": path, "sha256": sha})
         all_ok = all_ok and ok
-    return {"verified": all_ok, "results": results,
+    # "ok" mirrors "verified" so tool-outcome classification
+    # treats a passing verification as success, not as a
+    # negative result feeding diagnosis/escalation (found by
+    # the cloud validation: a model whose verify_task passed
+    # was told it had erred and looped re-verifying).
+    return {"verified": all_ok, "ok": all_ok, "results": results,
             "reason": "all criteria passed" if all_ok else "one or more criteria failed"}
