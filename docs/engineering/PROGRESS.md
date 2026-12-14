@@ -1570,6 +1570,86 @@ unchanged from the baseline's counting basis; QEMU file
   "No citations" warning (§8) were out of this pass's scope
   and remain open.
 
+### 10. Last named rough edges closed (2026-12-14)
+
+The four edges §8–§9 left named, fixed with regression tests
+and same-session before/after measurements (scripted harness:
+real bridge + store, 30 seeded receipts, 31 seeded jobs;
+QEMU numbers on the TCG guest under LoRA-track contention).
+
+**Redundant chain verification** (`328630a`).
+`_ledger_snapshot` returns height; `verify_all` carries the
+ledger verdict (ok/height/error) in its result; `bridge.verify`
+reuses it instead of calling `regula.verify` a second time
+(the standalone call remains for paths with no snapshot).
+Failure details and check order unchanged; tamper tests
+green, including a new snapshot-tamper test.
+
+| Measure | Before | After |
+|---|---|---|
+| chain verifications per `bridge.verify` | 2 | 1 |
+| verify, 30 receipts, height 31 | 2.8–3.6 s | 2.3–2.7 s |
+| verify, 30 receipts, height 201 | ~24.6–28.2 s (sum of both passes) | 13.4–16.6 s |
+
+On a short chain the per-receipt store writes are the larger
+share; on a realistic ledger the second chain pass was half
+the cost and is now gone.
+
+**Jobs-list payload slimming** (`8383423`). `list_jobs` ships
+only the seven fields the queue rows render (id, status,
+worker_active, queue_group, queue_position, goal,
+launch_error); sorting still uses the full summary
+internally, and model/provider/calls/usage/timestamps stay
+on the per-job status endpoint. UI rendering identical.
+Payload on 31 seeded jobs: **15,729 B → 10,720 B (−32%)**,
+507 → 346 B/job; the 200-char goal is most of what remains.
+
+**QEMU reaping + boot-path cost** (`cc5fa3b`). `_kill` now
+waits in a bounded loop (re-issuing the group kill) until
+the child is reaped; a child that still cannot be reaped is
+tracked and swept on later start/stop instead of dropped as
+a zombie. The executor stops a dead guest before replacing
+it (control dir, log handle, child). Guests get
+`PR_SET_PDEATHSIG` on Linux, so a SIGKILLed worker no
+longer orphans a running guest holding the workspace share
+(the §8 "zombies after kills"). Boot-path: `probe_qemu`
+re-hashed the ~200 MB guest image and re-ran accel
+detection on **every** tool call (0.59–0.91 s);
+`guest_status`/`detect_accel` are now cached under stat
+signatures (manifest hash in the key), so an unchanged
+image costs a stat + a 17 KB hash (~0.000 s measured) and
+any change re-verifies in full — tamper-after-cache is
+tested. Guest boot itself is TCG/load-bound (53 s quiet,
+77–114 s under contention; `-nodefaults` measured, no
+attributable gain, not adopted). Escape suite **22/22**.
+
+**Refusal "No citations" warning** (`04c0ccf`).
+`conversation.chat` flags the instructed refusal
+(`REFUSAL_TEXT`) in its result and the `chat_answer` event;
+history passes the flag + `invalid_citations` through. The
+console suppresses the warning for a refusal with no
+dropped citations and keeps it for real uncited answers —
+including answers whose invented citations were dropped.
+Legacy transcripts match on the refusal text itself.
+DOM-verified in Chromium: refusal clean, dropped-citation
+answer warns, cited answer chips render.
+
+**Suite:** **803 tests OK (skipped=1)** chunked per file
+(791 baseline + 12 new regression tests; custom-harness
+"Ran 0" files unchanged from the baseline's counting
+basis; QEMU file 30 OK including integration).
+
+**Verdict:** the named rough edges from §8–§9 are closed.
+Accepted trade-offs that remain, stated plainly: guest boot
+latency under TCG is inherent (warm-guest reuse already
+amortizes it; WHPX/KVM hosts boot in seconds); the probe
+cache trusts stat signatures between full verifications
+(the manifest hash is in the key, and the threat model is
+corruption/build drift, not a filesystem-write attacker who
+could equally replace the QEMU binary); verify still pays
+one full chain pass plus per-receipt store writes, which is
+the honest cost of checking every signature.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the
