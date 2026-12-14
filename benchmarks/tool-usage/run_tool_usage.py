@@ -129,7 +129,15 @@ class LocalServer:
             raise SystemExit(
                 "port %d already has a listener; free it first"
                 % self.port)
-        server = find_server()
+        # Chat/tool-calling harness only: the EmbeddingGemma
+        # build gate (find_server's default min_build) does not
+        # apply here, and an explicit LLAMA_BIN operator
+        # override must win. (On the 2026-12-13 post-reboot VM
+        # incarnation the default b11941 binary SIGILLs during
+        # model load while the box's llama-safe build loads
+        # fine; LLAMA_BIN selects it. The chosen binary is
+        # recorded in the results JSON.)
+        server = find_server(min_build=None)
         if not server:
             raise SystemExit("no llama-server found (find_server)")
         self.binary = server

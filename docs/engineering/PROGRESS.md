@@ -735,7 +735,7 @@ JSON `<tool_call>` shape) passed via the runner's new
 Gemma returns structured tool calls and completes the
 tool-result turn correctly (direct probe verified).
 
-**Gemma leg — partial (box contention):** t01 list-files
+**Gemma leg — first window (box contention):** t01 list-files
 **FAIL** (1247 s, 3 calls, 7,532 tokens in): Gemma's first
 worker turn emitted seven `install_capability` calls
 (adb, arm_cross_gcc, venv, … — it fixated on provisioning
@@ -763,6 +763,89 @@ capability context in the worker prompt is a candidate
 for task-relevance gating; changing it mid-comparison
 would break 3B/Gemma comparability, so it is recorded as
 a finding, not changed here.
+
+**Gemma leg — window completed (2026-12-13/14):** the leg
+resumed under a box gate (LoRA-track ports 11462/63/64
+down, obtainable memory ≥ 3.8 GB, load < 8). One gate
+deviation, recorded honestly: the brief's literal
+"available RAM > 3.5 GB" is unreachable on this VM — its
+virtio balloon holds up to ~5.2 GB of the 8 GB guest, so
+MemAvailable understates obtainable memory (verified
+2026-12-13: allocating 2.5 GB deflated the balloon
+4570→0 MB and MemAvailable then read 5261 MB). The gate
+used obtainable = MemAvailable + Balloon ≥ 3800 MB; the
+port condition stayed absolute, and transport-invalidated
+results were excluded rather than reported. Binary
+provenance: t01/t02 ran on llama-app build 11941; after a
+VM replacement that binary SIGILLs during model load on
+this incarnation (controlled load test, rc=-4 at
+threadpool init), so later attempts ran on `llama-safe`
+(0.9.0-dev build 1) via `LLAMA_BIN` — same model,
+template, and budgets; the runner now passes
+`min_build=None` to `find_server` (chat/tool-calling
+only; the ≥11630 gate protects EmbeddingGemma-2, which
+the suite does not use) and records the binary in
+results. Tree state: t01 on the `80a45f8`-era tree, t02
+on `acf1f20`, later attempts on `a895e13`+ (conversational
+and file-browser changes are additive to the worker
+path).
+
+Valid merged results (`gemma-3-4b-it-full.json`, detail
+in `benchmarks/tool-usage/results/RESULTS.md`): **0/2
+passed**; first-tool correct 0%; key tools 0%; failed
+tool calls 5/7 (71%); parse failures 0; loops 0; mean
+8622/572 tokens in/out; mean wall 1467.5 s; difficulty
+cliff **t01** (first ladder rung).
+
+| Task | Lvl | Pass | Tools | Failed | Parse fail | Loops | Calls | Tok in/out | Wall s | Status |
+|---|---|---|---|---|---|---|---|---|---|---|
+| t01 list-files | 1 | FAIL | 7 | 5 | 0 | 0 | 2 | 7532/718 | 1247 | waiting_approval |
+| t02 read-value | 1 | FAIL | 0 | 0 | 0 | 0 | 7 | 9713/426 | 1688 | budget_exhausted |
+
+t02 confirms the t01 reading with a second failure mode:
+Gemma never called a tool — empty turn → claim →
+verification failed → narration ("I need to create the
+`answer.txt` file…") with no tool call → claim →
+verification failed → budget exhausted (receipts 1/1
+verified; `answer.txt=''` vs want `'8471'`). Both valid
+failures are judgment/initiative (wrong-tool fixation;
+narration without calls), never format: 0 parse failures
+across both, probe structured=1. WORKER reading: Gemma
+3 4B as-is is not a viable WORKER under the current
+worker prompt. Against the base 3B where known: base
+Qwen2.5-Coder-3B on the LoRA track's held-out test20
+T01 made a correct first call then wandered — a
+different failure mode; Gemma never reaches a correct
+first tool. The 3B's numbers on this suite land with
+the LoRA track's base-vs-LoRA leg.
+
+Not completed validly in the window: t04, t05, t03,
+t06, t07, t12, t11, t08, t09, t10. A t04/t05 attempt
+(2026-12-14 02:46Z) was transport-invalidated — three
+`provider_error: URLError` per job after the LoRA
+track's server resumed on :11462 and contended the box
+(t05 settled in 5 s with no usage recorded) — excluded
+from findings, JSON preserved as
+`invalid-transport-1797216350.json`. The window then
+closed under the yield rule (LoRA ports up = gate
+closed); the remaining tasks resume on the next quiet
+window with the same one-command entry point.
+
+**Screenshots:** `22-tool-usage-midrun.png` shows a real
+running mission (job `0bac31fb`, t08 fix-one-defect:
+detect_host and ensure_capability:python
+verified_complete, test run in progress, tool calls and
+receipts in the terminal log). The capture driver was
+fixed to click the actual job button (it had clicked the
+queue header, leaving the detail pane unloaded) and to
+wait 3600 s for ≥3 finished tool calls (turns take
+15–25 min on this box). A runtime restart during the
+settle wait killed the driver and its servers before the
+final-state shot; the mid-run shot (242,940 B,
+sha256-verified) survived and is the evidence of record.
+The driver names its outputs 11/12; they are filed as
+22 (23 when re-captured) because 11–21 belong to the
+conversational/file-browser tracks.
 
 ### 4. Conversational layer: jobs queue, job chat, interrupt, clarification
 
