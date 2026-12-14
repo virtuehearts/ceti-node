@@ -102,6 +102,10 @@ class Profile:
     model: str
     key_env: str = ""
     allow_host: bool = False
+    # Agent-initiated host installs: the operator enables the
+    # capability per profile; each install still needs its own
+    # approval. Default off (fail closed).
+    allow_install: bool = False
     max_calls: int = 12
     max_output: int = 1024
     provider: str = "custom"
@@ -665,7 +669,8 @@ class ConsoleBridge:
         capability = CapabilityProfile(
             allow_host_diagnostics=bool(prof.allow_host),
             allow_private_data_external=bool(prof.allow_private_data),
-            allow_escalation=bool(prof.allow_external))
+            allow_escalation=bool(prof.allow_external),
+            allow_install=bool(getattr(prof, "allow_install", False)))
         disclosure = "external_ok" if (
             prof.allow_external and prof.allow_private_data) \
             else "local_only"

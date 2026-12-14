@@ -387,6 +387,10 @@ def _engineering_profiles():
         base="http://127.0.0.1:%d/v1" % chat_port(),
         model=local_model, provider="local", priority=10,
         context_limit=ctx if isinstance(ctx, int) else None,
+        # Agent-initiated host installs stay off unless the
+        # operator opts in (CETI_ALLOW_INSTALL=1); each install
+        # still needs its own approval card.
+        allow_install=os.environ.get("CETI_ALLOW_INSTALL") == "1",
         capabilities=("code", "tools", "diagnostics"))
     from .cloud import PROVIDERS
     for name in ("openrouter", "orcarouter", "nvidia"):

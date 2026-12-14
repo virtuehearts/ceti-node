@@ -173,6 +173,29 @@ class ConsoleBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.bridge.provider_priority("local", 5)
 
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_allow_install_profile_reaches_runtime(self, popen):
+        # E2E finding: the bridge Profile had no allow_install
+        # field and _create_via_runtime never mapped it, so
+        # agent-initiated host installs could never park for
+        # approval through the console — the deterministic
+        # ensure step failed the job outright.
+        popen.side_effect = fake_popen_factory([])
+        bridge = ConsoleBridge(
+            self.root,
+            {"local": Profile("http://localhost:8080/v1", "mock",
+                              allow_install=True)},
+            self.tmp.name)
+        j = bridge.start("audit", "local", clarify=False)
+        job = bridge._store.get_job(j["id"])
+        self.assertTrue(
+            (job["config"]["profile"] or {}).get("allow_install"))
+        # Default stays off (fail closed).
+        j2 = self.bridge.start("audit", "local", clarify=False)
+        job2 = self.bridge._store.get_job(j2["id"])
+        self.assertFalse(
+            (job2["config"]["profile"] or {}).get("allow_install"))
+
     def test_unknown_profile(self):
         with self.assertRaises(ValueError):
             self.bridge.start("audit", "https://unknown")
