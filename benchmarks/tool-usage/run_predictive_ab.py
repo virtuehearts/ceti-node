@@ -48,18 +48,25 @@ LORA_PORTS = (11462, 11463, 11464)
 # rarely reaches 3.5 GB under current host pressure; the
 # 6 GB cgroup cap is the binding constraint (stack ~2.2 GB
 # + two small servers fit at 2.6 GB available).
-MIN_MEM_MB = 2600
+MIN_MEM_MB = 3400
 
 
 def _mem_available_mb():
+    """Obtainable RAM: MemAvailable + Balloon (the virtio
+    balloon understates obtainable memory in MemAvailable
+    alone; see run_assist_ab._mem_available_mb)."""
+    avail = 0
+    balloon = 0
     try:
         with open("/proc/meminfo") as f:
             for line in f:
                 if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) // 1024
+                    avail = int(line.split()[1]) // 1024
+                elif line.startswith("Balloon:"):
+                    balloon = int(line.split()[1]) // 1024
     except OSError:
         pass
-    return 0
+    return avail + balloon
 
 
 def _port_listening(port):
@@ -232,6 +239,37 @@ def make_profiles(worker_server, reasoner_server, worker_port,
     ]
 
 
+def transport_invalid(job):
+    """Provider transport died mid-task (retry-budget
+    exhaustion): infrastructure evidence, not model
+    evidence. Mirrors run_assist_ab.transport_invalid."""
+    return (job or {}).get("status") == "budget_exhausted" and \
+        (job or {}).get("exhausted_dimension") == "retries"
+
+
+def ensure_servers(servers, result, force=False):
+    """Restart any model server that stopped answering."""
+    for server in servers:
+        if not force:
+            try:
+                models = suite_runner.http_json(
+                    "http://127.0.0.1:%d/v1/models" % server.port,
+                    timeout=15)
+                if models:
+                    continue
+            except Exception:
+                pass
+        print("model server on %d not answering; restarting"
+              % server.port, flush=True)
+        try:
+            server.stop()
+        except Exception:
+            pass
+        server.start()
+        result["server_restarts"] = \
+            result.get("server_restarts", 0) + 1
+
+
 def run_history_task(htask, runtime, store, run_root, model_label):
     project = os.path.join(run_root, "%s-%s" % (htask["id"],
                                                 model_label),
@@ -259,6 +297,7 @@ def run_history_task(htask, runtime, store, run_root, model_label):
     passed = bool(htask["verify"](workspace))
     return {"id": htask["id"], "model": model_label,
             "pass": passed, "job_status": job.get("status"),
+            "valid": not transport_invalid(job),
             "job_id": job_id, "wall_seconds": round(wall, 1)}
 
 
@@ -357,6 +396,9 @@ def run_suite_task(task, runtime, store, run_root, predictive_on,
     return {
         "id": task["id"], "name": task["name"],
         "level": task["level"], "pass": bool(passed),
+        "valid": not transport_invalid(job),
+        "provider_errors": sum(
+            1 for e in events if e.get("kind") == "provider_error"),
         "job_id": job_id, "job_status": job.get("status"),
         "error": error, "tool_sequence": sequence,
         "tool_calls": len(journal),
@@ -384,12 +426,15 @@ def run_suite_task(task, runtime, store, run_root, predictive_on,
 
 
 def summarize(rows):
+    invalid = [r for r in rows if r.get("valid") is False]
+    rows = [r for r in rows if r.get("valid") is not False]
     total = len(rows)
     passed = sum(1 for r in rows if r["pass"])
     tokens = sum((r.get("tokens_in") or 0) + (r.get("tokens_out")
                                               or 0) for r in rows)
     return {
         "passed": passed, "total": total,
+        "invalid": len(invalid),
         "pass_rate": round(passed / total, 3) if total else None,
         "tokens_total": tokens,
         "tokens_per_verified": (round(tokens / passed, 1)
@@ -463,6 +508,10 @@ def main():
     ap.add_argument("--history-root", default="")
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
     ap.add_argument("--window-wait-s", type=int, default=7200)
+    ap.add_argument("--resume", default="",
+                    help="results JSON from an interrupted run; "
+                         "history and valid completed tasks are "
+                         "reused")
     args = ap.parse_args()
 
     worst, pair = overlap_max()
@@ -479,25 +528,36 @@ def main():
                   if c.strip()]
 
     os.makedirs(args.out, exist_ok=True)
-    stamp = int(time.time())
-    run_root = os.path.join(args.out, "runs",
-                            "predictive-ab-%s-%d" % (args.label,
-                                                     stamp))
-    os.makedirs(run_root, exist_ok=True)
-    result = {
-        "label": args.label,
-        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                    time.gmtime()),
-        "worker_model": os.path.basename(
-            os.path.expanduser(args.worker_model)),
-        "reasoner_model": os.path.basename(
-            os.path.expanduser(args.reasoner_model)),
-        "budgets": suite_runner.BUDGETS,
-        "history_overlap_max_jaccard": round(worst, 3),
-        "history": [], "conditions": {},
-    }
-    out_path = os.path.join(
-        args.out, "predictive-ab-%s-%d.json" % (args.label, stamp))
+    if args.resume:
+        with open(args.resume) as f:
+            result = json.load(f)
+        run_root = result["run_root"]
+        out_path = args.resume
+        result.setdefault("resumed_at", []).append(
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        print("resuming %s (run root %s)" % (out_path, run_root),
+              flush=True)
+    else:
+        stamp = int(time.time())
+        run_root = os.path.join(args.out, "runs",
+                                "predictive-ab-%s-%d" % (args.label,
+                                                         stamp))
+        os.makedirs(run_root, exist_ok=True)
+        result = {
+            "label": args.label,
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                        time.gmtime()),
+            "run_root": run_root,
+            "worker_model": os.path.basename(
+                os.path.expanduser(args.worker_model)),
+            "reasoner_model": os.path.basename(
+                os.path.expanduser(args.reasoner_model)),
+            "budgets": suite_runner.BUDGETS,
+            "history_overlap_max_jaccard": round(worst, 3),
+            "history": [], "conditions": {},
+        }
+        out_path = os.path.join(
+            args.out, "predictive-ab-%s-%d.json" % (args.label, stamp))
 
     def save():
         with open(out_path, "w") as f:
@@ -561,7 +621,12 @@ def main():
         # ---- history generation (shared by both conditions) ----
         history_root = args.history_root or os.path.join(
             run_root, "history")
-        if not args.skip_history:
+        history_done = bool(result.get("history_outcomes")) and \
+            os.path.isdir(history_root)
+        if history_done:
+            print("history: reused from interrupted run (%s)"
+                  % result.get("history_outcomes"), flush=True)
+        if not args.skip_history and not history_done:
             os.makedirs(history_root, exist_ok=True)
             hstore = _store.Store(history_root)
             for label, profs in (
@@ -584,8 +649,26 @@ def main():
                     print("== history [%s] %s %s"
                           % (label, htask["id"], htask["title"]),
                           flush=True)
-                    r = run_history_task(htask, runtime, hstore,
-                                         history_root, label)
+                    r = None
+                    for attempt in range(3):
+                        ensure_servers(
+                            (worker_server, reasoner_server),
+                            result, force=attempt > 0)
+                        r = run_history_task(htask, runtime, hstore,
+                                             history_root, label)
+                        if r.get("valid") is not False:
+                            break
+                        result.setdefault(
+                            "invalid_attempts", []).append(
+                            {"eval": "history", "id": htask["id"],
+                             "model": label,
+                             "attempt": attempt + 1,
+                             "job_id": r.get("job_id")})
+                        save()
+                        print("   INVALID attempt %d (transport); "
+                              "restarting servers and rerunning"
+                              % (attempt + 1), flush=True)
+                    r["attempts"] = attempt + 1
                     result["history"].append(r)
                     save()
                     print("   %s status=%s wall=%.0fs"
@@ -605,18 +688,35 @@ def main():
         for cond in conditions:
             predictive_on = cond == "predictive"
             cond_root = os.path.join(run_root, cond)
-            if os.path.exists(cond_root):
-                shutil.rmtree(cond_root)
-            shutil.copytree(history_root, cond_root)
+            prior = (result.get("conditions") or {}).get(cond) or {}
+            resumed_cond = bool(prior.get("tasks")) and \
+                os.path.isdir(cond_root)
+            if resumed_cond:
+                print("condition %s: resuming store with %d "
+                      "recorded tasks" % (cond,
+                                          len(prior["tasks"])),
+                      flush=True)
+            else:
+                if os.path.exists(cond_root):
+                    shutil.rmtree(cond_root)
+                shutil.copytree(history_root, cond_root)
             store = _store.Store(cond_root)
             router = _router.Router(profiles=profiles, store=store)
             runtime = _runtime.Runtime(
                 store, data_dir=os.path.join(cond_root, "regula"),
                 provider=router, profile=cap_profile)
-            cond_result = {"tasks": []}
+            cond_result = prior if resumed_cond else {"tasks": []}
+            cond_result["tasks"] = [
+                r for r in cond_result.get("tasks") or []
+                if r.get("valid") is not False]
             result["conditions"][cond] = cond_result
             save()
+            done_ids = {r["id"] for r in cond_result["tasks"]}
             for task in selected:
+                if task["id"] in done_ids:
+                    print("== [%s] %s (resumed: done)"
+                          % (cond, task["id"]), flush=True)
+                    continue
                 if not wait_window(args.window_wait_s,
                                    "%s %s" % (cond, task["id"]),
                                    need_ram=False):
@@ -624,23 +724,45 @@ def main():
                         "box window closed mid-run; stopping")
                 print("== [%s] %s %s" % (cond, task["id"],
                                          task["name"]), flush=True)
-                try:
-                    r = run_suite_task(
-                        task, runtime, store, cond_root,
-                        predictive_on, worker_server.model_id,
-                        reasoner_server.model_id)
-                except Exception as exc:
-                    r = {"id": task["id"], "name": task["name"],
-                         "level": task["level"], "pass": False,
-                         "error": "runner: %s: %s"
-                         % (type(exc).__name__, exc),
-                         "tool_calls": 0, "failed_tool_calls": 0,
-                         "tool_parse_failures": 0,
-                         "loop_corrections": 0, "inference_calls": 0,
-                         "tokens_in": 0, "tokens_out": 0,
-                         "wall_seconds": 0.0,
-                         "wasted_worker_calls": 0,
-                         "verify_detail": "runner exception"}
+                r = None
+                for attempt in range(3):
+                    ensure_servers(
+                        (worker_server, reasoner_server), result,
+                        force=attempt > 0)
+                    try:
+                        r = run_suite_task(
+                            task, runtime, store, cond_root,
+                            predictive_on, worker_server.model_id,
+                            reasoner_server.model_id)
+                    except Exception as exc:
+                        r = {"id": task["id"], "name": task["name"],
+                             "level": task["level"], "pass": False,
+                             "valid": False, "provider_errors": 0,
+                             "error": "runner: %s: %s"
+                             % (type(exc).__name__, exc),
+                             "tool_calls": 0, "failed_tool_calls": 0,
+                             "tool_parse_failures": 0,
+                             "loop_corrections": 0,
+                             "inference_calls": 0,
+                             "tokens_in": 0, "tokens_out": 0,
+                             "wall_seconds": 0.0,
+                             "wasted_worker_calls": 0,
+                             "verify_detail": "runner exception"}
+                    if r.get("valid") is not False:
+                        break
+                    result.setdefault(
+                        "invalid_attempts", []).append(
+                        {"eval": cond, "id": task["id"],
+                         "attempt": attempt + 1,
+                         "job_id": r.get("job_id"),
+                         "provider_errors":
+                             r.get("provider_errors"),
+                         "error": r.get("error")})
+                    save()
+                    print("   INVALID attempt %d (transport); "
+                          "restarting servers and rerunning"
+                          % (attempt + 1), flush=True)
+                r["attempts"] = attempt + 1
                 cond_result["tasks"].append(r)
                 cond_result["summary"] = summarize(
                     cond_result["tasks"])

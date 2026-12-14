@@ -223,6 +223,15 @@ class PredictiveEngine:
                 else:
                     counts["skipped"] += 1
                     continue
+                if not success and \
+                        full_job.get("status") == \
+                        "budget_exhausted" and \
+                        full_job.get("exhausted_dimension") == \
+                        "retries":
+                    # Provider transport death, not a model
+                    # outcome: never index it as a failure.
+                    counts["skipped"] += 1
+                    continue
                 model, provider, tokens = self._task_model(
                     job_id, task.get("id") or "")
                 if not model:

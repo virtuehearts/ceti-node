@@ -47,27 +47,39 @@ import tasks as suite_tasks  # noqa: E402
 
 TEST20_DIR = os.path.expanduser("~/workspace/tool-lora-3b/test20")
 LORA_PORTS = (11462, 11463, 11464)
-# Start gate: host MemAvailable rarely reaches 3.5 GB now
-# (host-level pressure; observed peaks 3.5 GB in gaps, typical
-# 2.6-3.0 GB with the stack up). The binding constraint is
-# the 6 GB cgroup cap: stack (~2.2 GB) + this server
-# (~3.1 GB RSS measured) fits with headroom at 2.6 GB
-# available. LoRA ports down remains the priority gate.
-MIN_MEM_MB = 2600
+# Start gate on obtainable RAM (MemAvailable + Balloon; see
+# _mem_available_mb). The binding constraint is the 6 GB
+# cgroup cap: stack (~2.2 GB) + this server (~3.1 GB RSS
+# measured) fits when ~3.0 GB is obtainable. LoRA ports
+# down remains the priority gate.
+MIN_MEM_MB = 3000
 
 # ----------------------------------------------------------------
 # Box gating
 
 
 def _mem_available_mb():
+    """Obtainable RAM: MemAvailable + Balloon.
+
+    This VM's virtio balloon holds up to ~5.2 GB, so
+    MemAvailable alone understates what allocation can
+    actually obtain (verified by controlled probe: balloon
+    deflates to 0 under pressure). Gating on MemAvailable
+    alone made windows unreachable while memory was in fact
+    obtainable; the binding limit is the 6 GB cgroup cap,
+    which stack + one 3B server fits."""
+    avail = 0
+    balloon = 0
     try:
         with open("/proc/meminfo") as f:
             for line in f:
                 if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) // 1024
+                    avail = int(line.split()[1]) // 1024
+                elif line.startswith("Balloon:"):
+                    balloon = int(line.split()[1]) // 1024
     except OSError:
         pass
-    return 0
+    return avail + balloon
 
 
 def _port_listening(port):
@@ -502,9 +514,13 @@ def run_suite_task(task, runtime, store, run_root, assist_on):
                     guidance_examples,
                     int(data.get("examples") or 0))
     first_tool = sequence[0] if sequence else None
+    invalid = transport_invalid(job, events)
     return {
         "id": task["id"], "name": task["name"],
         "level": task["level"], "pass": bool(passed),
+        "valid": not invalid,
+        "provider_errors": sum(
+            1 for e in events if e.get("kind") == "provider_error"),
         "job_id": job_id, "job_status": job.get("status"),
         "error": error, "tool_sequence": sequence,
         "tool_calls": len(journal),
@@ -612,6 +628,9 @@ def run_test20_task(task, runtime, store, run_root, assist_on,
     return {
         "id": task["id"], "category": task.get("category"),
         "pass": bool(full.get("pass")),
+        "valid": not transport_invalid(job, events),
+        "provider_errors": sum(
+            1 for e in events if e.get("kind") == "provider_error"),
         "tool_only_pass": bool(tool_score.get("pass")),
         "tool_score": tool_score, "full_score": full,
         "job_id": job_id, "job_status": job.get("status"),
@@ -634,6 +653,11 @@ def run_test20_task(task, runtime, store, run_root, assist_on,
 
 
 def summarize(rows):
+    # Transport-invalid rows (server died mid-task) are not
+    # model evidence: rates cover valid rows only, and the
+    # invalid count is reported alongside.
+    invalid = [r for r in rows if r.get("valid") is False]
+    rows = [r for r in rows if r.get("valid") is not False]
     total = len(rows)
     passed = sum(1 for r in rows if r["pass"])
     tool_calls = sum(r.get("tool_calls") or 0 for r in rows)
@@ -643,6 +667,9 @@ def summarize(rows):
     off_path = sum(r.get("off_path_calls") or 0 for r in rows)
     return {
         "passed": passed, "total": total,
+        "invalid": len(invalid),
+        "provider_errors": sum(r.get("provider_errors") or 0
+                               for r in rows),
         "pass_rate": round(passed / total, 3) if total else None,
         "tool_calls": tool_calls,
         "failed_call_rate": round(failed / tool_calls, 3)
@@ -677,10 +704,14 @@ def md_table(off_rows, on_rows, summary_off, summary_on, title):
     on_by_id = {r["id"]: r for r in on_rows}
     for r in off_rows:
         o = on_by_id.get(r["id"], {})
+
+        def _cell(row):
+            if row.get("valid") is False:
+                return "INVALID"
+            return "PASS" if row.get("pass") else "fail"
         lines.append(
             "| %s | %s | %s | %s | %s | %s | %s |" % (
-                r["id"], "PASS" if r["pass"] else "fail",
-                "PASS" if o.get("pass") else "fail",
+                r["id"], _cell(r), _cell(o),
                 r.get("tool_calls"), o.get("tool_calls"),
                 r.get("tokens_in"), o.get("tokens_in")))
     lines += ["",
@@ -715,18 +746,22 @@ def md_table(off_rows, on_rows, summary_off, summary_on, title):
 # ----------------------------------------------------------------
 
 
-def ensure_server(server, result):
+def ensure_server(server, result, force=False):
     """Restart the model server if it died (OOM under box
     contention killed it once mid-run; a dead server would
-    otherwise record URLError retries as task failures)."""
-    try:
-        models = suite_runner.http_json(
-            "http://127.0.0.1:%d/v1/models" % server.port,
-            timeout=15)
-        if models:
-            return
-    except Exception:
-        pass
+    otherwise record URLError retries as task failures).
+    force=True restarts unconditionally (after a transport-
+    invalid task: the server may answer /v1/models while
+    chat calls still fail)."""
+    if not force:
+        try:
+            models = suite_runner.http_json(
+                "http://127.0.0.1:%d/v1/models" % server.port,
+                timeout=15)
+            if models:
+                return
+        except Exception:
+            pass
     print("model server not answering; restarting", flush=True)
     try:
         server.stop()
@@ -736,6 +771,29 @@ def ensure_server(server, result):
     result["server_restarts"] = result.get("server_restarts", 0) + 1
     print("model server restarted (count %d)"
           % result["server_restarts"], flush=True)
+
+
+def transport_invalid(job, events):
+    """A task whose provider transport died mid-run.
+
+    Retry-budget exhaustion (budget_exhausted with the
+    retries dimension) means the final provider calls all
+    failed at transport: the model never got to act, so the
+    row measures infrastructure, not the model. Such rows
+    are invalid measurement attempts: rerun after a server
+    restart, never counted as model failures."""
+    if (job or {}).get("status") != "budget_exhausted":
+        return False
+    if (job or {}).get("exhausted_dimension") == "retries":
+        return True
+    for event in events or []:
+        if event.get("kind") != "budget_exhausted":
+            continue
+        data = event.get("data") or {}
+        if isinstance(data, dict) and \
+                data.get("dimension") == "retries":
+            return True
+    return False
 
 
 def main():
@@ -927,6 +985,32 @@ def main():
             cond_result["seed_bank"] = seed_report
             result["conditions"][cond] = cond_result
             save()
+            # Rows recorded before validity tracking existed
+            # (interrupted fragments) get their validity
+            # recomputed from the store; invalid rows are
+            # dropped so the task reruns.
+            for key in ("suite", "test20"):
+                kept = []
+                for row in cond_result.get(key) or []:
+                    if "valid" not in row and row.get("job_id"):
+                        job = store.get_job(row["job_id"]) or {}
+                        events = store.list_events(
+                            row["job_id"], limit=5000)
+                        row["valid"] = not transport_invalid(
+                            job, events)
+                        row["provider_errors"] = sum(
+                            1 for e in events
+                            if e.get("kind") == "provider_error")
+                    if row.get("valid") is False:
+                        cond_result.setdefault(
+                            "invalid_attempts", []).append(
+                            {"eval": key, "id": row.get("id"),
+                             "job_id": row.get("job_id"),
+                             "provider_errors":
+                                 row.get("provider_errors")})
+                    else:
+                        kept.append(row)
+                cond_result[key] = kept
             suite_done = {r["id"] for r in cond_result.get("suite")
                           or []}
             test20_done = {r["id"] for r in cond_result.get("test20")
@@ -947,27 +1031,62 @@ def main():
                     if not wait_window(args.window_wait_s,
                                        "suite %s %s"
                                        % (cond, task["id"]),
-                                       min_ram_mb=600):
+                                       min_ram_mb=1200):
                         raise SystemExit(
                             "box window closed mid-run; stopping")
                     print("== [%s] suite %s %s"
                           % (cond, task["id"], task["name"]),
                           flush=True)
-                    ensure_server(server, result)
-                    try:
-                        r = run_suite_task(task, runtime, store,
-                                           cond_root, assist_on)
-                    except Exception as exc:
-                        r = {"id": task["id"], "name": task["name"],
-                             "level": task["level"], "pass": False,
-                             "error": "runner: %s: %s"
-                             % (type(exc).__name__, exc),
-                             "tool_calls": 0, "failed_tool_calls": 0,
-                             "tool_parse_failures": 0,
-                             "loop_corrections": 0,
-                             "inference_calls": 0, "tokens_in": 0,
-                             "tokens_out": 0, "wall_seconds": 0.0,
-                             "verify_detail": "runner exception"}
+                    r = None
+                    for attempt in range(3):
+                        if attempt:
+                            if not wait_window(
+                                    args.window_wait_s,
+                                    "suite %s %s retry"
+                                    % (cond, task["id"]),
+                                    min_ram_mb=1200):
+                                raise SystemExit(
+                                    "box window closed "
+                                    "mid-run; stopping")
+                            ensure_server(server, result,
+                                          force=True)
+                        else:
+                            ensure_server(server, result)
+                        try:
+                            r = run_suite_task(task, runtime, store,
+                                               cond_root, assist_on)
+                        except Exception as exc:
+                            r = {"id": task["id"],
+                                 "name": task["name"],
+                                 "level": task["level"],
+                                 "pass": False, "valid": False,
+                                 "provider_errors": 0,
+                                 "error": "runner: %s: %s"
+                                 % (type(exc).__name__, exc),
+                                 "tool_calls": 0,
+                                 "failed_tool_calls": 0,
+                                 "tool_parse_failures": 0,
+                                 "loop_corrections": 0,
+                                 "inference_calls": 0,
+                                 "tokens_in": 0, "tokens_out": 0,
+                                 "wall_seconds": 0.0,
+                                 "verify_detail":
+                                     "runner exception"}
+                        if r.get("valid") is not False:
+                            break
+                        cond_result.setdefault(
+                            "invalid_attempts", []).append(
+                            {"eval": "suite", "id": task["id"],
+                             "attempt": attempt + 1,
+                             "job_id": r.get("job_id"),
+                             "provider_errors":
+                                 r.get("provider_errors"),
+                             "error": r.get("error")})
+                        save()
+                        print("   INVALID attempt %d (transport); "
+                              "restarting server and rerunning"
+                              % (attempt + 1), flush=True)
+                    r["attempts"] = attempt + 1
                     cond_result["suite"].append(r)
                     cond_result["suite_summary"] = summarize(
                         cond_result["suite"])
@@ -986,26 +1105,59 @@ def main():
                     if not wait_window(args.window_wait_s,
                                        "test20 %s %s"
                                        % (cond, task["id"]),
-                                       min_ram_mb=600):
+                                       min_ram_mb=1200):
                         raise SystemExit(
                             "box window closed mid-run; stopping")
                     print("== [%s] test20 %s %s"
                           % (cond, task["id"],
                              task.get("category")), flush=True)
-                    ensure_server(server, result)
-                    try:
-                        r = run_test20_task(task, runtime, store,
-                                            cond_root, assist_on,
-                                            scorer)
-                    except Exception as exc:
-                        r = {"id": task["id"], "pass": False,
-                             "error": "runner: %s: %s"
-                             % (type(exc).__name__, exc),
-                             "tool_calls": 0, "failed_tool_calls": 0,
-                             "tool_parse_failures": 0,
-                             "loop_corrections": 0,
-                             "inference_calls": 0, "tokens_in": 0,
-                             "tokens_out": 0, "wall_seconds": 0.0}
+                    r = None
+                    for attempt in range(3):
+                        if attempt:
+                            if not wait_window(
+                                    args.window_wait_s,
+                                    "test20 %s %s retry"
+                                    % (cond, task["id"]),
+                                    min_ram_mb=1200):
+                                raise SystemExit(
+                                    "box window closed "
+                                    "mid-run; stopping")
+                            ensure_server(server, result,
+                                          force=True)
+                        else:
+                            ensure_server(server, result)
+                        try:
+                            r = run_test20_task(task, runtime, store,
+                                                cond_root, assist_on,
+                                                scorer)
+                        except Exception as exc:
+                            r = {"id": task["id"], "pass": False,
+                                 "valid": False,
+                                 "provider_errors": 0,
+                                 "error": "runner: %s: %s"
+                                 % (type(exc).__name__, exc),
+                                 "tool_calls": 0,
+                                 "failed_tool_calls": 0,
+                                 "tool_parse_failures": 0,
+                                 "loop_corrections": 0,
+                                 "inference_calls": 0,
+                                 "tokens_in": 0, "tokens_out": 0,
+                                 "wall_seconds": 0.0}
+                        if r.get("valid") is not False:
+                            break
+                        cond_result.setdefault(
+                            "invalid_attempts", []).append(
+                            {"eval": "test20", "id": task["id"],
+                             "attempt": attempt + 1,
+                             "job_id": r.get("job_id"),
+                             "provider_errors":
+                                 r.get("provider_errors"),
+                             "error": r.get("error")})
+                        save()
+                        print("   INVALID attempt %d (transport); "
+                              "restarting server and rerunning"
+                              % (attempt + 1), flush=True)
+                    r["attempts"] = attempt + 1
                     cond_result["test20"].append(r)
                     cond_result["test20_summary"] = summarize(
                         cond_result["test20"])

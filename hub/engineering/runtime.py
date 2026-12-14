@@ -532,10 +532,46 @@ class Runtime:
                   "server": prediction.get("server", "unknown")})
         return task_role, routed_provider, wait_outcome, block_cloud
 
+    def _transport_failed(self, job_id, task_id):
+        """True when the task died of provider transport errors.
+
+        Retry-budget exhaustion means every provider call in
+        the final stretch failed at transport (server down,
+        connection reset, timeout): the model never got to
+        act, so the outcome says nothing about model or task.
+        Recording it as a failure caution / predictive outcome
+        would teach the memory layer that the *task* failed
+        when the *infrastructure* did. Terminal-state check:
+        the job sits in budget_exhausted with the retries
+        dimension recorded — a state only the provider-error
+        retry path produces, and one a later resume replaces
+        (status moves on), so a resumed-then-model-failed job
+        is never misread as a transport death."""
+        try:
+            job = self.store.get_job(job_id) or {}
+            return job.get("status") == "budget_exhausted" and \
+                job.get("exhausted_dimension") == "retries"
+        except Exception:
+            return False
+
     def _record_outcome(self, job, task, outcome_status):
         """Index a terminal task outcome + resolve its
         prediction (predictive jobs only, fail-soft)."""
         if task.get("kind") or not self._predictive_enabled(job):
+            return
+        if outcome_status != "verified_complete" and \
+                self._transport_failed(job["id"], task["id"]):
+            # Infrastructure death, not a model outcome: leave
+            # the prediction unresolved so calibration never
+            # counts it against the estimator or the model.
+            try:
+                self.store.add_event(
+                    job["id"], "learning_skipped_transport",
+                    "outcome not recorded: provider transport "
+                    "failure (retry budget exhausted)",
+                    task_id=task["id"])
+            except Exception:
+                pass
             return
         try:
             engine = self._predictive_engine()
@@ -1626,6 +1662,20 @@ class Runtime:
         harness mechanics, not model failures, and are skipped.
         """
         if task.get("kind") or not self._assist_enabled(job):
+            return
+        if self._transport_failed(job["id"], task["id"]):
+            # The provider transport died; the model never
+            # acted. A failure caution recorded here would
+            # teach future tasks to fear this task shape for
+            # an infrastructure reason.
+            try:
+                self.store.add_event(
+                    job["id"], "learning_skipped_transport",
+                    "failure not recorded: provider transport "
+                    "failure (retry budget exhausted)",
+                    task_id=task["id"])
+            except Exception:
+                pass
             return
         try:
             tools_seq = [

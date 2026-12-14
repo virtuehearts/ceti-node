@@ -442,6 +442,14 @@ class AssistEngine:
                         continue
                     if task["id"] in have_f:
                         continue
+                    full_job = self.store.get_job(job["id"]) or job
+                    if full_job.get("status") == \
+                            "budget_exhausted" and \
+                            full_job.get("exhausted_dimension") \
+                            == "retries":
+                        # Provider transport death: the model
+                        # never acted; not a failure caution.
+                        continue
                     tools_seq = [
                         r["tool"] for r in self.store.journal_list(job["id"])
                         if r.get("task_id") == task["id"]]

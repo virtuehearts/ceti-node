@@ -421,6 +421,35 @@ class RoutingTests(unittest.TestCase):
                          "worker-local")
         self.assertEqual(job["status"], "verified_complete", job)
 
+    def test_transport_death_records_no_outcome(self):
+        # Transport dead for every profile: retries exhaust.
+        # The outcome index and calibration must not count an
+        # infrastructure death as a model failure.
+        import urllib.error
+        self._seed_history()
+        outcomes_before = self.store.count_embeddings(
+            predictive.OUTCOME_KIND)
+
+        class DeadTransport:
+            def __call__(self, profile, payload):
+                raise urllib.error.URLError("connection refused")
+
+        runtime = self._runtime(DeadTransport())
+        job_id = self._job(runtime, predictive_routing=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "budget_exhausted", job)
+        self.assertEqual(job.get("exhausted_dimension"), "retries")
+        self.assertEqual(
+            self.store.count_embeddings(predictive.OUTCOME_KIND),
+            outcomes_before)
+        preds = self.store.list_predictions(job_id)
+        self.assertTrue(preds)
+        for pred in preds:
+            self.assertIsNone(pred.get("outcome"), pred)
+        kinds = [e.get("kind")
+                 for e in self.store.list_events(job_id)]
+        self.assertIn("learning_skipped_transport", kinds)
+
 
 if __name__ == "__main__":
     unittest.main()

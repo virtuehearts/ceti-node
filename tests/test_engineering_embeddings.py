@@ -480,6 +480,36 @@ class RuntimeWiringTests(unittest.TestCase):
                  for t in task_requests[0]["tools"]]
         self.assertEqual(set(names), set(tools.REGISTRY))
 
+    def test_transport_death_records_no_failure(self):
+        # Provider transport dead: every tool call raises
+        # URLError, retries exhaust. The model never acted, so
+        # no failure caution may be recorded — infrastructure
+        # death is not a model failure.
+        import urllib.error
+
+        def dead_provider(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 1,
+                                  "completion_tokens": 1,
+                                  "total_tokens": 2},
+                        "provider": "mock", "model": "mock-1",
+                        "routing_reason": "test planner"}
+            raise urllib.error.URLError("connection refused")
+
+        runtime = Runtime(
+            self.store, data_dir=self.data_dir,
+            provider=dead_provider, embedding_client=FakeEmbedder())
+        job_id = runtime.create_job(
+            "fix calc.py add function", project_path=self.project,
+            criteria=self._criteria(), embedding_assist=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "budget_exhausted", job)
+        self.assertEqual(job.get("exhausted_dimension"), "retries")
+        self.assertEqual(self.store.count_embeddings("failure"), 0)
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("learning_skipped_transport", kinds)
+
 
 if __name__ == "__main__":
     unittest.main()
