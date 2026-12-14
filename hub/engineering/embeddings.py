@@ -116,10 +116,12 @@ class EmbeddingClient:
     ``ok`` / ``down`` / ``unknown``.
     """
 
-    def __init__(self, endpoint=None, timeout=30, cooldown_s=60):
-        # 30 s: a timed embedding POST took 17.4 s on a loaded
-        # box (watchdog lesson 2026-11-07); a tighter timeout
-        # would mark a slow-but-alive server down.
+    def __init__(self, endpoint=None, timeout=45, cooldown_s=60):
+        # 45 s: a timed embedding POST took 17.4 s on a loaded
+        # box (watchdog lesson 2026-11-07), and batch requests
+        # under full contention exceeded 30 s while singles
+        # succeeded (seed-bank smoke, 2026-12-13); a tighter
+        # timeout would mark a slow-but-alive server down.
         self.endpoint = (endpoint
                          or os.environ.get("CETI_EMBEDDING_URL")
                          or DEFAULT_ENDPOINT)
@@ -143,7 +145,7 @@ class EmbeddingClient:
     # Texts per request. A single 31-text batch timed out on a
     # contended box while single embeds succeeded; chunking
     # keeps each request well inside the timeout.
-    BATCH_SIZE = 16
+    BATCH_SIZE = 8
 
     def embed(self, texts):
         texts = [str(t)[:8000] for t in (texts or [])]
@@ -259,7 +261,24 @@ class AssistEngine:
             vecs = self.client.embed(
                 [self._tool_text(spec) for _n, spec, _h in missing])
             if vecs is None:
-                return False
+                # Batch failed (timeout under contention is the
+                # usual cause): fall back to single embeds,
+                # which succeed where batches time out. The
+                # batch failure armed the client cooldown, so
+                # wait it out once first. Any stored vectors
+                # persist, so a later call only retries what is
+                # still missing.
+                wait = getattr(self.client, "_down_until", 0) \
+                    - time.time()
+                if 0 < wait <= 120:
+                    time.sleep(wait + 1)
+                vecs = []
+                for _n, spec, _h in missing:
+                    vec = self.client.embed_one(
+                        self._tool_text(spec))
+                    if not vec:
+                        return False
+                    vecs.append(vec)
             for (name, _spec, h), vec in zip(missing, vecs):
                 n = vector_norm(vec)
                 self.store.upsert_embedding(
