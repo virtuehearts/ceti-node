@@ -133,14 +133,18 @@ def _verify_receipt_against(store, receipt, ledger_ok,
 
 
 def _ledger_snapshot(data_dir):
-    """Verify the regula chain once; index events by hash."""
+    """Verify the regula chain once; index events by hash.
+
+    Returns (ok, height, error, events_by_hash). Height rides
+    along so callers never re-verify the chain just to learn it.
+    """
     from .. import regula
-    ok, _height, error = regula.verify(data_dir)
+    ok, height, error = regula.verify(data_dir)
     events_by_hash = {}
     if ok:
         for event in regula._load(data_dir):
             events_by_hash[event.get("event_hash")] = event
-    return ok, error, events_by_hash
+    return ok, height, error, events_by_hash
 
 
 def verify_receipt(store, data_dir, receipt_id=None, idempotency_key=None):
@@ -149,7 +153,7 @@ def verify_receipt(store, data_dir, receipt_id=None, idempotency_key=None):
                                 idempotency_key=idempotency_key)
     if receipt is None:
         return False, "receipt not found"
-    ok, error, events_by_hash = _ledger_snapshot(data_dir)
+    ok, _height, error, events_by_hash = _ledger_snapshot(data_dir)
     return _verify_receipt_against(store, receipt, ok, error,
                                    events_by_hash)
 
@@ -161,12 +165,17 @@ def verify_all(store, data_dir, job_id=None):
     batch. The previous implementation re-verified the entire
     chain per receipt (O(receipts x chain)), which made
     /verify take tens of seconds on receipt-rich jobs.
+
+    The result carries the ledger verdict (ok/height/error)
+    from that same snapshot, so callers reporting chain height
+    do not pay a second full-chain verification.
     """
+    ok, height, error, events_by_hash = _ledger_snapshot(data_dir)
+    ledger = {"ok": bool(ok), "height": height, "error": error or ""}
     receipts = store.list_receipts(job_id)
     if not receipts:
         return {"total": 0, "verified": 0, "rate": None,
-                "failures": []}
-    ok, error, events_by_hash = _ledger_snapshot(data_dir)
+                "failures": [], "ledger": ledger}
     verified = 0
     failures = []
     for receipt in receipts:
@@ -179,4 +188,4 @@ def verify_all(store, data_dir, job_id=None):
     total = len(receipts)
     return {"total": total, "verified": verified,
             "rate": (verified / total) if total else None,
-            "failures": failures}
+            "failures": failures, "ledger": ledger}

@@ -112,6 +112,38 @@ class ReceiptTests(unittest.TestCase):
         metrics = self.store.metrics(self.job_id)
         self.assertEqual(metrics["receipt_verification_rate"], 1.0)
 
+    def test_verify_all_returns_ledger_snapshot(self):
+        # The snapshot verdict (ok/height/error) rides along so
+        # bridge.verify need not re-verify the chain for height.
+        self._issue("k1")
+        self._issue("k2")
+        result = receipts.verify_all(self.store, self.data_dir)
+        ok, height, _err = regula.verify(self.data_dir)
+        self.assertTrue(ok)
+        self.assertEqual(result["ledger"],
+                         {"ok": True, "height": height, "error": ""})
+
+    def test_verify_all_ledger_snapshot_reports_tamper(self):
+        self._issue("k1")
+        ledger_path = regula.ledger_path(self.data_dir)
+        with open(ledger_path) as f:
+            events = json.load(f)
+        events[-1]["detail"] = "forged"
+        with open(ledger_path, "w") as f:
+            json.dump(events, f)
+        result = receipts.verify_all(self.store, self.data_dir)
+        self.assertFalse(result["ledger"]["ok"])
+        self.assertIn("bad signature", result["ledger"]["error"])
+        self.assertEqual(result["verified"], 0)
+        self.assertEqual(len(result["failures"]), 1)
+
+    def test_verify_all_no_receipts_still_reports_ledger(self):
+        result = receipts.verify_all(self.store, self.data_dir,
+                                     job_id="no-such-job")
+        self.assertEqual(result["total"], 0)
+        self.assertEqual(result["ledger"],
+                         {"ok": True, "height": 0, "error": ""})
+
 
 if __name__ == "__main__":
     unittest.main()

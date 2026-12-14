@@ -702,6 +702,39 @@ class ConsoleBridgeTests(unittest.TestCase):
         self.assertTrue(out["regula"]["ok"])
         self.assertEqual(out["regula"]["height"], 0)
 
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_verify_pays_one_chain_verification(self, popen):
+        # verify_all verifies the chain for its snapshot; the
+        # bridge must reuse that verdict for height instead of
+        # calling regula.verify a second time.
+        from hub import regula
+        from hub.engineering import receipts as receipts_mod
+        popen.side_effect = fake_popen_factory([], rc=1)
+        j = self.bridge.start("audit", "local", clarify=False)
+        regula_dir = str(self.root / "regula-data")
+        os.makedirs(regula_dir, exist_ok=True)
+        for key in ("k1", "k2"):
+            receipts_mod.issue_receipt(
+                self.bridge._store, regula_dir, j["id"], key,
+                tool="write_file", step=1, provider="local",
+                model="m", policy_decision={"allowed": True},
+                exit_status="ok", artifact_hashes=["a" * 64])
+        real_verify = regula.verify
+        calls = []
+
+        def counting(path):
+            calls.append(path)
+            return real_verify(path)
+
+        with patch("hub.regula.verify", side_effect=counting):
+            out = self.bridge.verify(j["id"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(out["status"], "verified")
+        self.assertTrue(out["regula"]["ok"])
+        _ok, expected_height, _err = real_verify(regula_dir)
+        self.assertEqual(out["regula"]["height"], expected_height)
+        self.assertEqual(out["receipts"]["verified"], 2)
+
     @patch("hub.console_bridge.shutil.which", return_value=None)
     @patch("hub.console_bridge.subprocess.Popen")
     def test_telemetry_unknown_gpu_and_cost(self, popen, _which):

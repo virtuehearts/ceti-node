@@ -3012,6 +3012,7 @@ class ConsoleBridge:
                 if core_store else (self.data_dir
                                     or self.root.parent)
         receipts = None
+        ledger_info = None
         if jid is not None:
             found, result = self._call_any(
                 ("verify_receipts", "verify_job_receipts"), jid)
@@ -3037,19 +3038,31 @@ class ConsoleBridge:
                             failures[0].get("detail", "")
                             if failures else "", 300),
                     }
+                    # verify_all already verified the chain for
+                    # its snapshot; reuse that verdict (height
+                    # included) instead of verifying a second time.
+                    if isinstance(outcome.get("ledger"), dict):
+                        ledger_info = outcome["ledger"]
                 except Exception:
                     receipts = None
             if receipts is None:
                 receipts = self._receipt_summary(jid)
         regula_info = {"ok": None, "height": None,
                        "error": "unavailable"}
-        try:
-            from . import regula
-            ok, height, error = regula.verify(str(regula_target))
-            regula_info = {"ok": bool(ok), "height": height,
-                           "error": _trunc(error or "", 300)}
-        except Exception:
-            pass
+        if ledger_info is not None:
+            regula_info = {
+                "ok": bool(ledger_info.get("ok")),
+                "height": ledger_info.get("height"),
+                "error": _trunc(ledger_info.get("error") or "", 300),
+            }
+        else:
+            try:
+                from . import regula
+                ok, height, error = regula.verify(str(regula_target))
+                regula_info = {"ok": bool(ok), "height": height,
+                               "error": _trunc(error or "", 300)}
+            except Exception:
+                pass
         if (receipts and receipts.get("ok") is False) \
                 or regula_info["ok"] is False:
             status = "failed"
