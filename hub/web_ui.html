@@ -5075,6 +5075,7 @@ function collapseVec(){
 var engJobId='', engAfter=0, engTimer=null, engGen=0, engBusy=false;
 var engProfiles=[], engJob=null, engEvents=[], engArtifactsData=[];
 var engTele=null, engVerifyData=null, engSystem=null, engInited=false;
+var engVerifyBusy=false;
 var engPollCount=0, engPollErrors=0;
 var engBudgetPresets={}, engProvidersData=[], engConvoSeq=0;
 var engFbJob='', engFbDir='', engFbParent=null, engFbEntries=[], engFbSel='';
@@ -5084,10 +5085,25 @@ var engFileData=null;
 const ENG_TERMINAL=['reported','completed','done','failed','cancelled','canceled','budget_exhausted','error','verified_complete'];
 
 async function engApi(path, body){
-  const r = await fetch('/api/engineering' + path, body===undefined ?
-    {credentials:'same-origin'} :
-    {method:'POST', credentials:'same-origin',
-     headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  // A fetch with no timeout can wedge engBusy (every console
+  // button disabled, no feedback) when the Hub is slow under
+  // load. Bound each request so engAct always settles and the
+  // operator sees an error instead of a frozen console.
+  const ctrl = new AbortController();
+  const timer = setTimeout(function(){ ctrl.abort(); }, 45000);
+  let r;
+  try{
+    r = await fetch('/api/engineering' + path, body===undefined ?
+      {credentials:'same-origin', signal:ctrl.signal} :
+      {method:'POST', credentials:'same-origin', signal:ctrl.signal,
+       headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  }catch(e){
+    if(e && e.name==='AbortError')
+      throw new Error('Request timed out after 45s — the Hub may be busy; try again.');
+    throw e;
+  }finally{
+    clearTimeout(timer);
+  }
   const j = await r.json().catch(function(){ return {}; });
   if(!r.ok) throw new Error(j.error || ('Request failed (' + r.status + ')'));
   return j;
@@ -5201,7 +5217,27 @@ async function engStart(){
     if(!goal) throw new Error('Enter a mission first');
     const criteria=$('engCriteria').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
     const budget = engBudgetPayload();
-    const job = await engApi('/jobs', {goal:goal, profile:$('engProfile').value || 'local', acceptance_criteria:criteria, budget_preset:budget.preset, budgets:budget.budgets, clarify:$('engClarify').checked});
+    let job;
+    try{
+      job = await engApi('/jobs', {goal:goal, profile:$('engProfile').value || 'local', acceptance_criteria:criteria, budget_preset:budget.preset, budgets:budget.budgets, clarify:$('engClarify').checked});
+    }catch(e){
+      // A submit timeout does not mean no job: workspace prep
+      // runs server-side and the job may exist. Attach to it
+      // if it does, so the console controls work either way.
+      try{
+        const list = await engApi('/jobs');
+        const mine = (list.jobs||[]).find(function(j){
+          return (j.goal||'').indexOf(goal.slice(0,40))>=0; });
+        if(mine){
+          const full = await engApi('/jobs/' + encodeURIComponent(mine.id));
+          engWatch(full.job || full);
+          engRefreshJobs();
+          return;
+        }
+      }catch(_){ /* fall through to the honest error */ }
+      engRefreshJobs();
+      throw new Error(e.message + ' The mission may still have been created — check the jobs queue.');
+    }
     engWatch(job);
     engRefreshJobs();
   });
@@ -5434,6 +5470,7 @@ function engRenderProposals(){
     card.appendChild(row);
     box.appendChild(card);
   });
+  engRenderButtons();
 }
 async function engConfirmSteer(pid, interrupt){
   await engAct(async function(){
@@ -5485,6 +5522,7 @@ function engRenderClarify(){
   row.append(go, skip);
   card.appendChild(row);
   box.appendChild(card);
+  engRenderButtons();
 }
 async function engAnswerClarify(skip){
   await engAct(async function(){
@@ -5508,7 +5546,22 @@ async function engDecide(aid, decision){
     await engPollOnce(engGen);
   });
 }
-async function engVerify(){
+async function engVerify(auto){
+  if(auto){
+    // Background refresh when a job reaches a terminal state:
+    // never through engAct. Receipt verification can take tens
+    // of seconds under load; running it as an operator action
+    // disabled every console button meanwhile (E2E finding).
+    if(engVerifyBusy || !engJobId) return;
+    engVerifyBusy=true;
+    try{
+      engVerifyData = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/verify');
+      engRenderRegula();
+      engRenderStrip();
+    }catch(e){ /* background refresh: the manual Verify button surfaces errors */ }
+    finally{ engVerifyBusy=false; }
+    return;
+  }
   await engAct(async function(){
     if(!engJobId) throw new Error('Load a job first');
     engVerifyData = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/verify');
@@ -5566,7 +5619,7 @@ async function engPollOnce(ticket){
     engLoadArtifacts();
     if(engPollCount%5===0) engLoadSystem();
     if(engActive(job)){ engPollLoop(ticket); }
-    else { engRefreshJobs(); engVerify(); engLoadCapabilities(); }
+    else { engRefreshJobs(); engVerify(true); engLoadCapabilities(); }
   }catch(e){
     if(ticket!==engGen) return;
     engSet('engState', e.message);
@@ -5591,6 +5644,14 @@ function engRenderButtons(){
   $('engVerify').disabled = engBusy || !j;
   $('engVerifyR').disabled = engBusy || !j;
   $('engChatSend').disabled = engBusy || !j;
+  // Dynamic action buttons (steering proposals, clarification,
+  // approvals) route through engAct, which no-ops while another
+  // action is in flight. Disable them visibly while busy so a
+  // click is never silently swallowed (E2E finding: a Confirm
+  // click landing during the chat-send action did nothing).
+  document.querySelectorAll(
+    '.eng-proposal button, #engClarifyBox button, .eng-approval button, #engFbPanel button'
+  ).forEach(function(b){ b.disabled = engBusy; });
 }
 
 function engRenderJob(job){
@@ -5817,6 +5878,7 @@ function engRenderApprovals(list){
       box.appendChild(card);
     });
   });
+  engRenderButtons();
 }
 
 async function engLoadCapabilities(){
