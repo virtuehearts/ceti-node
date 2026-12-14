@@ -562,7 +562,7 @@ class Runtime:
                    clarify=False, embedding_assist=None,
                    embedding_assist_top_k=None,
                    predictive_routing=None,
-                   predictive_threshold=None):
+                   predictive_threshold=None, defer_prep=False):
         profile = profile or self.profile
         criteria = _verifier.normalize_criteria(criteria)
         preset_name, merged_budgets = resolve_budgets(budget_preset,
@@ -586,17 +586,106 @@ class Runtime:
                           or _embeddings.DEFAULT_TOP_K),
                   "predictive_routing": bool(predictive_routing),
                   "predictive_threshold":
-                      float(predictive_threshold)}
+                      float(predictive_threshold),
+                  "prep_pending": bool(defer_prep),
+                  "clarify": bool(clarify),
+                  "plan_with_provider": bool(plan_with_provider)}
         job_id = self.store.create_job(
             goal, project_path=str(project_path or ""),
             parent_job_id=parent_job_id, depth=depth, config=config,
             criteria=criteria or [])
+        if defer_prep:
+            # Console submits: the synchronous contract (job
+            # created, criteria normalized, budgets resolved)
+            # holds, but filesystem prep (workspace copy/index/
+            # pre-steps/plan) moves to the worker so submit
+            # returns promptly with the job queued. The empty
+            # workspace dir is created now (instant) so the
+            # file browser shows a real empty workspace.
+            workspace = os.path.join(
+                self.store.workspaces_dir, job_id, "workspace")
+            os.makedirs(workspace, exist_ok=True)
+            self.store.update_job(job_id, workspace=workspace)
+            if clarify:
+                # Ambiguity assessment is deterministic and
+                # cheap; questions are asked synchronously so
+                # the submit response can show them. Excerpts
+                # are empty (workspace not prepped yet); wording
+                # still comes from the provider when available.
+                ambiguous, reasons = _conversation.assess_ambiguity(
+                    goal, criteria)
+                if ambiguous:
+                    questions, source = \
+                        _conversation.clarification_questions(
+                            self, job_id, goal, criteria, "",
+                            profile, disclosure_policy)
+                    self.store.set_clarification(job_id, {
+                        "status": "asked", "questions": questions,
+                        "reasons": reasons, "source": source,
+                        "asked_at": time.time(), "answers": {},
+                        "plan_with_provider":
+                            bool(plan_with_provider)})
+                    self.store.add_event(
+                        job_id, "clarification_asked",
+                        "; ".join(q["text"] for q in questions)[:500],
+                        data={"questions": questions,
+                              "source": source,
+                              "reasons": reasons})
+                    self.store.set_status(
+                        job_id, "waiting_clarification")
+            return job_id
+        self._prepare_and_plan(job_id)
+        return job_id
+
+    def _set_prep_pending(self, job_id, value):
+        job = self.store.get_job(job_id)
+        config = dict((job or {}).get("config") or {})
+        config["prep_pending"] = bool(value)
+        self.store.update_job(job_id, config=config)
+
+    @staticmethod
+    def _amended_goal(job, record):
+        """Objective with clarification answers folded in."""
+        answers = (record or {}).get("answers") or {}
+        lines = []
+        for question in (record or {}).get("questions") or []:
+            qid = question.get("id")
+            if qid in answers:
+                lines.append("- Q: %s\n  A: %s" % (
+                    question.get("text"), answers[qid]))
+        goal = job["goal"]
+        if lines:
+            goal = goal + "\n\nOperator clarifications:\n" + \
+                "\n".join(lines)
+        return goal
+
+    def _prepare_and_plan(self, job_id):
+        """Workspace prep + index + pre-steps + plan.
+
+        Runs synchronously at create for direct callers, or in
+        the worker before execution for deferred console
+        submits. Idempotent across crash retries: prep reuses
+        an existing worktree/copy target, the code index is
+        rebuilt, and planning is skipped when tasks already
+        exist. Returns "waiting" when clarification questions
+        were asked, else "planned".
+        """
+        prep_started = time.time()
+        job = self.store.get_job(job_id)
+        config = job["config"] or {}
+        profile = _policy.CapabilityProfile.from_dict(
+            config.get("profile") or {})
+        disclosure = config.get("disclosure_policy") or "local_only"
+        goal = job["goal"]
+        criteria = job.get("criteria") or []
+        plan_with_provider = bool(
+            config.get("plan_with_provider", True))
         workspace, _method = _executor.prepare_workspace(
-            self.store, job_id, project_path)
+            self.store, job_id, job.get("project_path"))
         self.store.update_job(job_id, workspace=workspace)
         # Deterministic pre-steps: index + retrieval before any model call.
         _context.build_code_index(self.store, job_id, workspace)
-        if embedding_assist:
+        if config.get("embedding_assist"):
             # Embedding assist: semantic code chunks + procedure
             # backfill. Fail-soft inside the engine; a down
             # embedding server simply leaves assist inert.
@@ -611,7 +700,7 @@ class Runtime:
                           "server": assist.client.state()})
             except Exception:
                 pass
-        if predictive_routing:
+        if config.get("predictive_routing"):
             # Predictive routing: index verified outcomes from
             # existing jobs so the estimator starts warm where
             # history exists. Fail-soft; sparse history simply
@@ -632,8 +721,16 @@ class Runtime:
                              "%d files, %d tests" % (pre["file_count"],
                                                      len(pre["test_files"])),
                              data={"retrieved_bytes": pre["retrieval"]["retrieved_bytes"],
-                                   "retrieved_files": pre["retrieval"]["retrieved_files"]})
-        if clarify:
+                                   "retrieved_files": pre["retrieval"]["retrieved_files"],
+                                   "prep_seconds": round(
+                                       time.time() - prep_started, 3)})
+        record = self.store.get_clarification(job_id)
+        if record and record.get("status") in ("answered", "skipped"):
+            if record.get("status") == "answered":
+                goal = self._amended_goal(job, record)
+            plan_with_provider = bool(
+                record.get("plan_with_provider", plan_with_provider))
+        elif config.get("clarify") and not record:
             ambiguous, reasons = _conversation.assess_ambiguity(
                 goal, criteria)
             if ambiguous:
@@ -641,7 +738,7 @@ class Runtime:
                     _conversation.clarification_questions(
                         self, job_id, goal, criteria,
                         _context.format_excerpts(pre["retrieval"]),
-                        profile, disclosure_policy)
+                        profile, disclosure)
                 self.store.set_clarification(job_id, {
                     "status": "asked", "questions": questions,
                     "reasons": reasons, "source": source,
@@ -653,10 +750,15 @@ class Runtime:
                     data={"questions": questions, "source": source,
                           "reasons": reasons})
                 self.store.set_status(job_id, "waiting_clarification")
-                return job_id
-        self._finalize_plan(job_id, goal, criteria, profile,
-                            disclosure_policy, pre, plan_with_provider)
-        return job_id
+                # Prep is done; the answer path finalizes the
+                # plan against the prepped workspace.
+                self._set_prep_pending(job_id, False)
+                return "waiting"
+        if not self.store.list_tasks(job_id):
+            self._finalize_plan(job_id, goal, criteria, profile,
+                                disclosure, pre, plan_with_provider)
+        self._set_prep_pending(job_id, False)
+        return "planned"
 
     def _finalize_plan(self, job_id, goal, criteria, profile,
                        disclosure_policy, pre, plan_with_provider):
@@ -722,24 +824,14 @@ class Runtime:
         record = self.store.get_clarification(job_id)
         return job, profile, disclosure, pre, record
 
-    def answer_clarification(self, job_id, answers):
-        """Fold operator answers into the plan and criteria.
 
-        Answers amend the objective the planner sees; explicit
-        criterion syntax in answers (file:path, command:...,
-        receipt) merges into the job's acceptance criteria. The
-        job then queues for execution.
+    def _record_answers(self, job_id, job, record, answers):
+        """Persist clarification answers + merged criteria.
+
+        Shared by the immediate path (plan finalized here) and
+        the deferred-prep path (worker finalizes after prep).
+        Returns (clean_answers, criteria).
         """
-        job = self.store.get_job(job_id)
-        if job is None:
-            return {"ok": False, "error": "job not found"}
-        if job["status"] != "waiting_clarification":
-            return {"ok": False,
-                    "error": "job is not waiting for clarification"}
-        if not isinstance(answers, dict):
-            return {"ok": False, "error": "answers must be an object"}
-        job, profile, disclosure, pre, record = \
-            self._clarification_context(job_id)
         questions = record.get("questions") or []
         clean = {}
         for question in questions:
@@ -747,15 +839,6 @@ class Runtime:
             text = str(answers.get(qid) or "").strip()[:2000]
             if text:
                 clean[qid] = text
-        lines = []
-        for question in questions:
-            if question.get("id") in clean:
-                lines.append("- Q: %s\n  A: %s" % (
-                    question.get("text"), clean[question["id"]]))
-        goal = job["goal"]
-        if lines:
-            goal = goal + "\n\nOperator clarifications:\n" + \
-                "\n".join(lines)
         criteria = list(job.get("criteria") or [])
         existing = {json.dumps(c, sort_keys=True, default=str)
                     for c in criteria}
@@ -775,6 +858,40 @@ class Runtime:
             "; ".join("%s: %s" % (k, v[:120])
                       for k, v in clean.items())[:500],
             data={"answers": clean})
+        return clean, criteria
+
+    def answer_clarification(self, job_id, answers):
+        """Fold operator answers into the plan and criteria.
+
+        Answers amend the objective the planner sees; explicit
+        criterion syntax in answers (file:path, command:...,
+        receipt) merges into the job's acceptance criteria. The
+        job then queues for execution.
+        """
+        job = self.store.get_job(job_id)
+        if job is None:
+            return {"ok": False, "error": "job not found"}
+        if job["status"] != "waiting_clarification":
+            return {"ok": False,
+                    "error": "job is not waiting for clarification"}
+        if not isinstance(answers, dict):
+            return {"ok": False, "error": "answers must be an object"}
+        if (job.get("config") or {}).get("prep_pending"):
+            # Deferred prep: record the answers and queue; the
+            # worker preps the workspace and finalizes the plan
+            # (with the amended objective) before executing.
+            record = self.store.get_clarification(job_id) or {}
+            clean, criteria = self._record_answers(
+                job_id, job, record, answers)
+            self.store.set_status(job_id, "queued")
+            return {"ok": True, "job_id": job_id, "status": "queued",
+                    "answers": clean, "criteria": criteria}
+        job, profile, disclosure, pre, record = \
+            self._clarification_context(job_id)
+        clean, criteria = self._record_answers(
+            job_id, job, record, answers)
+        goal = self._amended_goal(job, dict(
+            record, answers=clean))
         self._finalize_plan(
             job_id, goal, criteria, profile, disclosure, pre,
             bool(record.get("plan_with_provider", True)))
@@ -790,6 +907,17 @@ class Runtime:
         if job["status"] != "waiting_clarification":
             return {"ok": False,
                     "error": "job is not waiting for clarification"}
+        if (job.get("config") or {}).get("prep_pending"):
+            # Deferred prep: queue now; the worker preps and
+            # plans with the original objective.
+            record = dict(self.store.get_clarification(job_id) or {})
+            record["status"] = "skipped"
+            record["answered_at"] = time.time()
+            self.store.set_clarification(job_id, record)
+            self.store.add_event(job_id, "clarification_skipped",
+                                 "operator chose to proceed")
+            self.store.set_status(job_id, "queued")
+            return {"ok": True, "job_id": job_id, "status": "queued"}
         job, profile, disclosure, pre, record = \
             self._clarification_context(job_id)
         record = dict(record)
@@ -1648,6 +1776,27 @@ class Runtime:
         config = job["config"] or {}
         profile = _policy.CapabilityProfile.from_dict(config.get("profile") or {})
         disclosure = config.get("disclosure_policy") or "local_only"
+        if config.get("prep_pending"):
+            # Deferred console submit: prep the workspace and
+            # finalize the plan here, in the worker, before
+            # executing. A prep failure leaves prep_pending set
+            # (run_job marks the job interrupted), so a resume
+            # retries prep instead of executing unprepped.
+            try:
+                outcome = self._prepare_and_plan(job_id)
+            except Exception as e:
+                self.store.add_event(
+                    job_id, "workspace_prep_failed",
+                    "%s: %s" % (type(e).__name__, str(e)[:200]))
+                raise
+            if outcome == "waiting":
+                return self.store.get_job(job_id)
+            job = self.store.get_job(job_id)
+            config = job["config"] or {}
+            profile = _policy.CapabilityProfile.from_dict(
+                config.get("profile") or {})
+            disclosure = config.get("disclosure_policy") \
+                or "local_only"
         workspace = job["workspace"]
         if not workspace or not os.path.isdir(workspace):
             workspace, _m = _executor.prepare_workspace(self.store, job_id,

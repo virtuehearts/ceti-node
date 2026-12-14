@@ -234,16 +234,25 @@ def prepare_workspace(store, job_id, project_path=None):
         git_dir = os.path.join(project, ".git")
         if os.path.isdir(git_dir) and shutil.which("git"):
             target = os.path.join(store.workspaces_dir, job_id, "worktree")
-            try:
-                r = subprocess.run(
-                    ["git", "-C", project, "worktree", "add", "--detach",
-                     target, "HEAD"], shell=False, capture_output=True,
-                    text=True, timeout=120)
-                if r.returncode == 0 and os.path.isdir(target):
-                    workspace = target
-                    method = "git_worktree"
-            except Exception:
-                method = "empty"
+            if os.path.isdir(target) and os.path.exists(
+                    os.path.join(target, ".git")):
+                # Prep retry after a crash: the worktree from
+                # the interrupted prep is intact; reuse it
+                # instead of re-adding (which would fail and
+                # fall back to a full copy).
+                workspace = target
+                method = "git_worktree"
+            if method == "empty":
+                try:
+                    r = subprocess.run(
+                        ["git", "-C", project, "worktree", "add",
+                         "--detach", target, "HEAD"], shell=False,
+                        capture_output=True, text=True, timeout=120)
+                    if r.returncode == 0 and os.path.isdir(target):
+                        workspace = target
+                        method = "git_worktree"
+                except Exception:
+                    method = "empty"
         if method == "empty":
             shutil.copytree(project, workspace, dirs_exist_ok=True,
                             ignore=_ignore)

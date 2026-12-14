@@ -329,6 +329,25 @@ class ConsoleBridgeTests(unittest.TestCase):
             self.assertEqual(mock.call_count, 1)
 
     @patch("hub.console_bridge.subprocess.Popen")
+    def test_start_defers_workspace_prep_to_worker(self, popen):
+        # E2E friction: submit blocked on workspace prep. The
+        # bridge must create with defer_prep so the POST returns
+        # with the job queued; prep happens in the worker.
+        popen.side_effect = fake_popen_factory([])
+        real_create = self.bridge._runtime.create_job
+        seen = {}
+
+        def recording_create(goal, **kwargs):
+            seen.update(kwargs)
+            return real_create(goal, **kwargs)
+
+        self.bridge._runtime.create_job = recording_create
+        j = self.bridge.start("audit", "local", clarify=False)
+        self.assertTrue(seen.get("defer_prep"))
+        job = self.bridge._store.get_job(j["id"])
+        self.assertTrue(job["config"]["prep_pending"])
+        self.assertEqual(self.bridge._store.list_tasks(j["id"]), [])
+
     def test_unknown_budget_field_rejected(self):
         # A typo'd budget dimension must fail loudly, not
         # silently do nothing.

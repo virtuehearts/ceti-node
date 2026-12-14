@@ -78,6 +78,95 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(metrics["tokens_per_verified_completion"])
         self.assertGreater(metrics["receipts_total"], 0)
 
+    def test_deferred_prep_submit_is_prompt_worker_preps(self):
+        # E2E friction: submit blocked ~45 s on workspace prep.
+        # Deferred create must return with the job queued and
+        # unprepped; the worker preps (copy + index + plan)
+        # before executing.
+        runtime, _p = self.make_runtime([
+            tool_call("write_file", {"path": "out.txt",
+                                     "content": "verified output\n"}),
+            {"content": "Wrote out.txt."},
+        ])
+        project = os.path.join(self._tmp.name, "project")
+        os.makedirs(os.path.join(project, "pkg"))
+        with open(os.path.join(project, "pkg", "mod.py"), "w") as f:
+            f.write("VALUE = 1\n")
+        job_id = runtime.create_job(
+            "write out.txt", project_path=project,
+            criteria=[{"type": "file_contains", "path": "out.txt",
+                       "text": "verified output"}],
+            plan_with_provider=False, defer_prep=True)
+        job = self.store.get_job(job_id)
+        self.assertEqual(job["status"], "queued")
+        self.assertTrue(job["config"]["prep_pending"])
+        self.assertEqual(self.store.list_tasks(job_id), [])
+        self.assertFalse(os.path.exists(
+            os.path.join(job["workspace"], "pkg", "mod.py")))
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete")
+        self.assertFalse(job["config"]["prep_pending"])
+        self.assertTrue(os.path.exists(
+            os.path.join(job["workspace"], "pkg", "mod.py")))
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("workspace_prepared", kinds)
+        self.assertIn("planned", kinds)
+
+    def test_deferred_prep_clarification_contract(self):
+        # Ambiguous deferred submits still ask synchronously
+        # (submit response shows the questions); answering
+        # queues without prepping; the worker preps and plans
+        # with the amended objective.
+        runtime, _p = self.make_runtime([
+            {"content": "Done."},
+        ])
+        job_id = runtime.create_job(
+            "Clean up the code and make it better",
+            plan_with_provider=False, clarify=True, defer_prep=True)
+        job = self.store.get_job(job_id)
+        self.assertEqual(job["status"], "waiting_clarification")
+        self.assertTrue(job["config"]["prep_pending"])
+        record = self.store.get_clarification(job_id)
+        self.assertTrue(record["questions"])
+        answers = {q["id"]: "Focus on pkg/mod.py; done means "
+                            "file:out.txt exists"
+                   for q in record["questions"]}
+        result = runtime.answer_clarification(job_id, answers)
+        self.assertTrue(result["ok"])
+        job = self.store.get_job(job_id)
+        self.assertEqual(job["status"], "queued")
+        self.assertTrue(job["config"]["prep_pending"])
+        self.assertEqual(self.store.list_tasks(job_id), [])
+        job = runtime.run_job(job_id)
+        self.assertIn(job["status"],
+                      ("reported", "verified_complete"))
+        self.assertFalse(job["config"]["prep_pending"])
+        messages = job["messages"] or []
+        self.assertTrue(any(
+            "Operator clarifications" in str(m.get("content") or "")
+            for m in messages))
+
+    def test_deferred_prep_failure_retries_on_resume(self):
+        # A prep crash leaves prep_pending set and the job
+        # interrupted; the next run retries prep instead of
+        # executing unprepped.
+        from unittest.mock import patch
+        runtime, _p = self.make_runtime([{"content": "Done."}])
+        job_id = runtime.create_job(
+            "write out.txt in pkg/mod.py",
+            criteria=[{"type": "file_exists", "path": "out.txt"}],
+            plan_with_provider=False, defer_prep=True)
+        with patch("hub.engineering.executor.prepare_workspace",
+                   side_effect=OSError("copy failed")):
+            job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "interrupted")
+        self.assertTrue(job["config"]["prep_pending"])
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("workspace_prep_failed", kinds)
+        job = runtime.run_job(job_id)
+        self.assertFalse(job["config"]["prep_pending"])
+        self.assertTrue(self.store.list_tasks(job_id))
+
     def test_claim_without_criteria_is_reported_not_verified(self):
         runtime, _p = self.make_runtime([{"content": "All done, trust me."}])
         job_id = runtime.create_job("do something")

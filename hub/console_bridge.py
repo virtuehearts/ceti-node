@@ -869,14 +869,27 @@ class ConsoleBridge:
             criteria=meta.get("acceptance_criteria") or [],
             budgets=budgets, disclosure_policy=disclosure,
             profile=capability, plan_with_provider=False,
-            clarify=bool(meta.get("clarify", True)))
-        try:
-            return self._runtime.create_job(
-                meta.get("goal_original") or "",
-                budget_preset=preset, **kwargs)
-        except TypeError:
-            return self._runtime.create_job(
-                meta.get("goal_original") or "", **kwargs)
+            clarify=bool(meta.get("clarify", True)),
+            # Console submits defer workspace prep to the
+            # worker so the POST returns promptly (E2E: ~45 s
+            # blocked on prep under load).
+            defer_prep=True)
+        goal = meta.get("goal_original") or ""
+        variants = [dict(kwargs, budget_preset=preset),
+                    dict(kwargs),
+                    {k: v for k, v in
+                     dict(kwargs, budget_preset=preset).items()
+                     if k != "defer_prep"},
+                    {k: v for k, v in kwargs.items()
+                     if k != "defer_prep"}]
+        last_error = None
+        for variant in variants:
+            try:
+                return self._runtime.create_job(goal, **variant)
+            except TypeError as e:
+                last_error = e
+                continue
+        raise last_error
 
     def _create_legacy(self, goal_text, prof, meta):
         import uuid
