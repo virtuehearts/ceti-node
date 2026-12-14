@@ -58,6 +58,36 @@ class ToolTests(unittest.TestCase):
         self.assertIn("TWO", read["content"])
         self.assertIsNotNone(self.store.latest_checkpoint(self.job_id))
 
+    def test_file_writes_emit_diff_events(self):
+        # The console's File diffs pane renders `diff` job events;
+        # file-mutating tools must emit them (E2E finding: the
+        # pane stayed empty because no diff events existed).
+        result = tools.execute_tool(
+            self.ctx, "write_file",
+            {"path": "d.txt", "content": "alpha\nbeta\n"})
+        self.assertTrue(result["ok"])
+        self.assertIn("@@", result.get("diff") or "")
+        self.assertIn("+alpha", result["diff"])
+        result = tools.execute_tool(
+            self.ctx, "edit_file",
+            {"path": "d.txt", "old_text": "beta",
+             "new_text": "BETA"})
+        self.assertTrue(result["ok"])
+        self.assertIn("-beta", result["diff"])
+        self.assertIn("+BETA", result["diff"])
+        events = self.store.list_events(self.job_id)
+        diffs = [e for e in events if e.get("kind") == "diff"]
+        self.assertEqual(len(diffs), 2)
+        self.assertIn("+BETA", diffs[-1].get("detail") or
+                      diffs[-1].get("result") or "")
+        # A no-change write emits no diff event.
+        tools.execute_tool(self.ctx, "write_file",
+                           {"path": "d.txt",
+                            "content": "alpha\nBETA\n"})
+        events = self.store.list_events(self.job_id)
+        self.assertEqual(
+            len([e for e in events if e.get("kind") == "diff"]), 2)
+
     def test_run_python_and_tests_and_build(self):
         tools.execute_tool(self.ctx, "write_file",
                            {"path": "mod.py", "content": "VALUE = 41\n"})

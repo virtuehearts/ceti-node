@@ -1,4 +1,5 @@
 """Filesystem tools: scoped reads/writes inside the job workspace."""
+import difflib
 import hashlib
 import json
 import os
@@ -10,6 +11,35 @@ from .. import executor as _executor
 MAX_READ_BYTES = 500_000
 MAX_WRITE_BYTES = 1_000_000
 DOC_SUFFIXES = {".txt", ".md", ".json", ".csv", ".log"}
+# The console's File diffs pane renders `diff` job events; the
+# event detail column caps at 4000 chars, so stay under it.
+_DIFF_EVENT_CAP = 3500
+_DIFF_RESULT_CAP = 2000
+
+
+def _unified_diff(path, before, after):
+    diff = "\n".join(difflib.unified_diff(
+        before.splitlines(), after.splitlines(),
+        fromfile="a/" + path, tofile="b/" + path, lineterm=""))
+    return _policy.redact_text(diff)
+
+
+def _emit_diff(ctx, tool, path, before, after):
+    """Record a file change as a `diff` job event (the console
+    renders these in its File diffs pane) and return the diff
+    for the tool result, capped. No-op when nothing changed."""
+    if before == after:
+        return ""
+    diff = _unified_diff(path, before, after)
+    if ctx.store is not None:
+        try:
+            ctx.store.add_event(ctx.job_id, "diff",
+                                diff[:_DIFF_EVENT_CAP],
+                                task_id=ctx.task_id,
+                                data={"tool": tool, "path": path})
+        except Exception:
+            pass
+    return diff[:_DIFF_RESULT_CAP]
 
 
 def _rel(ctx, path):
@@ -121,6 +151,10 @@ def write_file(ctx, args):
     if len(content.encode("utf-8")) > MAX_WRITE_BYTES:
         raise ValueError("file too large")
     full = _rel(ctx, path)
+    before = ""
+    if os.path.isfile(full):
+        with open(full, encoding="utf-8", errors="replace") as f:
+            before = f.read()
     _snapshot(ctx, [path])
     os.makedirs(os.path.dirname(full) or ctx.workspace, exist_ok=True)
     tmp = full + ".tmp"
@@ -128,8 +162,12 @@ def write_file(ctx, args):
         f.write(content)
     os.replace(tmp, full)
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    return {"ok": True, "path": path, "bytes": len(content.encode("utf-8")),
-            "sha256": digest}
+    out = {"ok": True, "path": path, "bytes": len(content.encode("utf-8")),
+           "sha256": digest}
+    diff = _emit_diff(ctx, "write_file", path, before, content)
+    if diff:
+        out["diff"] = diff
+    return out
 
 
 def edit_file(ctx, args):
@@ -152,8 +190,12 @@ def edit_file(ctx, args):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(updated)
     os.replace(tmp, full)
-    return {"ok": True, "path": path,
-            "sha256": hashlib.sha256(updated.encode("utf-8")).hexdigest()}
+    out = {"ok": True, "path": path,
+           "sha256": hashlib.sha256(updated.encode("utf-8")).hexdigest()}
+    diff = _emit_diff(ctx, "edit_file", path, text, updated)
+    if diff:
+        out["diff"] = diff
+    return out
 
 
 def patch_file(ctx, args):
@@ -164,7 +206,8 @@ def patch_file(ctx, args):
     diff = args.get("diff") or ""
     full = _policy.confined_path(ctx.workspace, path, must_exist=True)
     with open(full, encoding="utf-8") as f:
-        lines = f.read().splitlines()
+        raw_before = f.read()
+    lines = raw_before.splitlines()
     # Minimal unified-diff applier: hunks with @@ -a,b +c,d @@ and
     # context/removal/addition lines. Context must match exactly.
     result = []
@@ -211,8 +254,12 @@ def patch_file(ctx, args):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(updated)
     os.replace(tmp, full)
-    return {"ok": True, "path": path, "hunks": applied,
-            "sha256": hashlib.sha256(updated.encode("utf-8")).hexdigest()}
+    out = {"ok": True, "path": path, "hunks": applied,
+           "sha256": hashlib.sha256(updated.encode("utf-8")).hexdigest()}
+    diff = _emit_diff(ctx, "patch_file", path, raw_before, updated)
+    if diff:
+        out["diff"] = diff
+    return out
 
 
 def create_artifact(ctx, args):
