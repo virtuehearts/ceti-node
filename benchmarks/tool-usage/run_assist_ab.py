@@ -79,17 +79,18 @@ def window_open():
     return not any(_port_listening(p) for p in LORA_PORTS)
 
 
-def wait_window(deadline_s, label):
+def wait_window(deadline_s, label, need_ram=True):
     start = time.time()
     while time.time() - start < deadline_s:
-        if window_open():
+        lora_up = [p for p in LORA_PORTS if _port_listening(p)]
+        ram_ok = _mem_available_mb() >= MIN_MEM_MB
+        if not lora_up and (ram_ok or not need_ram):
             return True
         print("window closed (mem=%dMB lora_ports=%s); waiting "
-              "[%s]" % (_mem_available_mb(),
-                        [p for p in LORA_PORTS if _port_listening(p)],
+              "[%s]" % (_mem_available_mb(), lora_up,
                         label), flush=True)
         time.sleep(60)
-    return window_open()
+    return False
 
 
 # ----------------------------------------------------------------
@@ -848,9 +849,13 @@ def main():
             save()
             if not args.skip_suite:
                 for task in suite_selected:
+                    # Between tasks only the LoRA ports gate:
+                    # our own model server legitimately holds
+                    # the RAM the start gate required.
                     if not wait_window(args.window_wait_s,
                                        "suite %s %s"
-                                       % (cond, task["id"])):
+                                       % (cond, task["id"]),
+                                       need_ram=False):
                         raise SystemExit(
                             "box window closed mid-run; stopping")
                     print("== [%s] suite %s %s"
@@ -883,7 +888,8 @@ def main():
                 for task in test20_selected:
                     if not wait_window(args.window_wait_s,
                                        "test20 %s %s"
-                                       % (cond, task["id"])):
+                                       % (cond, task["id"]),
+                                       need_ram=False):
                         raise SystemExit(
                             "box window closed mid-run; stopping")
                     print("== [%s] test20 %s %s"
