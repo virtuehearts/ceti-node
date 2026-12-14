@@ -79,11 +79,12 @@ def window_open():
     return not any(_port_listening(p) for p in LORA_PORTS)
 
 
-def wait_window(deadline_s, label, need_ram=True):
+def wait_window(deadline_s, label, need_ram=True,
+                min_ram_mb=MIN_MEM_MB):
     start = time.time()
     while time.time() - start < deadline_s:
         lora_up = [p for p in LORA_PORTS if _port_listening(p)]
-        ram_ok = _mem_available_mb() >= MIN_MEM_MB
+        ram_ok = _mem_available_mb() >= min_ram_mb
         if not lora_up and (ram_ok or not need_ram):
             return True
         print("window closed (mem=%dMB lora_ports=%s); waiting "
@@ -705,6 +706,29 @@ def md_table(off_rows, on_rows, summary_off, summary_on, title):
 # ----------------------------------------------------------------
 
 
+def ensure_server(server, result):
+    """Restart the model server if it died (OOM under box
+    contention killed it once mid-run; a dead server would
+    otherwise record URLError retries as task failures)."""
+    try:
+        models = suite_runner.http_json(
+            "http://127.0.0.1:%d/v1/models" % server.port,
+            timeout=15)
+        if models:
+            return
+    except Exception:
+        pass
+    print("model server not answering; restarting", flush=True)
+    try:
+        server.stop()
+    except Exception:
+        pass
+    server.start()
+    result["server_restarts"] = result.get("server_restarts", 0) + 1
+    print("model server restarted (count %d)"
+          % result["server_restarts"], flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
@@ -849,18 +873,23 @@ def main():
             save()
             if not args.skip_suite:
                 for task in suite_selected:
-                    # Between tasks only the LoRA ports gate:
-                    # our own model server legitimately holds
-                    # the RAM the start gate required.
+                    # Between tasks the LoRA ports gate, plus a
+                    # low RAM floor: our own model server
+                    # legitimately holds the RAM the start gate
+                    # required, but if other work (QEMU guests)
+                    # squeezes available RAM near zero the
+                    # server risks an OOM kill mid-task — wait
+                    # instead of feeding tasks into a dying box.
                     if not wait_window(args.window_wait_s,
                                        "suite %s %s"
                                        % (cond, task["id"]),
-                                       need_ram=False):
+                                       min_ram_mb=1200):
                         raise SystemExit(
                             "box window closed mid-run; stopping")
                     print("== [%s] suite %s %s"
                           % (cond, task["id"], task["name"]),
                           flush=True)
+                    ensure_server(server, result)
                     try:
                         r = run_suite_task(task, runtime, store,
                                            cond_root, assist_on)
@@ -889,12 +918,13 @@ def main():
                     if not wait_window(args.window_wait_s,
                                        "test20 %s %s"
                                        % (cond, task["id"]),
-                                       need_ram=False):
+                                       min_ram_mb=1200):
                         raise SystemExit(
                             "box window closed mid-run; stopping")
                     print("== [%s] test20 %s %s"
                           % (cond, task["id"],
                              task.get("category")), flush=True)
+                    ensure_server(server, result)
                     try:
                         r = run_test20_task(task, runtime, store,
                                             cond_root, assist_on,
