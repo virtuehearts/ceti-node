@@ -426,6 +426,31 @@ def selected_backend(backend=None):
     return "restricted"
 
 
+def _guest_argv(argv, cwd, share):
+    """Rewrite argv[0] for the QEMU guest.
+
+    Callers resolve executables against the HOST (shell_argv
+    returns /usr/bin/bash); the guest resolves against its own
+    PATH and Alpine keeps bash at /bin/bash, so a host absolute
+    path must become a bare name. Paths inside the shared
+    workspace tree become cwd-relative so built binaries
+    (./hello) still run.
+    """
+    argv = list(argv)
+    exe = argv[0]
+    if os.path.isabs(exe):
+        try:
+            inside = os.path.commonpath([exe, share]) == share
+        except ValueError:
+            inside = False
+        if inside:
+            rel = os.path.relpath(exe, cwd)
+            argv[0] = rel if rel.startswith(".") else "./" + rel
+        else:
+            argv[0] = os.path.basename(exe)
+    return argv
+
+
 def _run_argv_qemu(argv, cwd, timeout, max_output, env_extra,
                    allow_network, require_isolation):
     from . import qemu_sandbox as _qemu
@@ -455,9 +480,19 @@ def _run_argv_qemu(argv, cwd, timeout, max_output, env_extra,
     env = {}
     for k, v in (env_extra or {}).items():
         env[str(k)] = str(v)
+    argv = _guest_argv(argv, cwd, share)
     try:
-        return guest.run(argv, cwd_rel=cwd_rel, env=env,
-                         timeout=timeout, max_output=max_output)
+        result = guest.run(argv, cwd_rel=cwd_rel, env=env,
+                           timeout=timeout, max_output=max_output)
+        if not result.get("ok") \
+                and result.get("exit_code") is None \
+                and "No such file or directory" in (
+                    result.get("stderr") or ""):
+            # Exec failure in the guest: surface missing_binary
+            # so the runtime's capability recovery can engage,
+            # exactly like the host path.
+            result["missing_binary"] = os.path.basename(argv[0])
+        return result
     except Exception as e:
         error = "isolation unavailable: qemu guest failed: %s" % e
         return {"ok": False, "exit_code": None, "stdout": "",

@@ -136,6 +136,40 @@ def _qemu_ready():
 
 @unittest.skipUnless(_qemu_ready(),
                      "qemu + built guest image required")
+class GuestArgvTests(unittest.TestCase):
+    def test_host_absolute_exe_becomes_bare_name(self):
+        # E2E finding: shell_argv resolves /usr/bin/bash on the
+        # host; the Alpine guest keeps bash at /bin/bash, so
+        # every run_console in QEMU mode failed exec. Host
+        # absolute paths must reach the guest as bare names.
+        share = "/data/ws/job1/workspace"
+        argv = executor._guest_argv(
+            ["/usr/bin/bash", "-lc", "gcc -O2 -o hello hello.c"],
+            share, share)
+        self.assertEqual(argv[0], "bash")
+        argv = executor._guest_argv(
+            ["/usr/bin/python3", "-m", "pytest"], share, share)
+        self.assertEqual(argv[0], "python3")
+
+    def test_workspace_binary_becomes_relative(self):
+        share = "/data/ws/job1/workspace"
+        argv = executor._guest_argv(
+            [share + "/hello"], share, share)
+        self.assertEqual(argv[0], "./hello")
+        argv = executor._guest_argv(
+            [share + "/sub/tool"], share + "/sub", share)
+        self.assertEqual(argv[0], "./tool")
+
+    def test_relative_and_bare_names_unchanged(self):
+        share = "/data/ws/job1/workspace"
+        self.assertEqual(
+            executor._guest_argv(["./hello"], share, share)[0],
+            "./hello")
+        self.assertEqual(
+            executor._guest_argv(["gcc", "-O2"], share, share)[0],
+            "gcc")
+
+
 class QemuGuestIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
