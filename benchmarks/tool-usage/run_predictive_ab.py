@@ -44,7 +44,11 @@ import run_tool_usage as suite_runner  # noqa: E402
 import tasks as suite_tasks  # noqa: E402
 
 LORA_PORTS = (11462, 11463, 11464)
-MIN_MEM_MB = 3584
+# Start gate matches run_assist_ab.py: host MemAvailable
+# rarely reaches 3.5 GB under current host pressure; the
+# 6 GB cgroup cap is the binding constraint (stack ~2.2 GB
+# + two small servers fit at 2.6 GB available).
+MIN_MEM_MB = 2600
 
 
 def _mem_available_mb():

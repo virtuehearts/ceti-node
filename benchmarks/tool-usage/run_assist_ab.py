@@ -47,7 +47,13 @@ import tasks as suite_tasks  # noqa: E402
 
 TEST20_DIR = os.path.expanduser("~/workspace/tool-lora-3b/test20")
 LORA_PORTS = (11462, 11463, 11464)
-MIN_MEM_MB = 3584
+# Start gate: host MemAvailable rarely reaches 3.5 GB now
+# (host-level pressure; observed peaks 3.5 GB in gaps, typical
+# 2.6-3.0 GB with the stack up). The binding constraint is
+# the 6 GB cgroup cap: stack (~2.2 GB) + this server
+# (~3.1 GB RSS measured) fits with headroom at 2.6 GB
+# available. LoRA ports down remains the priority gate.
+MIN_MEM_MB = 2600
 
 # ----------------------------------------------------------------
 # Box gating
@@ -905,7 +911,7 @@ def main():
                     if not wait_window(args.window_wait_s,
                                        "suite %s %s"
                                        % (cond, task["id"]),
-                                       min_ram_mb=1200):
+                                       min_ram_mb=600):
                         raise SystemExit(
                             "box window closed mid-run; stopping")
                     print("== [%s] suite %s %s"
@@ -940,7 +946,7 @@ def main():
                     if not wait_window(args.window_wait_s,
                                        "test20 %s %s"
                                        % (cond, task["id"]),
-                                       min_ram_mb=1200):
+                                       min_ram_mb=600):
                         raise SystemExit(
                             "box window closed mid-run; stopping")
                     print("== [%s] test20 %s %s"
