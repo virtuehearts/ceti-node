@@ -77,7 +77,7 @@ def wait_window(deadline_s, label, need_ram=True):
         print("window closed (mem=%dMB lora_ports=%s); waiting "
               "[%s]" % (_mem_available_mb(), lora_up, label),
               flush=True)
-        time.sleep(60)
+        time.sleep(20)
     return False
 
 

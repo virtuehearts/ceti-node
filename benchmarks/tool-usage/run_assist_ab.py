@@ -90,7 +90,10 @@ def wait_window(deadline_s, label, need_ram=True,
         print("window closed (mem=%dMB lora_ports=%s); waiting "
               "[%s]" % (_mem_available_mb(), lora_up,
                         label), flush=True)
-        time.sleep(60)
+        # Short poll: available RAM peaks briefly between
+        # other tracks' server cycles (observed 3549-3572 MB
+        # against the 3584 MB gate); a 60 s poll misses them.
+        time.sleep(20)
     return False
 
 
