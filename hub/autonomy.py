@@ -537,7 +537,7 @@ def main():
                 profile.allow_install = True
                 ensured = runtime._ensure_capability_runtime(
                     a.job, {'id': ''}, a.capability, profile,
-                    job['workspace'])
+                    job['workspace'], operator_initiated=True)
                 print(json.dumps(ensured, indent=2, default=str))
                 return
             jid = store.create_job(

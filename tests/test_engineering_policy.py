@@ -57,6 +57,27 @@ class PolicyTests(unittest.TestCase):
                                      approval_id=approval["id"])
         self.assertFalse(decision3.allowed)
 
+    def test_denied_approval_stands_no_reask(self):
+        # E2E finding: after an operator denial, a relaunched job
+        # re-requested the same action and parked on a fresh
+        # approval card — an infinite deny/re-ask loop. A denial
+        # is a decision: the same action in the same job stays
+        # denied without needs_approval.
+        args = {"host_id": "h1", "argv": ["uname", "-a"]}
+        profile = policy.CapabilityProfile(allow_ssh=True)
+        decision = policy.authorize("ssh_run", args, self.job_id,
+                                    profile, store=self.store)
+        self.assertTrue(decision.needs_approval)
+        approval = self.store.create_approval(
+            self.job_id, decision.digest, tool="ssh_run",
+            category=decision.category, target=decision.target)
+        self.store.decide_approval(approval["id"], approved=False)
+        decision2 = policy.authorize("ssh_run", args, self.job_id,
+                                     profile, store=self.store)
+        self.assertFalse(decision2.allowed)
+        self.assertFalse(decision2.needs_approval)
+        self.assertIn("denied", decision2.reason)
+
     def test_disk_and_firmware_denied_unconditionally(self):
         # Phase A.1 work package: device writes + firmware flashing
         # stay disabled. No profile flag, isolation level, or

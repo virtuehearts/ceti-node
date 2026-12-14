@@ -1723,7 +1723,8 @@ class Runtime:
                 _capabilities.job_tools_dir(self.store, job_id))
 
     def _ensure_capability_runtime(self, job_id, task, name, profile,
-                                   workspace, step=0):
+                                   workspace, step=0,
+                                   operator_initiated=False):
         """Detect + install a capability with approval orchestration.
 
         Returns {"status": present|installed|needs_approval|failed,
@@ -1781,6 +1782,19 @@ class Runtime:
                     job_id, decision.digest, tool="install_capability",
                     category=decision.category, target=decision.target,
                     task_id=task["id"])
+            return {"status": "needs_approval",
+                    "detail": "host install of %s requires operator "
+                              "approval" % name,
+                    "approval": approval}
+        if operator_initiated and "operator denied" in decision.reason:
+            # The operator explicitly re-requested this install
+            # (console Host install / CLI): that act supersedes
+            # the earlier denial with a fresh approval card.
+            # Agent-initiated retries never reach here.
+            approval = self.store.create_approval(
+                job_id, decision.digest, tool="install_capability",
+                category=decision.category, target=decision.target,
+                task_id=task["id"])
             return {"status": "needs_approval",
                     "detail": "host install of %s requires operator "
                               "approval" % name,

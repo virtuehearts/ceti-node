@@ -3580,7 +3580,8 @@ class ConsoleBridge:
                 profile.allow_install = True
                 task = {"id": ""}
                 ensured = self._runtime._ensure_capability_runtime(
-                    jid, task, name, profile, workspace)
+                    jid, task, name, profile, workspace,
+                    operator_initiated=True)
                 return {"ok": ensured["status"] in ("present", "installed"),
                         "status": ensured["status"],
                         "detail": ensured["detail"],

@@ -445,6 +445,18 @@ def authorize(tool, args, job_id, profile, store=None, approval_id=None,
             existing = store.find_approval(job_id, digest)
             if existing and existing["status"] == "approved":
                 candidate = existing["id"]
+            elif existing and existing["status"] == "denied":
+                # A denial is a decision, not an invitation to
+                # re-ask: the same action in the same job stays
+                # denied (agent-initiated retries must not loop
+                # through fresh approval cards). An explicit
+                # operator act (console Host install / CLI) can
+                # supersede by creating a fresh approval.
+                return _decision(
+                    False, False,
+                    "operator denied this action for this job; "
+                    "the denial stands — choose an allowed "
+                    "approach or stop")
         if candidate and store is not None:
             ok, reason = store.consume_approval(
                 candidate, digest, job_id=job_id, target=target)
