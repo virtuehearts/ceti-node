@@ -163,6 +163,16 @@ class ConsoleBridgeTests(unittest.TestCase):
         self.assertEqual(kwargs["cwd"], self.tmp.name)
         self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
 
+    def test_provider_test_unknown_is_operator_error(self):
+        # E2E finding: testing an unknown provider surfaced as
+        # "internal error" (uncaught KeyError). It must be a
+        # clean operator error.
+        with self.assertRaises(ValueError) as ctx:
+            self.bridge.provider_test("local")
+        self.assertIn("no provider named", str(ctx.exception))
+        with self.assertRaises(ValueError):
+            self.bridge.provider_priority("local", 5)
+
     def test_unknown_profile(self):
         with self.assertRaises(ValueError):
             self.bridge.start("audit", "https://unknown")
@@ -249,6 +259,30 @@ class ConsoleBridgeTests(unittest.TestCase):
         resumed = self.bridge.resume(jid)
         self.assertTrue(resumed["worker_active"])
         self.assertFalse((self.root / jid / "run.lock").exists())
+
+    @patch("hub.console_bridge.os.killpg",
+           side_effect=ProcessLookupError)
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_fresh_lease_of_dead_worker_does_not_block_resume(
+            self, popen, _killpg):
+        # E2E finding: after a worker kill, resume was refused
+        # with "live lease" for the full lease TTL even though
+        # the bridge's tracked worker was provably dead. A fresh
+        # lease from a dead tracked worker must clear.
+        procs = []
+        popen.side_effect = fake_popen_factory(procs)
+        j = self.bridge.start("audit", "local", clarify=False)
+        jid = j["id"]
+        procs[0]._rc = 1  # worker died (e.g. SIGKILL)
+        self._set_status(jid, "running")
+        store = self.bridge._store
+        self.assertIsNotNone(store)
+        self.assertTrue(store.acquire_lease(jid, "worker-dead",
+                                            ttl_s=600))
+        self.assertEqual(self.bridge.status(jid)["status"],
+                         "worker_exited")
+        resumed = self.bridge.resume(jid)
+        self.assertTrue(resumed["worker_active"])
 
     @patch("hub.console_bridge.subprocess.Popen")
     def test_live_lock_blocks_resume(self, popen):

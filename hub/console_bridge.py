@@ -740,13 +740,27 @@ class ConsoleBridge:
         # Core recovery first: expired leases mark crashed work
         # interrupted and clear the lease; nothing is re-executed.
         self._call(self._store, ("recover",))
+        self._prune_workers()
+        proc = self._workers.get(jid)
+        if proc is not None and proc.poll() is None:
+            raise RuntimeError("Job already running (live lease)")
+        tracked_dead = jid in self._dead_workers or (
+            proc is not None and proc.poll() is not None)
         lease = self._lease_row(jid)
         if isinstance(lease, dict) and lease:
             pid = lease.get("pid")
             expires = lease.get("expires_at") or lease.get("expiry")
             fresh = isinstance(expires, (int, float)) \
                 and expires > time.time()
-            if _pid_alive(pid) or fresh:
+            # A fresh lease proves a live worker only when death
+            # cannot be proven. When the bridge's own tracked
+            # worker for this job has exited, the lease was that
+            # worker's — clear it instead of refusing resume
+            # until expiry (E2E finding: resume after a worker
+            # kill was refused for the full lease TTL while no
+            # worker existed).
+            if fresh and not tracked_dead and (
+                    pid is None or _pid_alive(pid)):
                 raise RuntimeError("Job already running (live lease)")
             self._call_any(
                 ("expire_lease", "release_lease", "clear_lease"), jid)
@@ -1094,14 +1108,18 @@ class ConsoleBridge:
             # clear launch_error so queue dispatch can pick the
             # job up when a worker slot frees. Same for a worker
             # seen to exit: the operator's Resume re-arms it.
+            # The dead-worker mark is cleared only after launch:
+            # _reconcile_lock needs it to prove the old lease is
+            # stale (discarding first made resume refuse its own
+            # re-arm with "live lease").
             self._save_fields(jid, {"launch_error": None})
-            self._dead_workers.discard(jid)
             try:
                 self._launch(jid)
             except RuntimeError as e:
                 self._save_fields(
                     jid, {"launch_error": _trunc(str(e), 300)})
                 raise
+            self._dead_workers.discard(jid)
             self._dispatch_next()
         return self.status(jid)
 
@@ -3229,14 +3247,23 @@ class ConsoleBridge:
                 or not 0 <= priority <= 10000:
             raise ValueError("priority must be an integer 0-10000")
         store = self._provider_store()
-        store.set_priority(name, priority)
+        try:
+            store.set_priority(name, priority)
+        except KeyError:
+            raise ValueError("no provider named %r" % name)
         return {"provider": name, "priority": priority}
 
     def provider_test(self, name):
         if not isinstance(name, str) or not _ID_RE.fullmatch(name or ""):
             raise ValueError("Invalid provider name")
         store = self._provider_store()
-        result = store.test(name)
+        try:
+            result = store.test(name)
+        except KeyError:
+            # An unknown provider is an operator error, not a
+            # server fault (E2E finding: it surfaced as
+            # "internal error").
+            raise ValueError("no provider named %r" % name)
         return {"provider": name, "result": result}
 
     # ---- acceptance-criteria proposal -----------------------------------
