@@ -1120,6 +1120,16 @@ button.chan .label{color:var(--dim)}
       <div class="eng-row"><span>COMPACTIONS</span><b id="engCompactions">unknown</b></div>
       <div class="eng-row"><span>VERIFIED COMPLETIONS</span><b id="engVerifiedCount">unknown</b></div>
       <div class="eng-row"><span>TOKENS / VERIFIED COMPLETION</span><b id="engTokPerVerified">unknown</b></div>
+      <div class="eng-sec"><span>Embedding assist</span></div>
+      <div class="eng-row"><span>ASSIST</span><b id="engAssist">off</b></div>
+      <div class="eng-row"><span>ASSIST SERVER</span><b id="engAssistServer">unknown</b></div>
+      <div class="eng-row"><span>TOOLS PRESENTED</span><b id="engAssistTools">unknown</b></div>
+      <div class="eng-row"><span>EXAMPLES RETRIEVED</span><b id="engAssistExamples">unknown</b></div>
+      <div class="eng-row"><span>CODE CHUNKS</span><b id="engAssistChunks">unknown</b></div>
+      <div class="eng-row"><span>PREDICTIVE ROUTING</span><b id="engPred">off</b></div>
+      <div class="eng-row"><span>PREDICTION</span><b id="engPredP">unknown</b></div>
+      <div class="eng-row"><span>ROUTED</span><b id="engPredRoute">unknown</b></div>
+      <div class="eng-row"><span>CALIBRATION</span><b id="engPredCal">unknown</b></div>
       <div class="eng-sec"><span>Inference services</span></div>
       <div class="eng-row"><span>CHAT SERVER</span><b id="engSvcChat">unknown</b></div>
       <div class="eng-row"><span>EMBED SERVER</span><b id="engSvcEmbed">unknown</b></div>
@@ -5773,6 +5783,24 @@ function engRenderApprovals(list){
       const card=engEl('div','eng-approval');
       card.appendChild(engEl('div','action',a.action || '(no action text)'));
       if(a.detail) card.appendChild(engEl('div','small',a.detail));
+      if(a.evidence){
+        const ev=a.evidence;
+        card.appendChild(engEl('div','small',
+          'Backup: ' + engFmt(ev.backup_model) + ' (' + engFmt(ev.backup_provider) + ')' +
+          ' · estimated cost ' + (ev.estimated_cost===null || ev.estimated_cost===undefined ? 'unknown' : ev.estimated_cost)));
+        card.appendChild(engEl('div','small',
+          'Predicted success — worker ' + engFmt(ev.worker_model) + ': ' + engFmt(ev.worker_p) +
+          ' · reasoner ' + engFmt(ev.reasoner_model) + ': ' + engFmt(ev.reasoner_p) +
+          ' · threshold ' + engFmt(ev.threshold)));
+        if(ev.evidence) card.appendChild(engEl('div','small','Evidence: ' + ev.evidence));
+        (ev.neighbors||[]).forEach(function(n){
+          card.appendChild(engEl('div','small',
+            '· ' + (n.success ? 'succeeded' : 'failed') + ' on ' + engFmt(n.model) +
+            ' (sim ' + engFmt(n.sim) + '): ' + engFmt(n.title)));
+        });
+        card.appendChild(engEl('div','small',
+          'Approving routes this task to the backup model. The verifier still decides completion.'));
+      }
       card.appendChild(engEl('div','small',
         'job ' + String(a.job_id||'').slice(0,8) + ' · ' + engTime(a.created_at) + ' · ' + a.status));
       if(a.status==='pending'){
@@ -6357,6 +6385,29 @@ function engRenderTelemetry(){
   engSet('engCompactions', engFmt(ctx.compactions));
   engSet('engVerifiedCount', engFmt(ctx.verified_completions));
   engSet('engTokPerVerified', engFmt(ctx.tokens_per_verified_completion));
+  const ea=t.embedding_assist||{};
+  engSet('engAssist', ea.enabled ? 'on' : 'off');
+  engSet('engAssistServer', engFmt(ea.server));
+  engSet('engAssistTools', (ea.tools_presented===null || ea.tools_presented===undefined)
+    ? 'unknown' : (ea.tools_presented + ' / ' + engFmt(ea.tools_total)));
+  engSet('engAssistExamples', (ea.examples_retrieved===null || ea.examples_retrieved===undefined)
+    ? 'unknown' : (ea.examples_retrieved + (ea.caution ? ' + caution' : '')));
+  engSet('engAssistChunks', engFmt(ea.code_chunks));
+  const pr=t.predictive_routing||{};
+  engSet('engPred', pr.enabled ? 'on' : 'off');
+  engSet('engPredP', (pr.worker_p===null || pr.worker_p===undefined)
+    ? 'unknown' : (engFmt(pr.worker_model) + ' p=' + pr.worker_p +
+      ' · ' + engFmt(pr.neighbor_count) + ' neighbors' +
+      (pr.confident ? '' : ' · low confidence')));
+  engSet('engPredRoute', pr.decision
+    ? (pr.decision + ' → ' + engFmt(pr.routed_role) +
+       (pr.routed_provider ? ' via ' + pr.routed_provider : ''))
+    : 'unknown');
+  const cal=pr.calibration||{};
+  engSet('engPredCal', (cal.resolved===null || cal.resolved===undefined)
+    ? 'unknown' : (cal.resolved + ' resolved · hit ' +
+      (cal.hit_rate===null || cal.hit_rate===undefined ? 'unknown' : cal.hit_rate) +
+      ' · outcomes ' + engFmt(pr.outcomes_indexed)));
   engSet('engCtxDetail', engFmtK(ctx.used) + ' / ' + engFmtK(ctx.limit));
   engSet('engTokDetail', engFmt(ctx.tokens_per_verified_completion) +
     ' (verified completions: ' + engFmt(ctx.verified_completions) + ')');

@@ -484,8 +484,13 @@ def compact_messages(messages, max_tokens_est=6000, keep_groups=4):
 
 def build_context(system_prompt, task_state, criteria, messages,
                   retrieval=None, evidence_summaries=None,
-                  max_tokens_est=8000):
-    """Assemble the model context and its telemetry."""
+                  max_tokens_est=8000, assist_guidance=None):
+    """Assemble the model context and its telemetry.
+
+    ``assist_guidance`` (embedding-assist layer) is optional
+    prior-work guidance text; when absent/empty the assembled
+    context is byte-identical to the pre-assist behavior.
+    """
     context_messages = [{"role": "system", "content": system_prompt}]
     state_text = "Task state: %s\nAcceptance criteria: %s" % (
         task_state or "", criteria or [])
@@ -494,6 +499,9 @@ def build_context(system_prompt, task_state, criteria, messages,
     if excerpt_text:
         context_messages.append({"role": "system",
                                  "content": "Targeted retrieved excerpts:\n" + excerpt_text})
+    if assist_guidance:
+        context_messages.append({"role": "system",
+                                 "content": assist_guidance})
     if evidence_summaries:
         context_messages.append({"role": "system", "content":
                                  "Evidence summaries: %s" % (evidence_summaries,)})

@@ -18,9 +18,11 @@ import uuid
 
 from . import context as _context
 from . import conversation as _conversation
+from . import embeddings as _embeddings
 from . import executor as _executor
 from . import planner as _planner
 from . import policy as _policy
+from . import predictive as _predictive
 from . import receipts as _receipts
 from . import router as _router
 from . import tools as _tools
@@ -197,7 +199,8 @@ def _diagnose_error(error_text):
 
 class Runtime:
     def __init__(self, store, data_dir="", provider=None, profile=None,
-                 owner=None, lease_ttl_s=180, capability_fetcher=None):
+                 owner=None, lease_ttl_s=180, capability_fetcher=None,
+                 embedding_client=None):
         self.store = store
         self.data_dir = data_dir or os.path.join(store.root, "regula-data")
         self.provider = provider  # Router | callable(request) | legacy callable(job)
@@ -208,11 +211,347 @@ class Runtime:
         # supply a local fixture fetcher; production uses HTTPS).
         self.capability_fetcher = capability_fetcher
         self._capability_attempts = {}
+        # Embedding-assist engine (lazy). ``embedding_client``
+        # is the test seam; production builds the fail-soft
+        # client for the local embedding server.
+        self._embedding_client = embedding_client
+        self._assist = None
+        self._predictive = None
         # Provider currently serving each job (mid-mission switch
         # tracking). Mirrored into job config so a restart knows
         # what the next switch switches *from*; identity, memory,
         # and task state never live here — they stay in the store.
         self._current_provider = {}
+
+    # ---- embedding assist ------------------------------------------------
+    def _assist_engine(self):
+        if self._assist is None:
+            self._assist = _embeddings.AssistEngine(
+                self.store, client=self._embedding_client)
+        return self._assist
+
+    def _assist_enabled(self, job):
+        return _embeddings.AssistEngine.enabled_for(job)
+
+    def _assist_for_job(self, job):
+        """The assist engine when this job has assist on, else None."""
+        return self._assist_engine() if self._assist_enabled(job) else None
+
+    # ---- predictive routing --------------------------------------------
+    def _predictive_engine(self):
+        if self._predictive is None:
+            self._predictive = _predictive.PredictiveEngine(
+                self.store, client=self._embedding_client)
+        return self._predictive
+
+    def _predictive_enabled(self, job):
+        return _predictive.PredictiveEngine.enabled_for(job)
+
+    def _predictive_for_job(self, job):
+        """The predictive engine when this job opted in, else None."""
+        return (self._predictive_engine()
+                if self._predictive_enabled(job) else None)
+
+    def _routing_router(self):
+        """Router whose profiles predictive routing may choose
+        among, or None for callable providers (no profile set
+        to route between — prediction then stays inert)."""
+        if isinstance(self.provider, _router.Router):
+            return self.provider
+        if self.provider is None:
+            return _router.Router(store=self.store)
+        return None
+
+    def _task_findings(self, job_id):
+        """Deterministic pre-step findings as a short string:
+        workspace shape + missing capabilities, when recorded."""
+        parts = []
+        try:
+            for event in self.store.list_events(job_id, limit=200):
+                kind = event.get("kind")
+                data = event.get("data") or {}
+                if kind == "deterministic_pre_steps" and not parts:
+                    parts.append("files %s; tests %s" % (
+                        data.get("retrieved_files", "?"),
+                        event.get("detail") or ""))
+                if kind == "host_detected":
+                    missing = (data.get("shown_missing")
+                               or data.get("missing") or [])
+                    if missing:
+                        parts.append("missing capabilities: %s"
+                                     % ", ".join(
+                                         str(m) for m in missing[:6]))
+        except Exception:
+            pass
+        return "; ".join(p for p in parts if p)[:400]
+
+    def _backup_eligible(self, backup, profile, disclosure, job,
+                         est_cost):
+        """(eligible, reason) for a cloud backup pick, applying
+        exactly the gates cloud routing uses today: escalation
+        authorization, the privacy gate (disclosure +
+        allow_private_data), and the cost budget."""
+        if backup is None:
+            return False, "no backup profile configured"
+        if not getattr(profile, "allow_escalation", False):
+            return False, "cloud escalation not authorized for this job"
+        if not getattr(backup, "allow_escalation_target", True):
+            return False, "backup profile is not an escalation target"
+        if disclosure not in ("allow_private_external", "external_ok"):
+            return False, ("privacy gate: disclosure policy %s does "
+                           "not permit private data to leave the box"
+                           % (disclosure or "local_only"))
+        if not getattr(backup, "allow_private_data", False):
+            return False, ("privacy gate: backup profile does not "
+                           "allow private data")
+        budgets = ((job or {}).get("config") or {}).get("budgets") or {}
+        max_cost = budgets.get("max_cost")
+        if max_cost is not None and est_cost is not None:
+            status = self.store.budget_status(job["id"]) or {}
+            used = (status.get("used") or {}).get("cost") or 0
+            if float(used) + float(est_cost) > float(max_cost):
+                return False, ("budget gate: estimated cost %.4f "
+                               "exceeds remaining cost budget"
+                               % float(est_cost))
+        return True, "eligible"
+
+    def _predictive_route(self, job_id, task, messages, profile,
+                          disclosure):
+        """Predictive routing decision for one task.
+
+        Returns (task_role, routed_provider, wait_outcome,
+        block_cloud). ``wait_outcome`` is a waiting_approval
+        result dict when a backup proposal needs the operator;
+        otherwise None. ``block_cloud`` keeps this task local
+        after a denied/ineligible backup pick, so reactive
+        escalation cannot silently override the operator's
+        "proceed local" (or trip the privacy gate).
+        Prediction advises routing only — the verifier still
+        decides completion, and a cloud backup is never picked
+        silently: it goes through the approval machinery.
+        """
+        job = self.store.get_job(job_id) or {}
+        engine = self._predictive_engine()
+        router = self._routing_router()
+        if router is None:
+            return None, "", None, False
+        threshold = _predictive.PredictiveEngine.threshold_for(job)
+        base_request = {"kind": "task", "failures": 0,
+                        "complexity": "normal",
+                        "allow_escalation":
+                            bool(getattr(profile,
+                                         "allow_escalation", False)),
+                        "disclosure_policy": disclosure,
+                        "job_id": job_id}
+        try:
+            worker_profile = router.select_detailed(
+                dict(base_request, role="worker"))["profile"]
+            reasoner_profile = router.select_detailed(
+                dict(base_request, role="reasoner"))["profile"]
+        except Exception:
+            return None, "", None, False
+        findings = self._task_findings(job_id)
+        prediction = engine.predict(job.get("goal") or "", task,
+                                    findings=findings)
+        worker_model = getattr(worker_profile, "model", "") or ""
+        reasoner_model = getattr(reasoner_profile, "model", "") or ""
+        worker_p, worker_n = engine.estimate_for(prediction,
+                                                 worker_model)
+        reasoner_p, reasoner_n = engine.estimate_for(
+            prediction, reasoner_model)
+        distinct_local_reasoner = bool(
+            reasoner_profile is not None
+            and not getattr(reasoner_profile, "external", False)
+            and reasoner_profile.name != worker_profile.name)
+        backup = None
+        if getattr(reasoner_profile, "external", False):
+            backup = reasoner_profile
+        else:
+            for candidate in router.profiles:
+                if (getattr(candidate, "external", False)
+                        and getattr(candidate,
+                                    "allow_escalation_target", True)
+                        and candidate.serves_role("reasoner")):
+                    backup = candidate
+                    break
+        # Estimated backup cost from neighbor token history.
+        est_cost = None
+        if backup is not None:
+            totals = [n.get("tokens") for n in
+                      prediction.get("neighbors") or []]
+            totals = [t for t in totals if isinstance(t, (int, float))]
+            total_est = (sum(totals) / len(totals)) if totals else 8800
+            try:
+                est_cost = backup.cost_for({
+                    "prompt_tokens": int(total_est * 0.85),
+                    "completion_tokens": int(total_est * 0.15)})
+            except Exception:
+                est_cost = None
+        task_role = ("reasoner"
+                     if (task.get("complexity") or "") == "high"
+                     else "worker")
+        routed_provider = ""
+        decision = ""
+        wait_outcome = None
+        block_cloud = False
+        if not prediction.get("confident") or worker_p is None:
+            decision = "reactive_low_confidence"
+        elif worker_p >= threshold:
+            decision = "worker_predicted_ok"
+        else:
+            # Worker predicted weak with adequate evidence.
+            if distinct_local_reasoner and (
+                    reasoner_p is None or reasoner_p >= threshold):
+                task_role = "reasoner"
+                decision = ("route_reasoner" if reasoner_p is not None
+                            else "route_reasoner_evidence_sparse")
+            else:
+                eligible, why = self._backup_eligible(
+                    backup, profile, disclosure, job, est_cost)
+                if backup is not None and eligible:
+                    digest = hashlib.sha256(json.dumps({
+                        "kind": "predictive_backup",
+                        "task_id": task["id"],
+                        "provider": backup.name,
+                        "model": backup.model},
+                        sort_keys=True).encode("utf-8")).hexdigest()
+                    approval = self.store.find_approval(job_id, digest)
+                    status = (approval or {}).get("status") or ""
+                    if status == "used":
+                        routed_provider = backup.name
+                        task_role = "reasoner"
+                        decision = "backup_approved"
+                    elif status == "approved":
+                        ok, _reason = self.store.consume_approval(
+                            approval["id"], digest, job_id=job_id,
+                            target=backup.name)
+                        if ok:
+                            routed_provider = backup.name
+                            task_role = "reasoner"
+                            decision = "backup_approved"
+                        else:
+                            status = "expired"
+                    if status == "denied":
+                        task_role = ("reasoner"
+                                     if distinct_local_reasoner
+                                     else "worker")
+                        decision = "backup_denied"
+                        block_cloud = True
+                    elif not routed_provider:
+                        if status != "pending":
+                            approval = self.store.create_approval(
+                                job_id, digest, tool="model_routing",
+                                category="predictive_backup",
+                                target=backup.name,
+                                task_id=task["id"])
+                            self.store.add_event(
+                                job_id, "predictive_routing",
+                                "backup %s (%s) proposed: %s" % (
+                                    backup.name, backup.model,
+                                    engine.evidence_text(
+                                        prediction,
+                                        [worker_model,
+                                         reasoner_model])),
+                                task_id=task["id"],
+                                data={
+                                    "phase": "backup_proposed",
+                                    "approval_id": approval["id"],
+                                    "backup_provider": backup.name,
+                                    "backup_model": backup.model,
+                                    "estimated_cost": est_cost,
+                                    "worker_model": worker_model,
+                                    "worker_p": worker_p,
+                                    "reasoner_model": reasoner_model,
+                                    "reasoner_p": reasoner_p,
+                                    "threshold": threshold,
+                                    "per_model":
+                                        prediction.get("per_model"),
+                                    "neighbors":
+                                        prediction.get("neighbors"),
+                                    "evidence": engine.evidence_text(
+                                        prediction,
+                                        [worker_model,
+                                         reasoner_model])})
+                        decision = "backup_proposed"
+                        self.store.set_status(job_id,
+                                              "waiting_approval")
+                        self.store.update_task(
+                            task["id"], status="waiting_approval")
+                        wait_outcome = {
+                            "status": "waiting_approval",
+                            "messages": messages}
+                else:
+                    task_role = ("reasoner"
+                                 if distinct_local_reasoner
+                                 else "worker")
+                    decision = "best_local_no_backup: %s" % why
+                    block_cloud = True
+        # Record (or update) the prediction for calibration.
+        confidence = ("adequate"
+                      if prediction.get("confident")
+                      and worker_p is not None else "low")
+        open_prediction = self.store.get_open_prediction(task["id"])
+        if open_prediction:
+            self.store.update_prediction_route(
+                open_prediction["id"], routed_role=task_role,
+                routed_provider=routed_provider, decision=decision)
+            phase = "routing_decision"
+        else:
+            self.store.add_prediction(
+                job_id, task["id"], model=worker_model,
+                provider=worker_profile.name, p_success=worker_p,
+                confidence=confidence,
+                neighbors=prediction.get("neighbors"),
+                per_model=prediction.get("per_model"),
+                routed_role=task_role,
+                routed_provider=routed_provider,
+                decision=decision, threshold=threshold)
+            phase = "prediction"
+        self.store.add_event(
+            job_id, "predictive_routing",
+            "%s: worker %s p=%s; routed %s%s" % (
+                decision, worker_model, worker_p, task_role,
+                (" via " + routed_provider) if routed_provider else ""),
+            task_id=task["id"],
+            data={"phase": phase, "decision": decision,
+                  "worker_model": worker_model, "worker_p": worker_p,
+                  "worker_n": worker_n,
+                  "reasoner_model": reasoner_model,
+                  "reasoner_p": reasoner_p, "reasoner_n": reasoner_n,
+                  "threshold": threshold,
+                  "confident": bool(prediction.get("confident")),
+                  "neighbor_count":
+                      prediction.get("neighbor_count", 0),
+                  "per_model": prediction.get("per_model"),
+                  "neighbors": prediction.get("neighbors"),
+                  "evidence": engine.evidence_text(
+                      prediction, [worker_model, reasoner_model]),
+                  "routed_role": task_role,
+                  "routed_provider": routed_provider,
+                  "block_cloud": block_cloud,
+                  "server": prediction.get("server", "unknown")})
+        return task_role, routed_provider, wait_outcome, block_cloud
+
+    def _record_outcome(self, job, task, outcome_status):
+        """Index a terminal task outcome + resolve its
+        prediction (predictive jobs only, fail-soft)."""
+        if task.get("kind") or not self._predictive_enabled(job):
+            return
+        try:
+            engine = self._predictive_engine()
+            model, provider, tokens = engine._task_model(
+                job["id"], task["id"])
+            success = outcome_status == "verified_complete"
+            reason = "" if success else (
+                job.get("error") or outcome_status)
+            engine.record_outcome(
+                job, task, success, model, provider=provider,
+                reason=reason, tokens=tokens,
+                findings=self._task_findings(job["id"]))
+            self.store.resolve_prediction(
+                task["id"], success, outcome_status=outcome_status)
+        except Exception:
+            pass
 
     # ---- job creation -------------------------------------------------
     def create_job(self, goal, project_path=None, criteria=None,
@@ -220,18 +559,34 @@ class Runtime:
                    parent_job_id="", depth=0, profile=None,
                    plan_with_provider=True,
                    budget_preset=DEFAULT_BUDGET_PRESET,
-                   clarify=False):
+                   clarify=False, embedding_assist=None,
+                   embedding_assist_top_k=None,
+                   predictive_routing=None,
+                   predictive_threshold=None):
         profile = profile or self.profile
         criteria = _verifier.normalize_criteria(criteria)
         preset_name, merged_budgets = resolve_budgets(budget_preset,
                                                       budgets)
+        if embedding_assist is None:
+            embedding_assist = _embeddings.env_default_enabled()
+        if predictive_routing is None:
+            predictive_routing = _predictive.env_default_enabled()
+        if predictive_threshold is None:
+            predictive_threshold = _predictive.DEFAULT_THRESHOLD
         config = {"budgets": merged_budgets,
                   "budget_preset": preset_name,
                   "preferred_provider": "",
                   "current_provider": "",
                   "disclosure_policy": disclosure_policy,
                   "profile": profile.to_dict(),
-                  "isolation": _executor.isolation_label()}
+                  "isolation": _executor.isolation_label(),
+                  "embedding_assist": bool(embedding_assist),
+                  "embedding_assist_top_k":
+                      int(embedding_assist_top_k
+                          or _embeddings.DEFAULT_TOP_K),
+                  "predictive_routing": bool(predictive_routing),
+                  "predictive_threshold":
+                      float(predictive_threshold)}
         job_id = self.store.create_job(
             goal, project_path=str(project_path or ""),
             parent_job_id=parent_job_id, depth=depth, config=config,
@@ -241,6 +596,36 @@ class Runtime:
         self.store.update_job(job_id, workspace=workspace)
         # Deterministic pre-steps: index + retrieval before any model call.
         _context.build_code_index(self.store, job_id, workspace)
+        if embedding_assist:
+            # Embedding assist: semantic code chunks + procedure
+            # backfill. Fail-soft inside the engine; a down
+            # embedding server simply leaves assist inert.
+            try:
+                assist = self._assist_engine()
+                chunks = assist.index_code_chunks(job_id, workspace)
+                filled = assist.backfill()
+                self.store.add_event(
+                    job_id, "embedding_assist_index",
+                    "code chunks %d; backfill %s" % (chunks, filled),
+                    data={"code_chunks": chunks, "backfill": filled,
+                          "server": assist.client.state()})
+            except Exception:
+                pass
+        if predictive_routing:
+            # Predictive routing: index verified outcomes from
+            # existing jobs so the estimator starts warm where
+            # history exists. Fail-soft; sparse history simply
+            # yields low-confidence (reactive) routing.
+            try:
+                engine = self._predictive_engine()
+                filled = engine.backfill_outcomes()
+                self.store.add_event(
+                    job_id, "predictive_index",
+                    "outcome backfill %s" % (filled,),
+                    data={"backfill": filled,
+                          "server": engine.client.state()})
+            except Exception:
+                pass
         pre = _context.deterministic_pre_steps(self.store, job_id,
                                                workspace, goal)
         self.store.add_event(job_id, "deterministic_pre_steps",
@@ -1088,12 +1473,48 @@ class Runtime:
                               "args_hash": row["args_hash"],
                               "result_hash": row["result_hash"]})
         evidence = [e["id"] for e in self.store.list_evidence(job["id"], task["id"])]
-        self.store.add_procedure(task["title"], steps, job_id=job["id"],
-                                 task_id=task["id"], evidence=evidence)
+        procedure_id = self.store.add_procedure(
+            task["title"], steps, job_id=job["id"],
+            task_id=task["id"], evidence=evidence)
         self.store.add_task_memory(job["id"], "verified: %s" % task["title"],
                                    kind="procedure", task_id=task["id"],
                                    data={"steps": steps})
+        if self._assist_enabled(job):
+            # Embed the verified procedure so similar future
+            # tasks retrieve it as guidance (fail-soft).
+            try:
+                self._assist_engine().record_procedure({
+                    "id": procedure_id, "title": task["title"],
+                    "steps": steps, "job_id": job["id"],
+                    "task_id": task["id"]})
+            except Exception:
+                pass
         self._vector_memory_write(job, task)
+
+    def _record_failure(self, job, task, reason):
+        """Embed a failed trajectory as a caution (assist only).
+
+        Mirrors _record_procedure: deterministic setup steps are
+        harness mechanics, not model failures, and are skipped.
+        """
+        if task.get("kind") or not self._assist_enabled(job):
+            return
+        try:
+            tools_seq = [
+                r["tool"] for r in self.store.journal_list(job["id"])
+                if r.get("task_id") == task["id"]]
+            model = ""
+            try:
+                latest = self.store.latest_usage(job["id"]) or {}
+                model = latest.get("model") or ""
+            except Exception:
+                pass
+            self._assist_engine().record_failure_record(
+                task.get("title") or "", str(reason or "failed")[:300],
+                tools_seq, job_id=job["id"], task_id=task["id"],
+                model=model)
+        except Exception:
+            pass
 
     def _vector_memory_write(self, job, task):
         """Fail-soft write into the CETI vector memory when an
@@ -1267,8 +1688,20 @@ class Runtime:
                                      disclosure, started_at)
             messages = outcome["messages"]
             if outcome["status"] == "verified_complete":
+                self._record_outcome(
+                    self.store.get_job(job_id) or {}, task,
+                    "verified_complete")
                 continue
             all_verified = False
+            if outcome["status"] in ("failed", "budget_exhausted",
+                                     "reported"):
+                job_now = self.store.get_job(job_id) or {}
+                reason = (job_now.get("error")
+                          or ("budget exhausted"
+                              if outcome["status"] == "budget_exhausted"
+                              else "reported without verification"))
+                self._record_failure(job_now, task, reason)
+                self._record_outcome(job_now, task, outcome["status"])
             if outcome["status"] in ("waiting_approval", "paused",
                                      "cancelled", "budget_exhausted",
                                      "interrupted", "failed"):
@@ -1405,15 +1838,33 @@ class Runtime:
                     json.dump(report, f, indent=2, sort_keys=True)
                 missing = [c["name"] for c in report["capabilities"]
                            if not c["present"]]
+                # Embedding assist gates the missing-capability
+                # context shown to the model to task-relevant
+                # entries (a small WORKER fixates on provisioning
+                # irrelevant missing tools). The full report
+                # artifact and the planner's ensure steps are
+                # unchanged.
+                shown_missing = missing
+                gated_out_caps = []
+                if self._assist_enabled(job):
+                    descriptions = {
+                        c["name"]: c.get("description") or ""
+                        for c in report["capabilities"]}
+                    gated = self._assist_engine().gate_capabilities(
+                        job.get("goal") or "", missing, descriptions)
+                    if gated is not None:
+                        shown_missing, gated_out_caps = gated
                 detail = ("host detected: %s %s; capabilities present "
                           "%d/%d; missing: %s" % (
                               report["platform"], report["machine"],
                               len(report["capabilities"]) - len(missing),
                               len(report["capabilities"]),
-                              ", ".join(missing) or "none"))
+                              ", ".join(shown_missing) or "none"))
                 self.store.add_event(job_id, "host_detected", detail,
                                      task_id=task_id,
-                                     data={"report": report})
+                                     data={"report": report,
+                                           "capabilities_gated_out":
+                                               gated_out_caps})
             elif kind == "ensure_capability":
                 name = task.get("capability") or ""
                 result = self._ensure_capability_runtime(
@@ -1618,6 +2069,73 @@ class Runtime:
                     outcome.get("dimension") or "tool_executions")
             self.store.update_job(job_id, pending=[], messages=messages)
             step = 1
+        # Embedding assist (flag-controlled, fail-soft): verified
+        # examples + failure caution retrieved once per task;
+        # tool gating + semantic retrieval apply per step below.
+        # With the flag off (or the embedding server down) every
+        # value here stays at today's behavior.
+        assist = self._assist_for_job(self.store.get_job(job_id))
+        assist_guidance = ""
+        assist_meta = {}
+        assist_top_k = _embeddings.DEFAULT_TOP_K
+        assist_last_presented = None
+        if assist is not None:
+            job_now = self.store.get_job(job_id)
+            assist_top_k = _embeddings.AssistEngine.top_k_for(job_now)
+            objective_text = "%s. %s %s" % (
+                job_now.get("goal") or "", task.get("title") or "",
+                task.get("description") or "")
+            assist_guidance, assist_meta = assist.retrieve_guidance(
+                objective_text)
+            self.store.add_event(
+                job_id, "embedding_assist",
+                "examples %d; caution %s; server %s" % (
+                    assist_meta.get("examples", 0),
+                    bool(assist_meta.get("caution")),
+                    assist_meta.get("server", "unknown")),
+                task_id=task_id,
+                data={"phase": "task_start",
+                      "examples": assist_meta.get("examples", 0),
+                      "example_sims":
+                          assist_meta.get("example_sims", []),
+                      "caution": bool(assist_meta.get("caution")),
+                      "server": assist_meta.get("server", "unknown"),
+                      "top_k": assist_top_k})
+        # Predictive routing (flag-controlled, fail-soft): a
+        # retrieval-based success estimate may route this task
+        # to the reasoner before budget burns on a likely worker
+        # failure, or propose a cloud backup through the
+        # approval machinery. Low confidence = today's reactive
+        # routing, unchanged. Prediction never decides
+        # completion; the verifier does.
+        routed_provider = ""
+        predictive_block_cloud = False
+        if self._predictive_for_job(
+                self.store.get_job(job_id)) is not None:
+            try:
+                p_role, routed_provider, wait_outcome, \
+                    predictive_block_cloud = \
+                    self._predictive_route(
+                        job_id, task, messages, profile, disclosure)
+            except Exception as exc:
+                # Fail-soft, but never silent: a broken predictor
+                # must be visible in the job record.
+                p_role, routed_provider, wait_outcome = None, "", None
+                predictive_block_cloud = False
+                try:
+                    self.store.add_event(
+                        job_id, "predictive_routing",
+                        "predictive routing error: %s: %s" % (
+                            type(exc).__name__, str(exc)[:200]),
+                        task_id=task_id,
+                        data={"phase": "error",
+                              "error": type(exc).__name__})
+                except Exception:
+                    pass
+            if wait_outcome is not None:
+                return wait_outcome
+            if p_role:
+                task_role = p_role
         while True:
             job = self.store.get_job(job_id)
             if job["status"] == "cancelling":
@@ -1644,8 +2162,16 @@ class Runtime:
                 return self._exhaust_budget(job_id, task_id, step,
                                             messages, dimension)
             # Targeted retrieval + compaction before the model call.
-            retrieval = _context.targeted_retrieval(
-                self.store, job_id, job["workspace"], task["title"])
+            # With embedding assist on, retrieval merges semantic
+            # recall behind lexical hits and the presented tool
+            # set is relevance-gated; both fail soft to today's
+            # behavior.
+            if assist is not None:
+                retrieval = assist.merged_retrieval(
+                    job_id, job["workspace"], task["title"])
+            else:
+                retrieval = _context.targeted_retrieval(
+                    self.store, job_id, job["workspace"], task["title"])
             task_state = "job=%s task=%s step=%d failures=%d" % (
                 job_id, task["title"], step, failures)
             ctx_budget = self._context_budget(
@@ -1654,17 +2180,60 @@ class Runtime:
                 messages[0]["content"] if messages and messages[0].get("role") == "system" else _context.SYSTEM_POLICY,
                 task_state, task["criteria"], messages[1:] if messages else [],
                 max_tokens_est=ctx_budget,
-                retrieval=retrieval)
+                retrieval=retrieval,
+                assist_guidance=assist_guidance or None)
+            tool_schemas = _tools.tool_schemas()
+            if assist is not None:
+                used_tools = [
+                    r["tool"] for r in self.store.journal_list(job_id)
+                    if r.get("task_id") == task_id
+                    and r.get("status") == "finished"]
+                gated = assist.gate_tools(
+                    "%s. %s" % (job.get("goal") or "", task["title"]),
+                    step_context="step %d; tools used so far: %s" % (
+                        step, ", ".join(sorted(set(used_tools))) or "none"),
+                    top_k=assist_top_k, used_tools=used_tools)
+                if gated is not None:
+                    tool_schemas = gated["schemas"]
+                    telemetry["embedding_assist"] = {
+                        "tools_presented": len(gated["presented"]),
+                        "tools_gated_out": len(gated["gated_out"]),
+                        "examples": assist_meta.get("examples", 0),
+                        "caution": bool(assist_meta.get("caution")),
+                        "server": gated.get("server", "unknown"),
+                    }
+                    presented_key = tuple(gated["presented"])
+                    if presented_key != assist_last_presented:
+                        assist_last_presented = presented_key
+                        self.store.add_event(
+                            job_id, "embedding_assist",
+                            "tools gated to %d of %d" % (
+                                len(gated["presented"]),
+                                len(gated["presented"])
+                                + len(gated["gated_out"])),
+                            task_id=task_id,
+                            data={"phase": "tool_gating",
+                                  "step": step,
+                                  "presented": gated["presented"],
+                                  "gated_out": gated["gated_out"],
+                                  "scores": gated["scores"],
+                                  "server": gated.get("server",
+                                                      "unknown")})
             # Reserve the call before the provider request (crash-safe).
             self.store.update_job(job_id, calls=int(job.get("calls") or 0) + 1,
                                   messages=messages)
             step += 1
             request = {"messages": context_messages,
-                       "tools": _tools.tool_schemas(),
+                       "tools": tool_schemas,
                        "max_tokens": 1024, "temperature": 0.2,
                        "complexity": task.get("complexity") or "normal",
                        "failures": failures,
                        "kind": "task", "role": task_role,
+                       "preferred_provider": routed_provider,
+                       "allow_escalation": (
+                           False if predictive_block_cloud
+                           else bool(getattr(
+                               profile, "allow_escalation", False))),
                        "escalation_signals": dict(signals),
                        "current_provider":
                            self._current_provider_for(job_id),

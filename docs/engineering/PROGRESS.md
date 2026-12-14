@@ -1004,6 +1004,159 @@ keep their own pane); markdown subset as above. Checkpoints:
 page load is needed to see the console changes. Merge to
 main still awaits Jero's separate word.
 
+### 6. Embedding assist: embeddings wired into tool calling
+
+Jero approved 2026-12-13 18:53, after asking whether the
+local embedding/vector-memory layer can help tool calling.
+Built flag-controlled (`embedding_assist`, default OFF until
+measured), stdlib only, fail-soft everywhere: with the flag
+off (or the embedding server down/slow) the worker context is
+byte-identical to before — a regression test proves it.
+
+- **Client + store** (`hub/engineering/embeddings.py`):
+  urllib POST to the local EmbeddingGemma server
+  (`/v1/embeddings`, `CETI_EMBEDDING_URL`, default
+  `http://127.0.0.1:11435/v1/embeddings`, 30 s timeout —
+  a timed POST took 17.4 s under load in the 2026-11-07
+  watchdog lesson), 60 s failure cooldown, shape-validated
+  batch responses. Vectors live in a new `embeddings` table
+  in the engineering store (float32 blobs, cached norms,
+  pure-Python cosine).
+- **Tool relevance gating:** each tool's name + description +
+  argument summary is embedded once, cached keyed by
+  tool-schema hash (schema change → re-embed). Per step the
+  objective + step context ranks tools; the top-k (default
+  8, `embedding_assist_top_k`) plus always-present core
+  tools (verify_task, tool_discovery, list_files, read_file,
+  search_code, edit_file, write_file) and tools already used
+  in the task are presented. Gating is **presentational**: a
+  call to a gated-out tool still executes under policy (the
+  journal records it), and tool_discovery is always
+  presented as the escape hatch — gating guides, it never
+  walls. The presented set is journaled as an
+  `embedding_assist` event whenever it changes. Capability
+  context in the worker prompt is gated the same way (the
+  planner's deterministic prerequisite steps are unchanged;
+  the full host report artifact is unchanged).
+- **Verified-example retrieval:** verified procedures are
+  embedded as they verify (backfilled at assist-on job
+  creation); at task start the top-3 similar verified
+  examples inject as compact, clearly-labelled guidance
+  (1,600-char cap). Failed trajectories embed with their
+  failure reason; the top-1 similar failure injects as a
+  labelled caution. Retrieval is journaled per task.
+- **Semantic code retrieval:** code chunks (per-symbol
+  windows where the index has symbols, else 40-line windows;
+  ≤20/file, ≤600/job) embed at index time. Targeted
+  retrieval merges lexical + semantic: exact-symbol lexical
+  hits stay first, semantic results fill meaning-based
+  recall inside the existing byte budget.
+- **Surfacing:** the telemetry panel gains an Embedding
+  assist section (on/off, server state, tools presented
+  N/total, examples retrieved + caution, code chunks).
+  The bridge never calls the embedding server on a poll;
+  server state comes from the job's assist events.
+
+**Tests:** 20 new (`tests/test_engineering_embeddings.py`):
+vector math, dead-server fail-soft with cooldown, store
+roundtrip, gating (relevant tool in top-k, core always
+present, used tools never gated out, schema-hash re-embed),
+capability gating, procedure retrieval + budget cap +
+labelled failure caution, backfill, semantic merge
+(exact-symbol lexical hit first; down-server merged ==
+lexical), runtime wiring (flag-off full tool set + no
+assist events; flag-on gating + guidance + journaling;
+flag-off context byte-identical across runs; failure
+recorded and retrieved as caution; down-server job still
+completes).
+
+**Measurement:** `benchmarks/tool-usage/run_assist_ab.py`
+runs assist OFF vs ON through the real runtime on the
+tool-usage suite plus a runtime-driven test20 variant (the
+LoRA track's harness bypasses runtime context assembly, so
+its tasks run as console jobs and are scored post-hoc by
+that track's scorer — validated 20/20 on gold transcripts).
+Both conditions share a seeded bank of verified warm-up
+trajectories (executed for real, checker-verified; max
+content-word Jaccard vs any measured task 0.167) plus
+failure seeds, so the OFF/ON delta isolates the assist
+layer. Results land in `results/ASSIST-AB.md`; the default
+flips only on a measured win.
+
+### 7. Predictive routing: predict model failure, propose backups
+
+Jero's Phase 2 extension (2026-12-13 18:57): "it can even
+predict what model would fail in a task and in future we
+could make it pick a backup model with approval." Built on
+the §6 embedding store, flag-controlled
+(`predictive_routing`, default OFF until measured),
+fail-soft to today's reactive escalation.
+
+- **Outcome indexing:** every terminal model task embeds
+  (goal + task text + complexity + criterion types + tools
+  actually used + deterministic pre-step findings) with its
+  per-model verified outcome (kind `outcome`); backfilled
+  from existing jobs at predictive-on job creation.
+  Deterministic setup tasks are skipped — harness mechanics
+  are not model outcomes.
+- **Estimator:** k-NN (k=12, cosine floor 0.20) over
+  verified outcomes → P(success | model) with evidence:
+  neighborhood size, per-model counts, and the similar
+  tasks themselves ("7 of 9 similar tasks failed on the
+  3B; 8 of 9 succeeded on the REASONER"). Fewer than 6
+  neighbors, or fewer than 3 outcomes for a model, means
+  low confidence — stated plainly, routing stays reactive.
+  No learned model in v1; a small calibrator is future work
+  only if calibration data justifies it.
+- **Routing:** worker predicted below threshold (default
+  0.4, `predictive_threshold`) with adequate confidence →
+  the task starts on the reasoner role instead of burning
+  budget on a likely failure (today escalation is reactive,
+  after failures trip). If the best local model also looks
+  weak, a cloud backup is **proposed** through the existing
+  approval machinery (digest-bound, one-use): the proposal
+  card shows predicted success per model, estimated cost,
+  and the similar tasks with outcomes. Eligibility applies
+  exactly today's cloud gates — escalation authorization,
+  the privacy gate (disclosure + allow_private_data), and
+  the cost budget. Approve → the task routes to the backup
+  (preferred-provider pin); deny → proceed local with cloud
+  blocked for that task, so reactive escalation cannot
+  silently override the operator. Prediction never routes
+  to cloud silently, and never decides completion — the
+  verifier does. Predictions, decisions, and proposals are
+  journaled as `predictive_routing` events.
+- **Calibration:** every prediction is stored (`predictions`
+  table) and resolved against its verified outcome;
+  telemetry reports resolved count, hit rate (estimate on
+  the correct side of 0.5), and predicted-vs-actual by
+  bucket. The predictor earns trust by being measured.
+- **Surfacing:** telemetry gains a Predictive routing
+  section (on/off, latest prediction with neighbor count
+  and confidence, routing decision, calibration summary);
+  backup proposals render as approval cards with their
+  evidence inline.
+
+**Tests:** 12 new (`tests/test_engineering_predictive.py`):
+estimator with evidence (worker p=0.0 / reasoner p=1.0 on
+seeded history), sparse-neighborhood low confidence,
+down-server low confidence, deterministic skip, backfill
+idempotence, calibration buckets; runtime routing with a
+scripted two-profile router (predicted worker failure →
+reasoner serves the first tool call; sparse history →
+worker first, existing reactive escalation still fires;
+backup proposal → waiting_approval with evidence → approve
+routes cloud, deny proceeds local with cloud never called;
+privacy gate blocks the proposal under local_only; flag
+off is inert — no predictions, no events).
+
+**Measurement:** predictive vs reactive A/B (verified
+completions, wasted calls before escalation, tokens/cost
+per verified completion) on the tool-usage suite with a
+weak worker + local reasoner pair; results and the honest
+verdict land here and in `results/ASSIST-AB.md`. The flag
+stays off unless predictive beats reactive.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the

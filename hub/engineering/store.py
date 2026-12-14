@@ -289,6 +289,38 @@ CREATE TABLE IF NOT EXISTS code_index (
   symbols_json TEXT NOT NULL DEFAULT '[]',
   updated_at REAL NOT NULL,
   PRIMARY KEY (job_id, path));
+CREATE TABLE IF NOT EXISTS embeddings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  ref_key TEXT NOT NULL,
+  job_id TEXT NOT NULL DEFAULT '',
+  text_hash TEXT NOT NULL DEFAULT '',
+  dims INTEGER NOT NULL DEFAULT 0,
+  vector BLOB NOT NULL,
+  norm REAL NOT NULL DEFAULT 0,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  created_at REAL NOT NULL,
+  UNIQUE(kind, ref_key, job_id));
+CREATE INDEX IF NOT EXISTS idx_embeddings_kind ON embeddings(kind, job_id);
+CREATE TABLE IF NOT EXISTS predictions (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL,
+  task_id TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT '',
+  p_success REAL,
+  confidence TEXT NOT NULL DEFAULT '',
+  neighbors_json TEXT NOT NULL DEFAULT '[]',
+  per_model_json TEXT NOT NULL DEFAULT '{}',
+  routed_role TEXT NOT NULL DEFAULT '',
+  routed_provider TEXT NOT NULL DEFAULT '',
+  decision TEXT NOT NULL DEFAULT '',
+  threshold REAL NOT NULL DEFAULT 0.4,
+  outcome INTEGER,
+  outcome_status TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  resolved_at REAL);
+CREATE INDEX IF NOT EXISTS idx_predictions_job ON predictions(job_id, task_id);
 """
 
 
@@ -1029,6 +1061,15 @@ class Store:
                 (job_id,)).fetchone()
         return dict(row) if row else None
 
+    def usage_for_task(self, job_id, task_id):
+        """Usage rows for one task (model/provider per call)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM usage WHERE job_id=? AND task_id=?"
+                " ORDER BY created_at, id",
+                (job_id, task_id)).fetchall()
+        return [dict(r) for r in rows]
+
     # ---- budgets (Phase A.1) ------------------------------------------
     def _update_config(self, job_id, updates):
         job = self.get_job(job_id)
@@ -1589,6 +1630,189 @@ class Store:
         def _do(c):
             c.execute("DELETE FROM code_index WHERE job_id=?", (job_id,))
         self._tx(_do)
+
+    # ---- embeddings (embedding-assist layer) ------------------------------
+    def upsert_embedding(self, kind, ref_key, text_hash, vector, norm,
+                         dims, job_id="", meta=None):
+        def _do(c):
+            c.execute(
+                "INSERT INTO embeddings(kind,ref_key,job_id,text_hash,dims,"
+                "vector,norm,meta_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(kind,ref_key,job_id) DO UPDATE SET"
+                " text_hash=excluded.text_hash,dims=excluded.dims,"
+                " vector=excluded.vector,norm=excluded.norm,"
+                " meta_json=excluded.meta_json,created_at=excluded.created_at",
+                (kind, str(ref_key), job_id or "", text_hash or "",
+                 int(dims), vector, float(norm), _dumps(meta or {}),
+                 _now()))
+        self._tx(_do)
+
+    def get_embedding(self, kind, ref_key, job_id=""):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM embeddings WHERE kind=? AND ref_key=?"
+                " AND job_id=?", (kind, str(ref_key), job_id or "")
+            ).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["meta"] = _loads(out.pop("meta_json"), {})
+        return out
+
+    def list_embeddings(self, kind, job_id=None):
+        with self._lock:
+            if job_id is None:
+                rows = self._conn.execute(
+                    "SELECT * FROM embeddings WHERE kind=? ORDER BY id",
+                    (kind,)).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM embeddings WHERE kind=? AND job_id=?"
+                    " ORDER BY id", (kind, job_id)).fetchall()
+        out = []
+        for r in rows:
+            row = dict(r)
+            row["meta"] = _loads(row.pop("meta_json"), {})
+            out.append(row)
+        return out
+
+    def delete_embeddings(self, kind, job_id=None):
+        def _do(c):
+            if job_id is None:
+                c.execute("DELETE FROM embeddings WHERE kind=?", (kind,))
+            else:
+                c.execute("DELETE FROM embeddings WHERE kind=? AND job_id=?",
+                          (kind, job_id))
+        self._tx(_do)
+
+    def count_embeddings(self, kind, job_id=None):
+        with self._lock:
+            if job_id is None:
+                row = self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM embeddings WHERE kind=?",
+                    (kind,)).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM embeddings WHERE kind=?"
+                    " AND job_id=?", (kind, job_id)).fetchone()
+        return int(row["n"]) if row else 0
+
+    # ---- predictive-routing predictions --------------------------------
+    def _prediction_row(self, row):
+        if row is None:
+            return None
+        out = dict(row)
+        out["neighbors"] = _loads(out.pop("neighbors_json"), [])
+        out["per_model"] = _loads(out.pop("per_model_json"), {})
+        return out
+
+    def add_prediction(self, job_id, task_id, model="", provider="",
+                       p_success=None, confidence="", neighbors=None,
+                       per_model=None, routed_role="",
+                       routed_provider="", decision="",
+                       threshold=0.4):
+        prediction_id = uuid.uuid4().hex
+
+        def _do(c):
+            c.execute(
+                "INSERT INTO predictions(id,job_id,task_id,model,"
+                "provider,p_success,confidence,neighbors_json,"
+                "per_model_json,routed_role,routed_provider,decision,"
+                "threshold,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (prediction_id, job_id, task_id or "", model or "",
+                 provider or "",
+                 float(p_success) if p_success is not None else None,
+                 confidence or "", _dumps(neighbors or []),
+                 _dumps(per_model or {}), routed_role or "",
+                 routed_provider or "", decision or "",
+                 float(threshold), _now()))
+        self._tx(_do)
+        return prediction_id
+
+    def get_open_prediction(self, task_id):
+        """Latest unresolved prediction for a task, or None."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM predictions WHERE task_id=?"
+                " AND outcome IS NULL ORDER BY created_at DESC, id DESC"
+                " LIMIT 1", (task_id,)).fetchone()
+        return self._prediction_row(row)
+
+    def update_prediction_route(self, prediction_id, routed_role="",
+                                routed_provider="", decision=""):
+        def _do(c):
+            c.execute(
+                "UPDATE predictions SET routed_role=?,"
+                "routed_provider=?,decision=? WHERE id=?",
+                (routed_role or "", routed_provider or "",
+                 decision or "", prediction_id))
+        self._tx(_do)
+
+    def resolve_prediction(self, task_id, success, outcome_status=""):
+        """Record the verified outcome against the open
+        prediction for a task. Returns the prediction id or
+        None when no open prediction exists."""
+        open_prediction = self.get_open_prediction(task_id)
+        if not open_prediction:
+            return None
+        prediction_id = open_prediction["id"]
+
+        def _do(c):
+            c.execute(
+                "UPDATE predictions SET outcome=?,outcome_status=?,"
+                "resolved_at=? WHERE id=? AND outcome IS NULL",
+                (1 if success else 0, outcome_status or "", _now(),
+                 prediction_id))
+        self._tx(_do)
+        return prediction_id
+
+    def list_predictions(self, job_id=None, limit=200):
+        with self._lock:
+            if job_id:
+                rows = self._conn.execute(
+                    "SELECT * FROM predictions WHERE job_id=?"
+                    " ORDER BY created_at DESC, id DESC LIMIT ?",
+                    (job_id, int(limit))).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM predictions"
+                    " ORDER BY created_at DESC, id DESC LIMIT ?",
+                    (int(limit),)).fetchall()
+        return [self._prediction_row(r) for r in rows]
+
+    def calibration_summary(self):
+        """Predicted vs actual success by bucket over resolved
+        predictions with a numeric estimate. Hit = the estimate
+        was on the correct side of 0.5."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT p_success, outcome FROM predictions"
+                " WHERE outcome IS NOT NULL AND p_success IS NOT NULL"
+            ).fetchall()
+        buckets = []
+        edges = [(0.0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8),
+                 (0.8, 1.01)]
+        hits = 0
+        for lo, hi in edges:
+            in_bucket = [r for r in rows
+                         if lo <= float(r["p_success"]) < hi]
+            actual = (sum(int(r["outcome"]) for r in in_bucket)
+                      / len(in_bucket)) if in_bucket else None
+            buckets.append({
+                "range": [lo, min(hi, 1.0)], "n": len(in_bucket),
+                "predicted_mid": round((lo + min(hi, 1.0)) / 2, 2),
+                "actual_rate": (round(actual, 3)
+                                if actual is not None else None)})
+        for r in rows:
+            predicted_success = float(r["p_success"]) >= 0.5
+            if predicted_success == bool(int(r["outcome"])):
+                hits += 1
+        return {
+            "resolved": len(rows),
+            "hit_rate": (round(hits / len(rows), 3)
+                         if rows else None),
+            "buckets": buckets,
+        }
 
     # ---- recovery ---------------------------------------------------------
     def recover(self, now=None, stale_after_s=300):

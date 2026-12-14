@@ -2030,7 +2030,21 @@ class ConsoleBridge:
         if callable(get_approval):
             out = []
             seen = set()
-            for event in self._store_events(jid) or []:
+            events = self._store_events(jid) or []
+            # Predictive backup proposals carry their evidence in
+            # the predictive_routing event; attach it to the
+            # approval card so the operator decides with the
+            # similar tasks in view.
+            backup_evidence = {}
+            for event in events:
+                if event.get("kind") != "predictive_routing":
+                    continue
+                data = event.get("data") if isinstance(
+                    event.get("data"), dict) else {}
+                if data.get("phase") == "backup_proposed" and \
+                        data.get("approval_id"):
+                    backup_evidence[data["approval_id"]] = data
+            for event in events:
                 if event.get("kind") != "approval_requested":
                     continue
                 data = event.get("data") if isinstance(
@@ -2046,6 +2060,39 @@ class ConsoleBridge:
                 normalized = self._normalize_approval(raw, jid) \
                     if isinstance(raw, dict) else None
                 if normalized:
+                    evidence = backup_evidence.get(aid)
+                    if evidence:
+                        normalized["action"] = _trunc(
+                            "Route this task to backup model %s "
+                            "(provider %s) — local models predicted "
+                            "weak" % (
+                                evidence.get("backup_model") or "?",
+                                evidence.get("backup_provider")
+                                or "?"), 2000)
+                        normalized["evidence"] = {
+                            "backup_provider":
+                                evidence.get("backup_provider"),
+                            "backup_model":
+                                evidence.get("backup_model"),
+                            "estimated_cost":
+                                evidence.get("estimated_cost"),
+                            "worker_model":
+                                evidence.get("worker_model"),
+                            "worker_p": evidence.get("worker_p"),
+                            "reasoner_model":
+                                evidence.get("reasoner_model"),
+                            "reasoner_p":
+                                evidence.get("reasoner_p"),
+                            "threshold": evidence.get("threshold"),
+                            "evidence": evidence.get("evidence"),
+                            "neighbors": [
+                                {"title": n.get("title"),
+                                 "model": n.get("model"),
+                                 "success": n.get("success"),
+                                 "sim": n.get("sim")}
+                                for n in (evidence.get("neighbors")
+                                          or [])[:5]],
+                        }
                     out.append(normalized)
                 if len(out) >= 200:
                     break
@@ -2923,7 +2970,114 @@ class ConsoleBridge:
                 "last_call": last_call,
                 "budget": self._budget_telemetry(job_id),
                 "isolation": self._isolation_telemetry(),
+                "embedding_assist": self._embedding_assist_telemetry(job_id),
+                "predictive_routing": self._predictive_telemetry(job_id),
             }
+
+    def _embedding_assist_telemetry(self, job_id):
+        """Embedding-assist state for the console: flag, server,
+        latest gating, retrieval counts. Unknown stays None;
+        the bridge never calls the embedding server on a poll —
+        server state comes from the job's assist events."""
+        out = {"enabled": False, "server": None,
+               "tools_presented": None, "tools_total": None,
+               "examples_retrieved": None, "caution": None,
+               "code_chunks": None, "procedures_embedded": None}
+        if job_id is None:
+            return out
+        try:
+            job = self._load_job(job_id) or {}
+            config = job.get("config") if isinstance(
+                job.get("config"), dict) else {}
+            out["enabled"] = bool(config.get("embedding_assist"))
+            _found, events = self._call_any(
+                ("list_events",), job_id, 2000)
+            if isinstance(events, list):
+                for ev in reversed(events):
+                    if ev.get("kind") != "embedding_assist":
+                        continue
+                    data = ev.get("data") or {}
+                    if out["server"] is None:
+                        out["server"] = data.get("server")
+                    if data.get("phase") == "tool_gating" and \
+                            out["tools_presented"] is None:
+                        out["tools_presented"] = len(
+                            data.get("presented") or [])
+                        out["tools_total"] = (
+                            len(data.get("presented") or [])
+                            + len(data.get("gated_out") or []))
+                    if data.get("phase") == "task_start" and \
+                            out["examples_retrieved"] is None:
+                        out["examples_retrieved"] = data.get("examples")
+                        out["caution"] = data.get("caution")
+                    if out["tools_presented"] is not None and \
+                            out["examples_retrieved"] is not None:
+                        break
+            _found, chunks = self._call_any(
+                ("count_embeddings",), "code_chunk", job_id)
+            if isinstance(chunks, int):
+                out["code_chunks"] = chunks
+            _found, procs = self._call_any(
+                ("count_embeddings",), "procedure")
+            if isinstance(procs, int):
+                out["procedures_embedded"] = procs
+        except Exception:
+            pass
+        return out
+
+    def _predictive_telemetry(self, job_id):
+        """Predictive-routing state: flag, latest prediction +
+        routing decision with evidence summary, calibration.
+        Unknown stays None; the bridge never calls the
+        embedding server on a poll."""
+        out = {"enabled": False, "decision": None,
+               "worker_model": None, "worker_p": None,
+               "reasoner_model": None, "reasoner_p": None,
+               "routed_role": None, "routed_provider": None,
+               "neighbor_count": None, "confident": None,
+               "evidence": None, "outcomes_indexed": None,
+               "calibration": None}
+        if job_id is None:
+            return out
+        try:
+            job = self._load_job(job_id) or {}
+            config = job.get("config") if isinstance(
+                job.get("config"), dict) else {}
+            out["enabled"] = bool(config.get("predictive_routing"))
+            _found, events = self._call_any(
+                ("list_events",), job_id, 2000)
+            if isinstance(events, list):
+                for ev in reversed(events):
+                    if ev.get("kind") != "predictive_routing":
+                        continue
+                    data = ev.get("data") or {}
+                    if data.get("phase") in ("prediction",
+                                             "routing_decision"):
+                        out["decision"] = data.get("decision")
+                        out["worker_model"] = data.get("worker_model")
+                        out["worker_p"] = data.get("worker_p")
+                        out["reasoner_model"] = data.get(
+                            "reasoner_model")
+                        out["reasoner_p"] = data.get("reasoner_p")
+                        out["routed_role"] = data.get("routed_role")
+                        out["routed_provider"] = data.get(
+                            "routed_provider")
+                        out["neighbor_count"] = data.get(
+                            "neighbor_count")
+                        out["confident"] = data.get("confident")
+                        out["evidence"] = data.get("evidence")
+                        break
+            _found, outcomes = self._call_any(
+                ("count_embeddings",), "outcome")
+            if isinstance(outcomes, int):
+                out["outcomes_indexed"] = outcomes
+            _found, calibration = self._call_any(
+                ("calibration_summary",))
+            if isinstance(calibration, dict):
+                out["calibration"] = calibration
+        except Exception:
+            pass
+        return out
 
     # ---- live inference / budgets / isolation telemetry ---------------
 
