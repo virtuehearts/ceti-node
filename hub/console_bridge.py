@@ -189,7 +189,8 @@ class ConsoleBridge:
 
     def __init__(self, root, profiles, checkout, data_dir=None,
                  max_workers=1, store=None, runtime=None,
-                 autonomy_module=None, lease_ttl=300):
+                 autonomy_module=None, lease_ttl=300,
+                 dispatch_tick_s=0.0):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.checkout = Path(checkout).resolve()
@@ -230,6 +231,49 @@ class ConsoleBridge:
             store if store is not None else self._load_store())
         self._runtime = runtime if runtime is not None \
             else self._load_runtime()
+        # Headless dispatch tick (0 = off; the Hub enables it).
+        # Without it, queued jobs only dispatch on bridge
+        # activity — an API-only operator who submits and walks
+        # away waits for the next API call (E2E friction).
+        self._dispatch_tick_s = float(dispatch_tick_s or 0.0)
+        self._dispatch_stop = threading.Event()
+        self._dispatch_thread = None
+        if self._dispatch_tick_s > 0:
+            self._ensure_dispatch_thread()
+
+    # ---- headless dispatch tick ----------------------------------------
+
+    def _ensure_dispatch_thread(self):
+        if self._dispatch_tick_s <= 0:
+            return
+        thread = self._dispatch_thread
+        if thread is not None and thread.is_alive():
+            return
+
+        def _loop():
+            while not self._dispatch_stop.wait(
+                    self._dispatch_tick_s):
+                try:
+                    # Single-flight with API-triggered dispatch:
+                    # both serialize on the bridge mutex, and
+                    # _launch refuses a job with a live worker,
+                    # so a tick can never double-launch.
+                    with self._mutex:
+                        self._dispatch_next()
+                except Exception:
+                    pass
+
+        self._dispatch_thread = threading.Thread(
+            target=_loop, daemon=True, name="ceti-dispatch")
+        self._dispatch_thread.start()
+
+    def stop_dispatch_thread(self):
+        self._dispatch_stop.set()
+        thread = self._dispatch_thread
+        if thread is not None:
+            thread.join(timeout=5)
+            self._dispatch_thread = None
+
     # ---- slow-probe caches (mutex-convoy fix) -------------------------
 
     _CAP_DETECT_TTL_S = 30.0
@@ -993,11 +1037,14 @@ class ConsoleBridge:
     def _dispatch_next(self):
         """Launch the oldest queued job when a worker slot is free.
 
-        Opportunistic queue mechanics, not a scheduler: dispatch
-        runs on bridge activity (start/status/list/control), so
-        the console's polling keeps the queue draining while it
-        is open. Jobs with a launch_error are skipped — operator
-        Resume is the explicit retry for a failed spawn.
+        Callers must hold the bridge mutex (API paths do; the
+        dispatch tick and scheduler loop acquire it), which
+        makes dispatch single-flight: no double-launch races.
+        Dispatch runs on bridge activity and, when the Hub
+        enables the dispatch tick, every tick interval — so
+        headless queues drain without polling. Jobs with a
+        launch_error are skipped — operator Resume is the
+        explicit retry for a failed spawn.
         """
         self._prune_workers()
         if len(self._workers) >= self.max_workers:
@@ -3757,7 +3804,10 @@ class ConsoleBridge:
                     created = scheduler_mod.tick(
                         self._store, lambda: self._runtime)
                     for jid in created:
-                        self._launch(jid)
+                        # Same single-flight rule as dispatch:
+                        # launches serialize on the bridge mutex.
+                        with self._mutex:
+                            self._launch(jid)
                 except Exception:
                     pass
                 time.sleep(30)

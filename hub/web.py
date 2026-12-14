@@ -442,7 +442,7 @@ def _engineering_bridge():
             from .config import REPO_ROOT
             bridge = ConsoleBridge(
                 os.path.join(dd, "autonomy"), _engineering_profiles(),
-                REPO_ROOT, data_dir=dd)
+                REPO_ROOT, data_dir=dd, dispatch_tick_s=2.0)
             _eng_bridges[dd] = bridge
         return bridge
 

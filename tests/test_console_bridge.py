@@ -278,6 +278,37 @@ class ConsoleBridgeTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
 
     @patch("hub.console_bridge.subprocess.Popen")
+    def test_dispatch_tick_launches_queued_headless(self, popen):
+        # E2E friction: dispatch was opportunistic on bridge
+        # activity, so an API-only operator's queued job waited
+        # for the next API call. The tick must launch it with
+        # no bridge call in between, and never double-launch.
+        procs = []
+        popen.side_effect = fake_popen_factory(procs)
+        bridge = ConsoleBridge(
+            self.root,
+            {"local": Profile("http://localhost:8080/v1", "mock")},
+            self.tmp.name, dispatch_tick_s=0.05)
+        self.addCleanup(bridge.stop_dispatch_thread)
+        first = bridge.start("first mission", "local",
+                             clarify=False)
+        second = bridge.start("second mission", "local",
+                              clarify=False)
+        self.assertEqual(len(procs), 1)  # slot busy; second queued
+        self.assertFalse(second["worker_active"])
+        # First worker finishes; no bridge call happens after
+        # this point — only the tick may launch the second job.
+        procs[0]._rc = 0
+        deadline = time.time() + 5
+        while len(procs) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(procs), 2)
+        # Settle: further ticks must not double-launch.
+        time.sleep(0.3)
+        self.assertEqual(len(procs), 2)
+        self.assertTrue(bridge.status(second["id"])["worker_active"])
+        self.assertNotEqual(first["id"], second["id"])
+
     def test_telemetry_host_probes_cached(self):
         # Host probes (GPU/inference/isolation/memory) are
         # TTL-cached: two polls, one probe each.
