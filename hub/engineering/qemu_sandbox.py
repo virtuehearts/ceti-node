@@ -26,12 +26,66 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
 GUEST_KERNEL = "vmlinuz-virt"
 GUEST_INITRD = "initramfs-ceti.gz"
 GUEST_MANIFEST = "manifest.json"
+
+# Probe caches. guest_status hashes ~200 MB of kernel+initrd;
+# probe_qemu runs on every guest tool call, so an unchanged
+# image must not be re-hashed per call. The cache key is a
+# stat signature (size, mtime_ns, inode) of the three guest
+# files plus the manifest's own hash (the trust anchor is
+# small): any rebuild or content change misses the cache and
+# re-verifies in full.
+_PROBE_LOCK = threading.Lock()
+_GUEST_STATUS_CACHE = {}
+_ACCEL_CACHE = {}
+
+# QEMU children a kill could not reap inside its wait window
+# (e.g. uninterruptible sleep). Tracked so a later sweep
+# reaps them instead of leaving zombies behind.
+_UNREAPED = []
+
+
+def _track_unreaped(proc):
+    if proc is not None and proc not in _UNREAPED:
+        _UNREAPED.append(proc)
+
+
+def reap_unreaped():
+    """Reap tracked QEMU children that have since exited."""
+    for proc in list(_UNREAPED):
+        try:
+            if proc.poll() is not None:
+                _UNREAPED.remove(proc)
+        except Exception:
+            pass
+    return len(_UNREAPED)
+
+
+def _pdeathsig_preexec(parent_pid):
+    """preexec hook: the guest dies when its worker dies.
+
+    Guests run in their own session so a timeout kill stays
+    confined; without a parent-death signal a SIGKILLed
+    worker (crash recovery) orphans a running guest holding
+    the workspace share. PR_SET_PDEATHSIG makes the kernel
+    deliver SIGKILL to the guest when the parent exits.
+    """
+    def _set():
+        try:
+            import ctypes
+            libc = ctypes.CDLL("libc.so.6", use_errno=True)
+            libc.prctl(1, 9)  # PR_SET_PDEATHSIG, SIGKILL
+        except Exception:
+            return
+        if os.getppid() != parent_pid:
+            os.kill(os.getpid(), 9)
+    return _set
 
 
 def _is_windows():
@@ -70,6 +124,21 @@ def find_qemu_binary():
 def detect_accel(binary):
     """Best accelerator for this host: WHPX (Windows), KVM
     (Linux with /dev/kvm), HVF (macOS), else TCG emulation."""
+    cache_key = None
+    if binary:
+        try:
+            st = os.stat(binary)
+            cache_key = (binary, st.st_size, st.st_mtime_ns,
+                         _is_windows(), sys.platform,
+                         os.path.exists("/dev/kvm")
+                         if sys.platform.startswith("linux")
+                         else None)
+        except OSError:
+            cache_key = None
+    if cache_key is not None:
+        with _PROBE_LOCK:
+            if cache_key in _ACCEL_CACHE:
+                return _ACCEL_CACHE[cache_key]
     listed = []
     if binary:
         try:
@@ -81,15 +150,21 @@ def detect_accel(binary):
         except Exception:
             listed = []
     if _is_windows():
-        return "whpx" if "whpx" in listed else "tcg"
-    if sys.platform.startswith("linux"):
+        accel = "whpx" if "whpx" in listed else "tcg"
+    elif sys.platform.startswith("linux"):
         if "kvm" in listed and os.path.exists("/dev/kvm") and \
                 os.access("/dev/kvm", os.R_OK | os.W_OK):
-            return "kvm"
-        return "tcg"
-    if sys.platform == "darwin":
-        return "hvf" if "hvf" in listed else "tcg"
-    return "tcg"
+            accel = "kvm"
+        else:
+            accel = "tcg"
+    elif sys.platform == "darwin":
+        accel = "hvf" if "hvf" in listed else "tcg"
+    else:
+        accel = "tcg"
+    if cache_key is not None:
+        with _PROBE_LOCK:
+            _ACCEL_CACHE[cache_key] = accel
+    return accel
 
 
 def guest_dir():
@@ -115,10 +190,47 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
+def _guest_sig(directory):
+    """Cheap change signature for the guest image files."""
+    parts = []
+    for name in (GUEST_KERNEL, GUEST_INITRD, GUEST_MANIFEST):
+        path = os.path.join(directory, name)
+        try:
+            st = os.stat(path)
+            parts.append((name, st.st_size, st.st_mtime_ns,
+                          st.st_ino))
+        except OSError:
+            parts.append((name, None))
+    try:
+        parts.append(("manifest_sha", _sha256_file(
+            os.path.join(directory, GUEST_MANIFEST))))
+    except OSError:
+        parts.append(("manifest_sha", None))
+    return tuple(parts)
+
+
 def guest_status(directory=None):
     """{ready, dir, reason, manifest} — hashes verified against
-    the build manifest so a tampered guest never boots."""
+    the build manifest so a tampered guest never boots.
+
+    Verified results are cached under the files' stat
+    signature; an unchanged image is not re-hashed per probe,
+    and any change (rebuild, tamper, file appearing) misses
+    the cache and verifies in full.
+    """
     directory = directory or guest_dir()
+    sig = _guest_sig(directory)
+    with _PROBE_LOCK:
+        cached = _GUEST_STATUS_CACHE.get(directory)
+        if cached is not None and cached[0] == sig:
+            return dict(cached[1])
+    status = _guest_status_uncached(directory)
+    with _PROBE_LOCK:
+        _GUEST_STATUS_CACHE[directory] = (sig, status)
+    return dict(status)
+
+
+def _guest_status_uncached(directory):
     kernel = os.path.join(directory, GUEST_KERNEL)
     initrd = os.path.join(directory, GUEST_INITRD)
     manifest_path = os.path.join(directory, GUEST_MANIFEST)
@@ -231,6 +343,7 @@ class QemuGuest:
         return argv
 
     def start(self):
+        reap_unreaped()
         probe = probe_qemu()
         if not probe["available"]:
             raise RuntimeError("qemu sandbox unavailable: %s"
@@ -252,6 +365,9 @@ class QemuGuest:
             kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:
             kwargs["start_new_session"] = True
+            if sys.platform.startswith("linux"):
+                # The guest must not outlive a killed worker.
+                kwargs["preexec_fn"] = _pdeathsig_preexec(os.getpid())
         started = time.time()
         self.proc = subprocess.Popen(argv, **kwargs)
         ready_path = os.path.join(self.control_dir, "ready")
@@ -274,24 +390,43 @@ class QemuGuest:
         return self.proc is not None and self.proc.poll() is None
 
     def _kill(self):
-        if self.proc is None:
-            return
-        try:
-            if _is_windows():
-                subprocess.run(
-                    ["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
-                    capture_output=True, timeout=15)
-            else:
-                os.killpg(os.getpgid(self.proc.pid), 9)
-        except Exception:
+        """Kill the guest process group and reap the child.
+
+        Reaping is not optional: a killed-but-unwaited QEMU is
+        a zombie holding its pid. SIGKILL guarantees death, so
+        wait in a bounded loop (re-issuing the kill) until the
+        child is reaped; a child that still cannot be reaped
+        (uninterruptible sleep) is tracked for a later sweep
+        instead of being silently dropped.
+        """
+        proc = self.proc
+        if proc is None:
+            return True
+        if proc.poll() is not None:
+            return True
+        deadline = time.time() + 30
+        while True:
             try:
-                self.proc.kill()
+                if _is_windows():
+                    subprocess.run(
+                        ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                        capture_output=True, timeout=15)
+                else:
+                    os.killpg(os.getpgid(proc.pid), 9)
             except Exception:
-                pass
-        try:
-            self.proc.wait(timeout=10)
-        except Exception:
-            pass
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=5)
+                return True
+            except Exception:
+                if proc.poll() is not None:
+                    return True
+                if time.time() >= deadline:
+                    _track_unreaped(proc)
+                    return False
 
     def stop(self):
         if self.alive():
@@ -312,6 +447,7 @@ class QemuGuest:
         if self.control_dir:
             shutil.rmtree(self.control_dir, ignore_errors=True)
             self.control_dir = None
+        reap_unreaped()
 
     def _request(self, payload, wait_s):
         request_id = uuid.uuid4().hex

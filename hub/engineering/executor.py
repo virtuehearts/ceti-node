@@ -483,6 +483,14 @@ def _run_argv_qemu(argv, cwd, timeout, max_output, env_extra,
     key = (share, bool(allow_network))
     guest = _QEMU_GUESTS.get(key)
     if guest is None or not guest.alive():
+        if guest is not None:
+            # Reap + clean up the dead guest (control dir, log
+            # handle, child process) before replacing it; a
+            # bare discard leaked all three.
+            try:
+                guest.stop()
+            except Exception:
+                pass
         guest = _qemu.QemuGuest(share, allow_network=allow_network)
         _QEMU_GUESTS[key] = guest
     cwd_rel = os.path.relpath(cwd, share)
@@ -518,6 +526,11 @@ def stop_qemu_guests():
         except Exception:
             pass
     _QEMU_GUESTS.clear()
+    try:
+        from . import qemu_sandbox as _qemu
+        _qemu.reap_unreaped()
+    except Exception:
+        pass
 
 
 # Guests are started in their own session so a timeout kill

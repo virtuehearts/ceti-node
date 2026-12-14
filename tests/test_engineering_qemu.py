@@ -48,6 +48,132 @@ class QemuProbeTests(unittest.TestCase):
         self.assertIn("build_qemu_guest", status["reason"])
 
 
+class GuestStatusCacheTests(unittest.TestCase):
+    def _fake_guest(self, directory, initrd=b"initrd-bytes"):
+        import hashlib
+        import json
+        kernel = b"kernel-bytes"
+        with open(os.path.join(directory, "vmlinuz-virt"), "wb") as f:
+            f.write(kernel)
+        with open(os.path.join(directory, "initramfs-ceti.gz"),
+                  "wb") as f:
+            f.write(initrd)
+        manifest = {
+            "kernel": {"sha256": hashlib.sha256(kernel).hexdigest()},
+            "initramfs": {
+                "sha256": hashlib.sha256(initrd).hexdigest()}}
+        with open(os.path.join(directory, "manifest.json"), "w") as f:
+            json.dump(manifest, f)
+
+    def test_unchanged_image_not_rehashed(self):
+        # probe_qemu runs per guest tool call; hashing ~200 MB
+        # of kernel+initrd each time is the boot-path tax the
+        # stat-keyed cache removes.
+        with tempfile.TemporaryDirectory() as d:
+            self._fake_guest(d)
+            first = qemu.guest_status(d)
+            self.assertTrue(first["ready"], first["reason"])
+            hashed = []
+            real = qemu._sha256_file
+
+            def counting(path):
+                hashed.append(os.path.basename(path))
+                return real(path)
+
+            with mock.patch.object(qemu, "_sha256_file",
+                                   side_effect=counting):
+                second = qemu.guest_status(d)
+            self.assertTrue(second["ready"])
+            # Only the small manifest (cache key) is re-hashed.
+            self.assertEqual(hashed, ["manifest.json"])
+
+    def test_changed_image_reverified_and_tamper_caught(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._fake_guest(d)
+            self.assertTrue(qemu.guest_status(d)["ready"])
+            initrd = os.path.join(d, "initramfs-ceti.gz")
+            with open(initrd, "wb") as f:
+                f.write(b"tampered-bytes!")
+            st = os.stat(initrd)
+            os.utime(initrd, ns=(st.st_atime_ns,
+                                 st.st_mtime_ns + 1_000_000_000))
+            status = qemu.guest_status(d)
+            self.assertFalse(status["ready"])
+            self.assertIn("hash mismatch", status["reason"])
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"),
+                     "POSIX process semantics")
+class GuestReapingTests(unittest.TestCase):
+    def test_kill_reaps_child_no_zombie(self):
+        import subprocess
+        guest = qemu.QemuGuest(tempfile.mkdtemp())
+        guest.proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            start_new_session=True)
+        pid = guest.proc.pid
+        self.assertTrue(guest._kill())
+        self.assertIsNotNone(guest.proc.returncode)
+        # Already reaped: a second waitpid finds no child.
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+
+    def test_unreaped_sweep_reaps_finished_child(self):
+        import subprocess
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            start_new_session=True)
+        os.kill(proc.pid, 9)  # dead, unwaited: a zombie
+        qemu._track_unreaped(proc)
+        self.assertIn(proc, qemu._UNREAPED)
+        for _ in range(50):
+            if qemu.reap_unreaped() == 0:
+                break
+            import time
+            time.sleep(0.1)
+        self.assertNotIn(proc, qemu._UNREAPED)
+        self.assertIsNotNone(proc.returncode)
+
+    def test_guest_dies_with_parent(self):
+        # A SIGKILLed worker must not orphan its guest:
+        # PR_SET_PDEATHSIG delivers SIGKILL to the child when
+        # the parent exits without cleanup.
+        import subprocess
+        import time
+        parent_src = (
+            "import os, subprocess, sys\n"
+            "sys.path.insert(0, %r)\n"
+            "from hub.engineering import qemu_sandbox as q\n"
+            "p = subprocess.Popen([sys.executable, '-c',"
+            " 'import time; time.sleep(60)'],"
+            " start_new_session=True,"
+            " preexec_fn=q._pdeathsig_preexec(os.getpid()))\n"
+            "print(p.pid, flush=True)\n"
+            "os._exit(0)\n" % os.path.dirname(
+                os.path.dirname(os.path.abspath(__file__))))
+        parent = subprocess.Popen(
+            [sys.executable, "-c", parent_src],
+            stdout=subprocess.PIPE, text=True)
+        child_pid = int(parent.stdout.readline().strip())
+        parent.wait(timeout=15)
+        parent.stdout.close()
+        deadline = time.time() + 15
+        alive = True
+        while time.time() < deadline:
+            try:
+                with open("/proc/%d/stat" % child_pid) as f:
+                    state = f.read().rsplit(") ", 1)[1].split()[0]
+                alive = state not in ("Z", "X")
+            except OSError:
+                alive = False
+            if not alive:
+                break
+            time.sleep(0.2)
+        self.assertFalse(alive,
+                         "guest child %d outlived its parent"
+                         % child_pid)
+
+
 class AccelSelectionTests(unittest.TestCase):
     def _fake_binary(self, directory, accels):
         path = os.path.join(directory, "qemu-system-x86_64")
