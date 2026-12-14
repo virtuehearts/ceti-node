@@ -2108,6 +2108,14 @@ class ConsoleBridge:
             return "done"
         return "held"
 
+    # Fields the queue rows render. The list endpoint ships
+    # only these; model/provider/calls/usage/timestamps live on
+    # the per-job status endpoint. Sorting still uses the full
+    # summary internally (created/updated order the queue).
+    _LIST_FIELDS = ("id", "status", "worker_active",
+                    "queue_group", "queue_position", "goal",
+                    "launch_error")
+
     def list_jobs(self, limit=50):
         if not isinstance(limit, int) or isinstance(limit, bool) \
                 or not 1 <= limit <= 200:
@@ -2128,7 +2136,9 @@ class ConsoleBridge:
                 -(s.get("updated_at") or s.get("created_at") or 0)
                 if s["queue_group"] == "done" else 0,
                 s["id"]))
-            return summaries[:limit]
+            return [{key: summary.get(key)
+                     for key in self._LIST_FIELDS}
+                    for summary in summaries[:limit]]
 
     def _all_summaries(self):
         found, result = self._call(

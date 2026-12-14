@@ -402,6 +402,28 @@ class ConsoleBridgeTests(unittest.TestCase):
         self.assertTrue(by_id[second["id"]]["worker_active"])
         self.assertIsNone(by_id[second["id"]]["queue_position"])
 
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_jobs_list_payload_slim_detail_on_status(self, popen):
+        # The queue rows render id/status/group/position/goal/
+        # launch_error (+ worker_active); model/calls/usage/
+        # timestamps belong to the per-job status endpoint and
+        # must not ride every list poll.
+        popen.side_effect = fake_popen_factory([], rc=1)
+        j = self.bridge.start("audit the parser", "local",
+                              clarify=False)
+        entries = self.bridge.list_jobs()
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(
+            set(entries[0].keys()),
+            {"id", "status", "worker_active", "queue_group",
+             "queue_position", "goal", "launch_error"})
+        self.assertEqual(entries[0]["goal"], "audit the parser")
+        detail = self.bridge.status(j["id"])
+        for key in ("model", "provider", "profile", "calls",
+                    "max_calls", "usage", "created_at",
+                    "updated_at"):
+            self.assertIn(key, detail)
+
     # ---- launch failure / leases ---------------------------------------
 
     @patch("hub.console_bridge.subprocess.Popen")
