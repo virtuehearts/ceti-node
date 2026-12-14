@@ -126,7 +126,9 @@ def main():
         log("mission running")
 
         # Wait until tool events are flowing and job still runs.
-        deadline = time.time() + 1800
+        # Turns on this box take 15-25 min (cold prompt eval at
+        # ~2.5 tok/s), so the mid-run window needs an hour.
+        deadline = time.time() + 3600
         midrun_ready = False
         while time.time() < deadline:
             journal = store.journal_list(job_id)
@@ -168,9 +170,23 @@ def main():
                 if tab.count():
                     tab.click(timeout=5000)
                     page.wait_for_timeout(2000)
-                mission = page.locator("#engJobs > *").first
+                mission = page.locator(
+                    "#engJobs button.eng-job-btn").first
                 if mission.count():
                     mission.click(timeout=5000)
+                else:
+                    page.fill("#engJobId", job_id)
+                    page.get_by_role(
+                        "button", name="LOAD JOB").click(
+                            timeout=5000)
+                # Wait until the job detail actually renders tool
+                # events; a bare click can land before the queue
+                # list refreshes and leave an empty console.
+                page.wait_for_function(
+                    "() => { const t = document.getElementById("
+                    "'engTools'); return t && !t.textContent"
+                    ".includes('No tool calls yet'); }",
+                    timeout=60000)
                 page.wait_for_timeout(3500)
                 page.evaluate(
                     "document.getElementById('engTasks')"
@@ -183,7 +199,7 @@ def main():
             log("wrote", path, os.path.getsize(path))
 
             # Final state once the mission settles.
-            thread.join(timeout=1800)
+            thread.join(timeout=3600)
             job = store.get_job(job_id) or {}
             log("final status:", job.get("status"),
                 "error:", outcome.get("error"))
