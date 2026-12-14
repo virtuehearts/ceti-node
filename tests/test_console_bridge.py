@@ -196,6 +196,32 @@ class ConsoleBridgeTests(unittest.TestCase):
         self.assertFalse(
             (job2["config"]["profile"] or {}).get("allow_install"))
 
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_create_fallback_preserves_operator_profile(self, popen):
+        # E2E finding: when the runtime create raised, _create_job
+        # silently fell back to a compatibility path whose config
+        # carried no capability profile — the job ran with an
+        # all-False default ceiling (allow_install lost) and no
+        # record of the failure. The fallback must preserve the
+        # operator profile/budgets and note the failure in events.
+        popen.side_effect = fake_popen_factory([])
+        bridge = ConsoleBridge(
+            self.root,
+            {"local": Profile("http://localhost:8080/v1", "mock",
+                              allow_install=True)},
+            self.tmp.name)
+        bridge._runtime.create_job = Mock(
+            side_effect=OSError("workspace prep failed"))
+        j = bridge.start("audit", "local", clarify=False)
+        job = bridge._store.get_job(j["id"])
+        self.assertTrue(
+            (job["config"]["profile"] or {}).get("allow_install"))
+        self.assertEqual(job["config"]["disclosure_policy"],
+                         "local_only")
+        events = bridge._store.list_events(j["id"])
+        self.assertTrue(any(
+            e["kind"] == "create_fallback" for e in events))
+
     def test_unknown_profile(self):
         with self.assertRaises(ValueError):
             self.bridge.start("audit", "https://unknown")

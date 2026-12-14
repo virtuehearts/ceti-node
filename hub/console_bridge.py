@@ -572,14 +572,22 @@ class ConsoleBridge:
         # profile maps onto budgets + disclosure + capability flags;
         # provider routing itself stays with the core Router's
         # operator env profiles.
+        capability, disclosure, budgets = self._runtime_job_params(
+            prof, meta)
+        runtime_error = None
         if self._core_runtime:
             try:
-                jid = self._create_via_runtime(prof, meta)
+                jid = self._create_via_runtime(
+                    prof, meta, capability, disclosure, budgets)
                 _validate_id(jid)
                 self._save_fields(jid, meta)
                 return jid
-            except Exception:
-                pass  # fall through to the autonomy compatibility path
+            except Exception as e:
+                # Fall through to the compatibility paths, but
+                # never silently: the fallback job keeps the
+                # operator's capability profile, disclosure, and
+                # budgets, and the failure lands in its events.
+                runtime_error = e
         autonomy = self._autonomy()
         if autonomy is not None and callable(
                 getattr(autonomy, "create", None)):
@@ -589,6 +597,8 @@ class ConsoleBridge:
                 prof.allow_host)
             _validate_id(jid)
             self._save_fields(jid, meta)
+            self._apply_runtime_params(
+                jid, capability, disclosure, budgets, runtime_error)
             return jid
         if self._core_store:
             jid = self._store.create_job(
@@ -598,10 +608,14 @@ class ConsoleBridge:
                         "max_calls": prof.max_calls,
                         "max_output": prof.max_output,
                         "allow_host": bool(prof.allow_host),
-                        "provider": prof.provider},
+                        "provider": prof.provider,
+                        "profile": capability.to_dict(),
+                        "disclosure_policy": disclosure,
+                        "budgets": budgets},
                 criteria=meta.get("acceptance_criteria") or [],
                 extra=dict(meta))
             _validate_id(jid)
+            self._note_create_fallback(jid, runtime_error)
             return jid
         for obj in (self._runtime, self._store):
             found, result = self._call(
@@ -664,7 +678,13 @@ class ConsoleBridge:
                 clean["max_cost"] = float(value)
         return preset, clean
 
-    def _create_via_runtime(self, prof, meta):
+    def _runtime_job_params(self, prof, meta):
+        """Operator profile -> runtime capability/disclosure/budgets.
+
+        Computed once per create so every creation path (runtime
+        or compatibility fallback) carries the same operator
+        ceiling — a fallback must never silently downgrade it.
+        """
         from .engineering.policy import CapabilityProfile
         capability = CapabilityProfile(
             allow_host_diagnostics=bool(prof.allow_host),
@@ -696,6 +716,41 @@ class ConsoleBridge:
                 "max_output_tokens": prof.max_output * prof.max_calls,
                 "max_cost": prof.max_cost,
             }
+        return capability, disclosure, budgets
+
+    def _note_create_fallback(self, jid, runtime_error):
+        if runtime_error is None or self._store is None:
+            return
+        try:
+            self._store.add_event(
+                jid, "create_fallback",
+                "runtime create failed (%s: %s); job created via "
+                "compatibility path with the operator profile "
+                "preserved" % (type(runtime_error).__name__,
+                               str(runtime_error)[:200]))
+        except Exception:
+            pass
+
+    def _apply_runtime_params(self, jid, capability, disclosure,
+                              budgets, runtime_error):
+        """Merge the operator ceiling into a fallback-created
+        job's stored config (compatibility create paths do not
+        know the capability profile)."""
+        if self._store is not None:
+            try:
+                job = self._store.get_job(jid)
+                config = dict((job or {}).get("config") or {})
+                config["profile"] = capability.to_dict()
+                config["disclosure_policy"] = disclosure
+                config["budgets"] = budgets
+                self._store.update_job(jid, config=config)
+            except Exception:
+                pass
+        self._note_create_fallback(jid, runtime_error)
+
+    def _create_via_runtime(self, prof, meta, capability,
+                            disclosure, budgets):
+        preset = meta.get("budget_preset")
         # A git checkout becomes an isolated worktree workspace;
         # anything else starts from an empty workspace (copying a
         # tree into its own subdirectory would recurse).
