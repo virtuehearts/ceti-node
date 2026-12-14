@@ -407,16 +407,34 @@ class EngineeringWebTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["jobs"][0]["id"], JOB_ID)
 
-    def test_create_job_ignores_agent_supplied_endpoint(self):
+    def test_create_job_rejects_agent_supplied_endpoint(self):
+        # Unknown create fields are rejected loudly (400 naming
+        # the field), never silently ignored: an agent-supplied
+        # endpoint/key/permission field must not reach the bridge,
+        # and a typo'd field must not yield an unverifiable job.
         status, body = self._post_json("/api/engineering/jobs", {
             "goal": "audit the tablet", "profile": "local",
             "base": "https://evil.example/v1", "key_env": "SECRET",
             "api_key": "sk-nope", "allow_host": True,
         })
-        self.assertEqual(status, 200)
-        call = [c for c in self.fake.calls if c[0] == "start"][0]
-        self.assertEqual(call[1:3], ("audit the tablet", "local"))
+        self.assertEqual(status, 400)
+        self.assertIn("unknown field", body["error"])
+        self.assertFalse([c for c in self.fake.calls
+                          if c[0] == "start"])
         self.assertNotIn("evil.example", json.dumps(self.fake.calls))
+
+    def test_create_job_unknown_field_named(self):
+        # The E2E footgun: `criteria` instead of
+        # `acceptance_criteria` silently produced a job that
+        # could never verify.
+        status, body = self._post_json("/api/engineering/jobs", {
+            "goal": "fix the tests", "profile": "local",
+            "criteria": ["file:out.txt"],
+        })
+        self.assertEqual(status, 400)
+        self.assertIn("criteria", body["error"])
+        self.assertFalse([c for c in self.fake.calls
+                          if c[0] == "start"])
 
     def test_create_job_validation(self):
         status, _ = self._post_json("/api/engineering/jobs",

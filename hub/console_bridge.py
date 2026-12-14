@@ -658,6 +658,13 @@ class ConsoleBridge:
                 "max_tool_executions": 100000, "max_retries": 50,
                 "max_concurrent_workers": 16,
             }
+            # Unknown budget keys are rejected, not ignored: a
+            # typo'd dimension would otherwise silently do nothing.
+            unknown = sorted(set(budgets) - set(limits)
+                             - {"max_cost"})
+            if unknown:
+                raise ValueError(
+                    "unknown budgets field: %s" % unknown[0])
             for key, cap in limits.items():
                 if key in budgets and budgets[key] is not None:
                     value = budgets[key]

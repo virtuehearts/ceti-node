@@ -222,6 +222,17 @@ class ConsoleBridgeTests(unittest.TestCase):
         self.assertTrue(any(
             e["kind"] == "create_fallback" for e in events))
 
+    @patch("hub.console_bridge.subprocess.Popen")
+    @patch("hub.console_bridge.subprocess.Popen")
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_unknown_budget_field_rejected(self):
+        # A typo'd budget dimension must fail loudly, not
+        # silently do nothing.
+        with self.assertRaises(ValueError) as ctx:
+            self.bridge.start("audit", "local", clarify=False,
+                              budgets={"max_call": 5})
+        self.assertIn("max_call", str(ctx.exception))
+
     def test_unknown_profile(self):
         with self.assertRaises(ValueError):
             self.bridge.start("audit", "https://unknown")

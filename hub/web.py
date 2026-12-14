@@ -95,7 +95,7 @@ Endpoints (JSON unless noted):
   GET  /assets/<name>        -> vendored xterm.js assets only (strict allowlist)
   GET  /api/engineering/profiles -> operator-configured code console profiles (no secrets)
   GET  /api/engineering/jobs -> code console missions, newest first
-  POST /api/engineering/jobs -> {goal, profile, acceptance_criteria?, project?} start a mission
+  POST /api/engineering/jobs -> {goal, profile, acceptance_criteria?, project?, budget_preset?, budgets?, clarify?} start a mission (unknown fields rejected 400)
   GET  /api/engineering/jobs/<id> -> mission status, tasks, events, lease, receipts
   GET  /api/engineering/jobs/<id>/events?after=N -> bounded event page after seq N
   POST /api/engineering/jobs/<id>/resume|pause|cancel|steer -> mission control (steer takes {message})
@@ -375,6 +375,12 @@ _eng_bridges_lock = threading.Lock()
 # fake bridge. Shipped code leaves it None.
 _engineering_bridge_factory = None
 _ENG_BODY_LIMIT = 65536
+# Job-create allowlist: exactly the fields the console sends.
+# Anything else (typos, agent-supplied endpoints/keys/permissions)
+# is rejected with a 400 naming the field, never silently ignored.
+_ENG_JOB_CREATE_FIELDS = frozenset({
+    "goal", "profile", "acceptance_criteria", "project",
+    "budget_preset", "budgets", "clarify"})
 
 
 def _engineering_profiles():
@@ -3127,9 +3133,22 @@ class Handler(BaseHTTPRequestHandler):
         bridge = _engineering_bridge()
         try:
             if parts == ["api", "engineering", "jobs"]:
-                # Only operator-named fields are read. Any endpoint,
-                # key, or host-permission fields in the body are
-                # ignored by construction.
+                # Strict field checking: an unknown field (a
+                # misspelled `criteria`, an agent-supplied endpoint
+                # or key) is rejected loudly instead of silently
+                # ignored — a silently dropped field can yield a
+                # job that can never verify. Known fields are
+                # exactly what the console itself sends.
+                unknown = sorted(set(body) - _ENG_JOB_CREATE_FIELDS)
+                if unknown:
+                    self._send_json(
+                        {"error": "unknown field: %s (known fields: "
+                                  "%s)" % (
+                                      unknown[0],
+                                      ", ".join(sorted(
+                                          _ENG_JOB_CREATE_FIELDS)))},
+                        status=400)
+                    return
                 status = bridge.start(
                     body.get("goal"), body.get("profile") or "local",
                     acceptance_criteria=body.get("acceptance_criteria"),
