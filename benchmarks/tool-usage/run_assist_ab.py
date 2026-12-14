@@ -755,6 +755,10 @@ def main():
     ap.add_argument("--skip-test20", action="store_true")
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
     ap.add_argument("--window-wait-s", type=int, default=7200)
+    ap.add_argument("--resume", default="",
+                    help="results JSON from an interrupted run; "
+                         "completed tasks are skipped and the "
+                         "condition stores are reused")
     args = ap.parse_args()
 
     conditions = [c.strip() for c in args.conditions.split(",")
@@ -780,30 +784,45 @@ def main():
                          "refusing to run")
 
     os.makedirs(args.out, exist_ok=True)
-    stamp = int(time.time())
-    run_root = os.path.join(args.out, "runs",
-                            "assist-ab-%s-%d" % (args.label, stamp))
-    os.makedirs(run_root, exist_ok=True)
     model_path = os.path.expanduser(args.model)
-    result = {
-        "label": args.label,
-        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                    time.gmtime()),
-        "model": {"path": model_path,
-                  "name": os.path.basename(model_path),
-                  "sha256": suite_runner.sha256_file(model_path),
-                  "bytes": os.path.getsize(model_path)},
-        "lora": ({"path": os.path.expanduser(args.lora),
-                  "name": os.path.basename(args.lora),
-                  "sha256": suite_runner.sha256_file(
-                      os.path.expanduser(args.lora))}
-                 if args.lora else None),
-        "budgets": suite_runner.BUDGETS,
-        "seed_overlap_max_jaccard": round(worst, 3),
-        "conditions": {},
-    }
-    out_path = os.path.join(
-        args.out, "assist-ab-%s-%d.json" % (args.label, stamp))
+    if args.resume:
+        # Resume an interrupted run (sandbox restarts kill
+        # long measurements): reuse its run root + stores and
+        # skip tasks already recorded in the results JSON.
+        with open(args.resume) as f:
+            result = json.load(f)
+        run_root = result["run_root"]
+        out_path = args.resume
+        result.setdefault("resumed_at", []).append(
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        print("resuming %s (run root %s)" % (out_path, run_root),
+              flush=True)
+    else:
+        stamp = int(time.time())
+        run_root = os.path.join(args.out, "runs",
+                                "assist-ab-%s-%d" % (args.label,
+                                                     stamp))
+        os.makedirs(run_root, exist_ok=True)
+        result = {
+            "label": args.label,
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                        time.gmtime()),
+            "run_root": run_root,
+            "model": {"path": model_path,
+                      "name": os.path.basename(model_path),
+                      "sha256": suite_runner.sha256_file(model_path),
+                      "bytes": os.path.getsize(model_path)},
+            "lora": ({"path": os.path.expanduser(args.lora),
+                      "name": os.path.basename(args.lora),
+                      "sha256": suite_runner.sha256_file(
+                          os.path.expanduser(args.lora))}
+                     if args.lora else None),
+            "budgets": suite_runner.BUDGETS,
+            "seed_overlap_max_jaccard": round(worst, 3),
+            "conditions": {},
+        }
+        out_path = os.path.join(
+            args.out, "assist-ab-%s-%d.json" % (args.label, stamp))
 
     def save():
         with open(out_path, "w") as f:
@@ -881,26 +900,43 @@ def main():
                 raise SystemExit(
                     "embedding server never answered; refusing "
                     "to measure a crippled ON condition")
-            seed_report = seed_bank(store, assist, cond_root)
-            seed_report["embedding_dims"] = dims
-            seed_report["procedure_embeddings"] = \
-                store.count_embeddings("procedure")
-            seed_report["failure_embeddings"] = \
-                store.count_embeddings("failure")
-            print("condition %s seed bank: %s"
-                  % (cond, seed_report), flush=True)
+            prior = (result.get("conditions") or {}).get(cond) or {}
+            if store.count_embeddings("procedure") > 0 and \
+                    prior.get("seed_bank"):
+                # Resumed condition: bank already seeded.
+                seed_report = prior["seed_bank"]
+                print("condition %s seed bank: reused (%s)"
+                      % (cond, seed_report), flush=True)
+            else:
+                seed_report = seed_bank(store, assist, cond_root)
+                seed_report["embedding_dims"] = dims
+                seed_report["procedure_embeddings"] = \
+                    store.count_embeddings("procedure")
+                seed_report["failure_embeddings"] = \
+                    store.count_embeddings("failure")
+                print("condition %s seed bank: %s"
+                      % (cond, seed_report), flush=True)
             if assist_on and (
                     seed_report["procedure_embeddings"] == 0
                     or seed_report["failure_embeddings"] == 0):
                 raise SystemExit(
                     "seed bank produced no embeddings; ON "
                     "condition would measure nothing")
-            cond_result = {"seed_bank": seed_report, "suite": [],
-                           "test20": []}
+            cond_result = prior or {"seed_bank": seed_report,
+                                    "suite": [], "test20": []}
+            cond_result["seed_bank"] = seed_report
             result["conditions"][cond] = cond_result
             save()
+            suite_done = {r["id"] for r in cond_result.get("suite")
+                          or []}
+            test20_done = {r["id"] for r in cond_result.get("test20")
+                           or []}
             if not args.skip_suite:
                 for task in suite_selected:
+                    if task["id"] in suite_done:
+                        print("== [%s] suite %s (resumed: done)"
+                              % (cond, task["id"]), flush=True)
+                        continue
                     # Between tasks the LoRA ports gate, plus a
                     # low RAM floor: our own model server
                     # legitimately holds the RAM the start gate
@@ -943,6 +979,10 @@ def main():
                              r.get("wall_seconds") or 0), flush=True)
             if not args.skip_test20:
                 for task in test20_selected:
+                    if task["id"] in test20_done:
+                        print("== [%s] test20 %s (resumed: done)"
+                              % (cond, task["id"]), flush=True)
+                        continue
                     if not wait_window(args.window_wait_s,
                                        "test20 %s %s"
                                        % (cond, task["id"]),
