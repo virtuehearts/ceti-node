@@ -1298,18 +1298,30 @@ landed as checkpoint commits on this branch.
    image viewer (1×1 natural size). Screenshot
    `26-e2e-file-browser.png` (also shows the File diffs
    pane working — see defects).
-6. **QEMU sandbox mission — WINDOW-GATED.** Isolation
-   label shows `qemu+tcg`; the C mission's guest booted
-   and was unpacking its rootfs when box load (parallel
-   tracks: LoRA scoring, Gemma finisher, NetBSD build;
-   load 27–45) made TCG progress untenable; the mission
-   was cancelled cleanly. The guest toolchain itself is
-   already proven (§2: 18/21 capability checks, escape
-   suite 22/22); the console-journey compile+approval
-   flow reruns in a quiet window. Approval flow (dtc
-   host install parks → approve/deny) is unit-covered and
-   partially E2E-proven via the steering approval path;
-   the full QEMU leg is the remaining gap.
+6. **QEMU sandbox mission — PASS.** Isolation label
+   `qemu+tcg` (UI-verified). C mission: `hello.c` written,
+   compiled and run in the toolchain guest —
+   `run_console` exit 0, stdout "Hello from CETI guest",
+   `network: none` — and verified against criteria
+   `file:hello.c` + `file:hello` + `command:./hello` +
+   `receipt` (`verified_complete`, receipts 6/6, REGULA
+   height 155). The wget fetch parked at
+   `waiting_approval` (network action is operator-gated),
+   was approved, then failed cleanly in-guest (wget exit
+   4, no NIC). Approval legs: dtc host install parks at
+   `waiting_approval` with a visible approval card;
+   approve → install attempted, journaled, receipted,
+   honest `failed` (this sandbox has no apt binary — the
+   attempt and its failure are the evidence); deny → job
+   relaunches, the denial stands, job fails with
+   "operator denied this action for this job" and no
+   second card (after the denial-loop fix below).
+   Screenshot `27-e2e-qemu-compile.png`. Honest note:
+   the first two C missions "passed" while their gcc runs
+   never executed (guest argv defect below) — caught by
+   reading tool_output, not the green checks; the pass
+   above is the post-fix rerun with compile-proving
+   criteria.
 7. **Crash recovery — PASS.** Worker SIGKILLed mid-mission
    (confined process-group kill, cmdline-verified) after a
    completed file write: job reconciled to `worker_exited`,
@@ -1367,6 +1379,49 @@ landed as checkpoint commits on this branch.
   inside `engAct`, disabling all buttons for its whole
   duration (35 s+ under load); background verify now runs
   outside `engAct`.
+- **Approval decisions never relaunched the parked job**
+  (`b456be3`): approve/deny recorded the decision but the
+  job sat in `waiting_approval` until a manual Resume
+  ("approved, nothing happened"); denial likewise never
+  let the model handle the refusal. Decisions now requeue
+  + dispatch (busy slot → stays queued). Regression test
+  covers both decisions.
+- **Agent-initiated host installs could never park for
+  approval** (`a792012`): the bridge `Profile` had no
+  `allow_install` field and the runtime mapping never set
+  it, so the deterministic ensure-capability step failed
+  the whole job ("host installation not enabled") instead
+  of parking. `Profile.allow_install` added (default off,
+  fail closed), mapped into the capability profile, local
+  profile opts in via `CETI_ALLOW_INSTALL=1`; each install
+  still needs its own approval card.
+- **Create fallback silently downgraded the operator
+  profile** (`0433feb`): when the runtime job create
+  raised (workspace prep under load), `_create_job` fell
+  back to a compatibility path whose config carried no
+  capability profile — the job ran with an all-False
+  ceiling and no record of the failure. Capability/
+  disclosure/budgets are now computed once and carried by
+  every creation path; the failure lands in job events as
+  `create_fallback`.
+- **Denial re-ask loop** (`0d672dd`): deny an approval
+  and the relaunched job re-requested the same action,
+  parking on a fresh card forever. A denied approval for
+  the same action digest + job is now a standing decision
+  (hard deny, no `needs_approval`); agent retries get the
+  refusal and must adapt or stop. An explicit operator
+  act (console Host install / CLI) supersedes with a
+  fresh card via `operator_initiated=True`.
+- **QEMU guest argv: host exe paths failed exec**
+  (`6b2ab11`): `shell_argv` resolves `/usr/bin/bash` on
+  the host; the Alpine guest keeps bash at `/bin/bash`,
+  so every `run_console` in QEMU mode failed with ENOENT
+  while file+receipt criteria still verified. Guest argv
+  now rewrites host absolute paths to bare names (guest
+  PATH resolution), workspace paths to cwd-relative;
+  guest exec failures surface `missing_binary` for
+  capability recovery. Unit tests cover the rewrites;
+  the C mission rerun proves compile+run in-guest.
 
 **Remaining friction (honest list):**
 
@@ -1383,10 +1438,13 @@ landed as checkpoint commits on this branch.
   under load for the 489-file copy): the POST returns only
   after prep. Prep belongs in the worker; submit should
   return in well under a second.
-- **QEMU detect_host boots guests repeatedly:** capability
-  probing in QEMU mode spawned multiple guest boots (plus
-  zombie qemu processes) for one job's `detect_host` step.
-  One guest session per job should serve probes and tools.
+- **QEMU guest boot cost + zombies:** first tool call in
+  a workspace boots the guest (~54 s quiet, ~98 s under
+  load, TCG); capability probing at `detect_host` pays
+  that boot before any model work. Zombie qemu processes
+  were observed after kills. One warm guest per workspace
+  already serves later calls; boot latency is inherent to
+  TCG, zombies are worth a reaping pass.
 - **API leniency footgun:** job create silently ignores
   unknown fields — a misspelled `criteria` (for
   `acceptance_criteria`) yields a job that can never
@@ -1404,16 +1462,17 @@ landed as checkpoint commits on this branch.
 
 **Verdict:** the operator journey works end-to-end today —
 submit, queue, steer, interrupt, clarify, chat with
-citations, browse/edit files, crash-recover, verify
-receipts — with the three defects above fixed and
+citations, browse/edit files, QEMU compile+run with
+approval-gated network and host installs, crash-recover,
+verify receipts — with the eight defects above fixed and
 regression-tested. The rough edges left are performance
 under contention (mutex convoy, submit latency, QEMU
-probe boots), not correctness. Full suite green after the
-fixes (**773 tests OK, skipped=1** — 738 baseline + 32
-embedding/predictive + 3 E2E regression tests; one
-intermittent error in a contended run was an OOM flake,
-green on rerun); screenshots 24–26. QEMU compile journey
-and the real-3B mission rerun in a quiet box window.
+boot cost), not correctness. Full suite green after the
+fixes (**780 tests OK, skipped=1** — 738 baseline + 32
+embedding/predictive + 10 E2E regression tests).
+Screenshots 24–27. The real-3B mission (item 9) reruns
+when its box window opens; everything else in the
+journey is proven.
 
 ## Standing rules
 
