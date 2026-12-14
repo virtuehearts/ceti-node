@@ -140,10 +140,24 @@ class EmbeddingClient:
             return "ok"
         return "unknown"
 
+    # Texts per request. A single 31-text batch timed out on a
+    # contended box while single embeds succeeded; chunking
+    # keeps each request well inside the timeout.
+    BATCH_SIZE = 16
+
     def embed(self, texts):
         texts = [str(t)[:8000] for t in (texts or [])]
         if not texts:
             return []
+        out = []
+        for i in range(0, len(texts), self.BATCH_SIZE):
+            vecs = self._embed_batch(texts[i:i + self.BATCH_SIZE])
+            if vecs is None:
+                return None
+            out.extend(vecs)
+        return out
+
+    def _embed_batch(self, texts):
         now = time.time()
         if now < self._down_until:
             return None
@@ -376,6 +390,7 @@ class AssistEngine:
             self.store.upsert_embedding(
                 "failure", ref, _text_hash(text),
                 pack_vector(vec), vector_norm(vec), len(vec),
+                job_id=job_id or "",
                 meta={"title": title or "", "reason": reason or "",
                       "tools": list(tool_names or []),
                       "job_id": job_id, "task_id": task_id,

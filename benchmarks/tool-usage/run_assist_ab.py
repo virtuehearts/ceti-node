@@ -322,7 +322,7 @@ def embedding_preflight(assist, deadline_s):
     client = assist.client
     while time.time() - start < deadline_s:
         vec = client.embed_one("embedding assist preflight")
-        if vec:
+        if vec and assist.ensure_tool_embeddings():
             return True, len(vec)
         print("embedding preflight: server not answering "
               "(state=%s failures=%d); waiting"
@@ -374,7 +374,7 @@ def seed_bank(store, assist, run_root):
     for i, fail in enumerate(FAILURE_SEEDS):
         assist.record_failure_record(
             fail["title"], fail["reason"], fail["tools"],
-            job_id="seed-fail-%d" % i, task_id="seed")
+            job_id="seed-fail-%d" % i, task_id="seed-fail-%d" % i)
         report["failures"] += 1
     return report
 
