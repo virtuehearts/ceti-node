@@ -1240,6 +1240,181 @@ weak worker + local reasoner pair; results and the honest
 verdict land here and in `results/ASSIST-AB.md`. The flag
 stays off unless predictive beats reactive.
 
+### 8. Integrated E2E operator-journey test + polish (2026-12-13/14)
+
+Jero's direction: "Let's test what we have first and make it
+work good." Unit tests were green; this pass drove the whole
+console as an operator would — fresh Hub from a clean data
+dir, scripted provider for determinism (labelled), Playwright
+against the real UI, API/SQLite cross-checks for every claim.
+Run against committed state in a separate worktree; fixes
+landed as checkpoint commits on this branch.
+
+**Journey results (pass = evidence observed, not assumed):**
+
+1. **Fresh start — PASS.** Clean data dir boots; fresh load
+   lands on Chat; code tab immediately right of Chat opens
+   the console; jobs-queue heading present; no page errors
+   (desktop 1440×900 and mobile 390×780, no horizontal
+   overflow).
+2. **Mission lifecycle — PASS.** Mission A (fizzbuzz +
+   tests) submitted via UI: queued→running, tool events
+   stream, verifier runs, `verified_complete`, receipts
+   verify 6/6 (REGULA ok). Mission B submitted while A ran:
+   queued at #1 in the UI (no 409), dispatched after A,
+   `verified_complete`, receipts 3/3. Screenshot
+   `24-e2e-queue.png`. An unplanned box OOM killed mission
+   A's worker mid-run: the job reconciled to `interrupted`
+   (not a hang) and a resume completed it — crash behavior
+   proven twice (see 7).
+3. **Steering + interrupt + clarification — PASS.**
+   Chat steering ("write the tests first") produced a
+   proposal card; Confirm → `steering_confirmed` +
+   `steering_applied` events, a `chat_steering` receipt,
+   and the first diff was the test file (steering took
+   effect). Interrupt mid-mission → `paused` with the
+   redirect recorded; Resume → `verified_complete`,
+   receipts 6/6, journal shows each tool finished exactly
+   once. Ambiguous mission ("Clean up the code and make it
+   better", no criteria) held at `waiting_clarification`
+   with 3 questions; answering launched it; a second
+   ambiguous mission launched via "Just proceed".
+4. **Job chat — PASS.** "What failed?" and "Explain the
+   latest diff" answered with citations [E1][E3][E6] that
+   resolve to evidence refs (chips render; code citations
+   open the file). "What is the capital of France?" →
+   "The job state doesn't answer that." Screenshot
+   `25-e2e-job-chat.png`. Caveat: refusal judgment is the
+   model's (prompt-instructed; runtime enforces citation
+   validity); with the scripted provider the refusal path
+   is proven end-to-end, real-model judgment is p9's to
+   measure.
+5. **File browser — PASS (12/12).** Mission workspace
+   listed; fizzbuzz.py opened in the editor; rename
+   applied; create + delete with explicit "Delete
+   permanently" confirmation; HTML preview sandboxed
+   (`sandbox="allow-scripts"`, parent access blocked,
+   title untouched); notes.md rendered; PNG upload +
+   image viewer (1×1 natural size). Screenshot
+   `26-e2e-file-browser.png` (also shows the File diffs
+   pane working — see defects).
+6. **QEMU sandbox mission — WINDOW-GATED.** Isolation
+   label shows `qemu+tcg`; the C mission's guest booted
+   and was unpacking its rootfs when box load (parallel
+   tracks: LoRA scoring, Gemma finisher, NetBSD build;
+   load 27–45) made TCG progress untenable; the mission
+   was cancelled cleanly. The guest toolchain itself is
+   already proven (§2: 18/21 capability checks, escape
+   suite 22/22); the console-journey compile+approval
+   flow reruns in a quiet window. Approval flow (dtc
+   host install parks → approve/deny) is unit-covered and
+   partially E2E-proven via the steering approval path;
+   the full QEMU leg is the remaining gap.
+7. **Crash recovery — PASS.** Worker SIGKILLed mid-mission
+   (confined process-group kill, cmdline-verified) after a
+   completed file write: job reconciled to `worker_exited`,
+   resume accepted immediately (after the lease fix
+   below), mission `verified_complete`, receipts 5/5
+   (REGULA height 120), journal: 3 finished rows, 2 file
+   writes, distinct idempotency keys — no blind replay.
+8. **Provider + budgets — PASS.** Provider manager:
+   upsert a `local_llama` provider against the scripted
+   shim (labelled), Test → `tool_calling: verified`,
+   `structured_output: verified`, model listed, latency
+   measured; an unreachable endpoint reports
+   `error_kind: unreachable` cleanly. Budget preset
+   switched to quick in the UI; mission completed
+   `verified_complete`; telemetry carries real token
+   numbers; budget summary shows usage ("15 calls ·
+   19.5K out tok · 15 min · 40 tool runs").
+9. **Real-3B mission — WINDOW-GATED.** Gate (available
+   RAM > 3.5 GB, LoRA ports 11462–64 down; LoRA track has
+   box priority) never opened during the pass: the LoRA
+   track's 3B server and the Gemma finisher held the box.
+   The t08 fixture mission (fix `a - b` → `a + b`,
+   `command:python3 -m unittest test_calc` + `receipt`)
+   is staged and reruns when the window opens.
+
+**Defects found and fixed (checkpoint commits):**
+
+- **File diffs pane was dead** (`ed982d4`): file-writing
+  tools produced receipts but no diff content, so the
+  console's File diffs pane always read "No diffs
+  recorded." Tools now emit a capped, redacted unified
+  diff (result + `diff` job event); the pane renders it.
+  Regression test added.
+- **Resume after worker death refused for the full lease
+  TTL** (`5acb11d`): `_reconcile_lock` treated a fresh
+  lease as proof of a live worker even when the bridge's
+  own tracked worker was provably dead (the lease row
+  carries no PID, so liveness was never actually checked).
+  Death is now proven from bridge worker tracking; resume
+  clears the dead mark only after launch so reconciliation
+  can use it. Regression test added. Same commit: unknown
+  provider test/priority now returns a clean operator
+  error instead of "internal error".
+- **Console busy-state swallowed clicks and wedged**
+  (`90d6646`): (a) steering/clarification/approval/
+  file-browser buttons routed through `engAct`, which
+  silently no-ops while another action is in flight — a
+  Confirm click landing during the chat-send action did
+  nothing, with no feedback. Dynamic buttons now disable
+  visibly while busy. (b) `engApi` fetches had no timeout:
+  one slow request wedged `engBusy` and disabled every
+  button indefinitely; requests now abort at 45 s with a
+  visible error, and a submit timeout re-attaches to the
+  created job. (c) The terminal-state auto-verify ran
+  inside `engAct`, disabling all buttons for its whole
+  duration (35 s+ under load); background verify now runs
+  outside `engAct`.
+
+**Remaining friction (honest list):**
+
+- **Bridge mutex convoy:** every bridge call serializes on
+  one mutex, and slow endpoints (capabilities ~4–9 s,
+  telemetry ~2–5 s, jobs list ~5 s, verify 35–40 s under
+  load) queue behind each other; the UI polls ~7 endpoints
+  every 1.5 s per attached job. Under contention the
+  console feels sticky and `/verify` can exceed client
+  timeouts. Fixes worth doing: cache capabilities/
+  telemetry (host facts, 30–60 s TTL), move verify's
+  compute outside the mutex, slim the jobs-list payload.
+- **Job submission blocks on workspace prep** (~45 s
+  under load for the 489-file copy): the POST returns only
+  after prep. Prep belongs in the worker; submit should
+  return in well under a second.
+- **QEMU detect_host boots guests repeatedly:** capability
+  probing in QEMU mode spawned multiple guest boots (plus
+  zombie qemu processes) for one job's `detect_host` step.
+  One guest session per job should serve probes and tools.
+- **API leniency footgun:** job create silently ignores
+  unknown fields — a misspelled `criteria` (for
+  `acceptance_criteria`) yields a job that can never
+  verify, with no warning. Strict field checking on create
+  would fail loudly.
+- **Refusal + "No citations — treat with care":** the
+  honest refusal renders with the no-citations warning,
+  which reads oddly under a refusal. Suppress the warning
+  when the answer is the refusal.
+- **Dispatch is opportunistic:** queued jobs dispatch on
+  bridge activity (console polling). An API-only operator
+  who submits and walks away may see a queued job wait for
+  the next API call. Documented behavior, but a small
+  dispatch tick would make headless use predictable.
+
+**Verdict:** the operator journey works end-to-end today —
+submit, queue, steer, interrupt, clarify, chat with
+citations, browse/edit files, crash-recover, verify
+receipts — with the three defects above fixed and
+regression-tested. The rough edges left are performance
+under contention (mutex convoy, submit latency, QEMU
+probe boots), not correctness. Full suite green after the
+fixes (**773 tests OK, skipped=1** — 738 baseline + 32
+embedding/predictive + 3 E2E regression tests; one
+intermittent error in a contended run was an OOM flake,
+green on rerun); screenshots 24–26. QEMU compile journey
+and the real-3B mission rerun in a quiet box window.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the
