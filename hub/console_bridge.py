@@ -2180,6 +2180,8 @@ class ConsoleBridge:
                 if normalized:
                     if note:
                         normalized["note"] = note
+                    self._relaunch_after_decision(
+                        normalized.get("job_id"))
                     return normalized
                 return {"id": approval_id, "status": decision,
                         "job_id": None, "action": "", "detail": "",
@@ -2208,8 +2210,30 @@ class ConsoleBridge:
                     if note:
                         entry["note"] = note
                     _atomic_json(path, raw)
+                    self._relaunch_after_decision(jid)
                     return self._normalize_approval(entry, jid)
             raise FileNotFoundError("unknown approval")
+
+    def _relaunch_after_decision(self, jid):
+        """An approval decision must move the job. Approve and
+        deny both need the worker back — execute the approved
+        action, or let the model handle the refusal. Without
+        this the job sat in waiting_approval until a manual
+        Resume (E2E finding: "approved, nothing happened").
+        Requeue and dispatch; a busy worker slot leaves the
+        job queued for the next dispatch tick."""
+        if not jid:
+            return
+        try:
+            job = self._load_job(jid)
+        except Exception:
+            return
+        if (job.get("status") or "") != "waiting_approval":
+            return
+        self._dead_workers.discard(jid)
+        self._save_fields(jid, {"status": "queued",
+                                "launch_error": None})
+        self._dispatch_next()
 
     # ---- artifacts -------------------------------------------------------------
 

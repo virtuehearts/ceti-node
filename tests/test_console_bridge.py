@@ -284,6 +284,34 @@ class ConsoleBridgeTests(unittest.TestCase):
         resumed = self.bridge.resume(jid)
         self.assertTrue(resumed["worker_active"])
 
+    @patch("hub.console_bridge.os.killpg",
+           side_effect=ProcessLookupError)
+    @patch("hub.console_bridge.subprocess.Popen")
+    def test_approval_decision_relaunches_parked_job(
+            self, popen, _killpg):
+        # E2E finding: approving (or denying) a parked job's
+        # approval recorded the decision but never relaunched
+        # the worker — the job sat in waiting_approval until a
+        # manual Resume. Both decisions must move the job.
+        for decision in ("approve", "deny"):
+            procs = []
+            popen.side_effect = fake_popen_factory(procs)
+            j = self.bridge.start("audit", "local", clarify=False)
+            jid = j["id"]
+            procs[0]._rc = 1  # worker parked and exited
+            self._set_status(jid, "waiting_approval")
+            store = self.bridge._store
+            approval = store.create_approval(
+                jid, "digest-" + decision, tool="run_console",
+                category="network", target="wget http://x")
+            self.assertEqual(self.bridge.status(jid)["status"],
+                             "waiting_approval")
+            self.bridge.decide_approval(approval["id"], decision)
+            after = self.bridge.status(jid)
+            self.assertTrue(after["worker_active"],
+                            "%s did not relaunch" % decision)
+            procs[-1]._rc = 0  # let the relaunched worker finish
+
     @patch("hub.console_bridge.subprocess.Popen")
     def test_live_lock_blocks_resume(self, popen):
         popen.side_effect = fake_popen_factory([], rc=1)
