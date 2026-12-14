@@ -95,12 +95,14 @@ def issue_receipt(store, data_dir, job_id, idempotency_key, tool="",
         return receipt, created
 
 
-def verify_receipt(store, data_dir, receipt_id=None, idempotency_key=None):
-    """Verify one stored receipt against the regula ledger."""
-    receipt = store.get_receipt(receipt_id=receipt_id,
-                                idempotency_key=idempotency_key)
-    if receipt is None:
-        return False, "receipt not found"
+def _verify_receipt_against(store, receipt, ledger_ok,
+                            ledger_error, events_by_hash):
+    """One receipt against a pre-verified ledger snapshot.
+
+    Failure details and check order match the original
+    per-receipt verification exactly; only the ledger work
+    (full chain re-hash + load) is shared across receipts.
+    """
     try:
         payload = json.loads(receipt["payload_json"])
     except Exception:
@@ -110,17 +112,10 @@ def verify_receipt(store, data_dir, receipt_id=None, idempotency_key=None):
     if recomputed != receipt["payload_sha256"]:
         store.set_receipt_verified(receipt["id"], False)
         return False, "receipt payload hash mismatch (database tampering)"
-    from .. import regula
-    ok, _height, error = regula.verify(data_dir)
-    if not ok:
+    if not ledger_ok:
         store.set_receipt_verified(receipt["id"], False)
-        return False, "regula ledger verification failed: %s" % error
-    events = regula._load(data_dir)
-    match = None
-    for event in events:
-        if event.get("event_hash") == receipt["ledger_event_hash"]:
-            match = event
-            break
+        return False, "regula ledger verification failed: %s" % ledger_error
+    match = events_by_hash.get(receipt["ledger_event_hash"])
     if match is None:
         store.set_receipt_verified(receipt["id"], False)
         return False, "ledger event for receipt not found"
@@ -137,14 +132,47 @@ def verify_receipt(store, data_dir, receipt_id=None, idempotency_key=None):
     return True, "receipt verified against regula ledger"
 
 
+def _ledger_snapshot(data_dir):
+    """Verify the regula chain once; index events by hash."""
+    from .. import regula
+    ok, _height, error = regula.verify(data_dir)
+    events_by_hash = {}
+    if ok:
+        for event in regula._load(data_dir):
+            events_by_hash[event.get("event_hash")] = event
+    return ok, error, events_by_hash
+
+
+def verify_receipt(store, data_dir, receipt_id=None, idempotency_key=None):
+    """Verify one stored receipt against the regula ledger."""
+    receipt = store.get_receipt(receipt_id=receipt_id,
+                                idempotency_key=idempotency_key)
+    if receipt is None:
+        return False, "receipt not found"
+    ok, error, events_by_hash = _ledger_snapshot(data_dir)
+    return _verify_receipt_against(store, receipt, ok, error,
+                                   events_by_hash)
+
+
 def verify_all(store, data_dir, job_id=None):
+    """Verify every receipt for a job (or all jobs).
+
+    The ledger chain is verified and loaded ONCE for the whole
+    batch. The previous implementation re-verified the entire
+    chain per receipt (O(receipts x chain)), which made
+    /verify take tens of seconds on receipt-rich jobs.
+    """
     receipts = store.list_receipts(job_id)
+    if not receipts:
+        return {"total": 0, "verified": 0, "rate": None,
+                "failures": []}
+    ok, error, events_by_hash = _ledger_snapshot(data_dir)
     verified = 0
     failures = []
     for receipt in receipts:
-        ok, detail = verify_receipt(store, data_dir,
-                                    receipt_id=receipt["id"])
-        if ok:
+        good, detail = _verify_receipt_against(
+            store, receipt, ok, error, events_by_hash)
+        if good:
             verified += 1
         else:
             failures.append({"receipt_id": receipt["id"], "detail": detail})

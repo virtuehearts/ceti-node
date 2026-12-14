@@ -204,6 +204,18 @@ class ConsoleBridge:
         self.max_workers = max_workers
         self.lease_ttl = float(lease_ttl)
         self._mutex = threading.RLock()
+        # Short-TTL caches for slow host probes (capability
+        # detection shells out per tool; inference/GPU telemetry
+        # probes services). Without them every UI poll re-ran
+        # the probes and serialized behind the bridge mutex —
+        # the E2E "mutex convoy". Caches are single-flight (one
+        # probe at a time) and invalidated on bridge-side
+        # changes (capability installs); worker-side installs
+        # surface within the TTL.
+        self._cap_detect_cache = {}
+        self._cap_detect_lock = threading.Lock()
+        self._host_telemetry_cache = {}
+        self._host_telemetry_lock = threading.Lock()
         self._workers = {}
         # Jobs whose tracked worker process was seen to exit.
         # Derivation reports worker_exited for them (a fresh lease
@@ -218,6 +230,51 @@ class ConsoleBridge:
             store if store is not None else self._load_store())
         self._runtime = runtime if runtime is not None \
             else self._load_runtime()
+    # ---- slow-probe caches (mutex-convoy fix) -------------------------
+
+    _CAP_DETECT_TTL_S = 30.0
+    _HOST_TELEMETRY_TTLS = {"gpu": 10.0, "memory": 5.0,
+                            "inference": 15.0, "isolation": 30.0}
+
+    def _host_telemetry_cached(self, key, compute):
+        """Host-level telemetry (GPU/memory/inference/isolation)
+        from a short-TTL single-flight cache. The probes shell
+        out or touch the network; the UI polls every ~1.5 s, so
+        uncached probes dominated poll latency and, while the
+        bridge mutex was held, every other bridge call."""
+        now = time.time()
+        with self._host_telemetry_lock:
+            hit = self._host_telemetry_cache.get(key)
+            if hit and hit[0] > now:
+                return hit[1]
+            value = compute()
+            ttl = self._HOST_TELEMETRY_TTLS.get(key, 10.0)
+            self._host_telemetry_cache[key] = (now + ttl, value)
+            return value
+
+    def _invalidate_capability_cache(self):
+        with self._cap_detect_lock:
+            self._cap_detect_cache.clear()
+
+    def _detect_capabilities_cached(self, cap_mod, workspace,
+                                    path_dirs):
+        """cap_mod.detect_all behind a TTL cache keyed by the
+        detection inputs. A workspace install changes path_dirs
+        (new key, fresh detection); host installs invalidate
+        explicitly from install_capability; anything else is
+        bounded by the TTL."""
+        key = (workspace or "", tuple(path_dirs or ()))
+        now = time.time()
+        with self._cap_detect_lock:
+            hit = self._cap_detect_cache.get(key)
+            if hit and hit[0] > now:
+                return [dict(state) for state in hit[1]]
+            detected = cap_mod.detect_all(workspace=workspace,
+                                          path_dirs=path_dirs)
+            self._cap_detect_cache[key] = (
+                now + self._CAP_DETECT_TTL_S,
+                [dict(state) for state in detected])
+            return detected
 
     # ---- core loading (defensive) ------------------------------------
 
@@ -2881,70 +2938,77 @@ class ConsoleBridge:
     # ---- verification & telemetry ----------------------------------------------
 
     def verify(self, jid=None):
+        # Snapshot under the mutex (job existence + ledger
+        # target), then compute OUTSIDE it: receipt/ledger
+        # verification re-hashes the whole chain and took
+        # 35-40 s under load while every poll queued behind it.
+        # The store serializes its own reads; regula.verify is a
+        # pure file read, so neither needs the bridge mutex.
         with self._mutex:
             if jid is not None:
                 self._load_job(jid)
-            receipts = None
+            core_store = self._core_store
             regula_target = (self.root / "regula-data") \
-                if self._core_store else (self.data_dir
-                                          or self.root.parent)
-            if jid is not None:
-                found, result = self._call_any(
-                    ("verify_receipts", "verify_job_receipts"), jid)
-                if found and isinstance(result, dict):
+                if core_store else (self.data_dir
+                                    or self.root.parent)
+        receipts = None
+        if jid is not None:
+            found, result = self._call_any(
+                ("verify_receipts", "verify_job_receipts"), jid)
+            if found and isinstance(result, dict):
+                receipts = {
+                    "ok": result.get("ok"),
+                    "count": result.get("count"),
+                    "error": _trunc(result.get("error") or "", 300),
+                }
+            if receipts is None and core_store:
+                try:
+                    from .engineering import receipts as receipts_mod
+                    outcome = receipts_mod.verify_all(
+                        self._store, str(regula_target), jid)
+                    failures = outcome.get("failures") or []
                     receipts = {
-                        "ok": result.get("ok"),
-                        "count": result.get("count"),
-                        "error": _trunc(result.get("error") or "", 300),
+                        "ok": (not failures)
+                        if outcome.get("total") else None,
+                        "count": outcome.get("total"),
+                        "verified": outcome.get("verified"),
+                        "rate": outcome.get("rate"),
+                        "error": _trunc(
+                            failures[0].get("detail", "")
+                            if failures else "", 300),
                     }
-                if receipts is None and self._core_store:
-                    try:
-                        from .engineering import receipts as receipts_mod
-                        outcome = receipts_mod.verify_all(
-                            self._store, str(regula_target), jid)
-                        failures = outcome.get("failures") or []
-                        receipts = {
-                            "ok": (not failures)
-                            if outcome.get("total") else None,
-                            "count": outcome.get("total"),
-                            "verified": outcome.get("verified"),
-                            "rate": outcome.get("rate"),
-                            "error": _trunc(
-                                failures[0].get("detail", "")
-                                if failures else "", 300),
-                        }
-                    except Exception:
-                        receipts = None
-                if receipts is None:
-                    receipts = self._receipt_summary(jid)
-            regula_info = {"ok": None, "height": None,
-                           "error": "unavailable"}
-            try:
-                from . import regula
-                ok, height, error = regula.verify(str(regula_target))
-                regula_info = {"ok": bool(ok), "height": height,
-                               "error": _trunc(error or "", 300)}
-            except Exception:
-                pass
-            if (receipts and receipts.get("ok") is False) \
-                    or regula_info["ok"] is False:
-                status = "failed"
-            elif receipts and receipts.get("ok") \
-                    and isinstance(receipts.get("count"), int) \
-                    and receipts["count"] > 0:
-                status = "verified"
-            elif jid is None and regula_info["ok"] \
-                    and (regula_info["height"] or 0) > 0:
-                status = "verified"
-            else:
-                status = "unknown"
-            return {
-                "job_id": jid,
-                "status": status,
-                "verified": status == "verified",
-                "regula": regula_info,
-                "receipts": receipts,
-            }
+                except Exception:
+                    receipts = None
+            if receipts is None:
+                receipts = self._receipt_summary(jid)
+        regula_info = {"ok": None, "height": None,
+                       "error": "unavailable"}
+        try:
+            from . import regula
+            ok, height, error = regula.verify(str(regula_target))
+            regula_info = {"ok": bool(ok), "height": height,
+                           "error": _trunc(error or "", 300)}
+        except Exception:
+            pass
+        if (receipts and receipts.get("ok") is False) \
+                or regula_info["ok"] is False:
+            status = "failed"
+        elif receipts and receipts.get("ok") \
+                and isinstance(receipts.get("count"), int) \
+                and receipts["count"] > 0:
+            status = "verified"
+        elif jid is None and regula_info["ok"] \
+                and (regula_info["height"] or 0) > 0:
+            status = "verified"
+        else:
+            status = "unknown"
+        return {
+            "job_id": jid,
+            "status": status,
+            "verified": status == "verified",
+            "regula": regula_info,
+            "receipts": receipts,
+        }
 
     def _gpu_telemetry(self):
         unknown = {"available": False, "name": None, "util_pct": None,
@@ -2988,102 +3052,122 @@ class ConsoleBridge:
                     "used_mb": None, "free_mb": None}
 
     def telemetry(self, job_id=None):
+        # Snapshot bridge-owned state under the mutex (job row,
+        # derived status, lease), then compute outside it: the
+        # store serializes its own reads, and the host probes
+        # (GPU/inference/isolation) come from short-TTL caches.
+        # Holding the mutex across probes made every poll queue
+        # behind every other bridge call (E2E mutex convoy).
+        job = None
+        state = None
+        active = False
+        lease = {}
         with self._mutex:
-            job = None
-            state = None
-            usage = {}
-            context = {
-                "used": None, "limit": None, "util_pct": None,
-                "retrieved_excerpts": None, "retrieved_bytes": None,
-                "compactions": None, "verified_completions": None,
-                "tokens_per_verified_completion": None,
-            }
-            engine = {"provider": None, "model": None, "profile": None,
-                      "route": None}
-            cost = {"amount": None, "currency": None, "priced": False}
-            heartbeat = {"at": None, "age_s": None, "active": False,
-                         "lease_expires_at": None, "worker_active": False}
             if job_id is not None:
                 job = self._load_job(job_id)
                 state, active, _e = self._derive_status(job_id, job)
-                raw_usage = job.get("usage") if isinstance(
-                    job.get("usage"), dict) else {}
-                totals = self._usage_totals(job_id)
-                if totals:
-                    raw_usage = {**raw_usage, **{
-                        k: v for k, v in totals.items()
-                        if v is not None}}
-                for key in ("prompt_tokens", "completion_tokens",
-                            "total_tokens"):
-                    usage[key] = raw_usage.get(key) if isinstance(
-                        raw_usage.get(key), (int, float)) else None
-                usage["calls"] = job.get("calls") or 0
-                usage["max_calls"] = job.get("max_calls") or 0
-                context = self._context_stats(job_id, job, {
-                    k: v for k, v in usage.items() if v is not None})
-                profile_name = job.get("profile")
-                prof = self.profiles.get(profile_name) \
-                    if isinstance(profile_name, str) else None
-                _found, latest = self._call_any(("latest_usage",), job_id)
-                latest = latest if isinstance(latest, dict) else {}
-                engine = {
-                    "provider": latest.get("provider") or job.get("provider") or (
-                        prof.provider if prof else None),
-                    "model": latest.get("model") or job.get("model") or None,
-                    "profile": profile_name or None,
-                    "route": (prof.route if prof else None),
-                    "routing_reason": latest.get("routing_reason"),
-                }
-                for key in ("cost_usd", "cost"):
-                    value = raw_usage.get(key, job.get(key))
-                    if isinstance(value, (int, float)) \
-                            and not isinstance(value, bool):
-                        cost = {"amount": value,
-                                "currency": job.get("currency") or "USD",
-                                "priced": True}
-                        break
                 lease = self._lease(job_id, job)
-                at = lease.get("heartbeat_at")
-                age = (time.time() - at) if isinstance(
-                    at, (int, float)) else None
-                heartbeat = {
-                    "at": at, "age_s": round(age, 1)
-                    if age is not None else None,
-                    "active": bool(active or (
-                        age is not None and age <= self.lease_ttl
-                        and state == "running")),
-                    "lease_expires_at": lease.get("expires_at"),
-                    "worker_active": active,
-                }
-            last_call = {}
-            if job_id is not None:
-                _found, latest = self._call_any(("latest_usage",), job_id)
-                if isinstance(latest, dict):
-                    for key in ("ttft_s", "tokens_per_sec",
-                                "prompt_per_second", "prompt_ms",
-                                "latency_s", "tool_call_source",
-                                "role", "switched_from"):
-                        if latest.get(key) is not None:
-                            last_call[key] = latest[key]
-            return {
-                "job_id": job_id,
-                "status": state,
-                "gpu": self._gpu_telemetry(),
-                "memory": self._memory_telemetry(),
-                "engine": engine,
-                "context": context,
-                "usage": usage,
-                "cost": cost,
-                "heartbeat": heartbeat,
-                "inference": self._inference_telemetry(),
-                "last_call": last_call,
-                "budget": self._budget_telemetry(job_id),
-                "isolation": self._isolation_telemetry(),
-                "embedding_assist": self._embedding_assist_telemetry(job_id),
-                "predictive_routing": self._predictive_telemetry(job_id),
+        usage = {}
+        context = {
+            "used": None, "limit": None, "util_pct": None,
+            "retrieved_excerpts": None, "retrieved_bytes": None,
+            "compactions": None, "verified_completions": None,
+            "tokens_per_verified_completion": None,
+        }
+        engine = {"provider": None, "model": None, "profile": None,
+                  "route": None}
+        cost = {"amount": None, "currency": None, "priced": False}
+        heartbeat = {"at": None, "age_s": None, "active": False,
+                     "lease_expires_at": None, "worker_active": False}
+        last_call = {}
+        events = None
+        if job_id is not None:
+            raw_usage = job.get("usage") if isinstance(
+                job.get("usage"), dict) else {}
+            totals = self._usage_totals(job_id)
+            if totals:
+                raw_usage = {**raw_usage, **{
+                    k: v for k, v in totals.items()
+                    if v is not None}}
+            for key in ("prompt_tokens", "completion_tokens",
+                        "total_tokens"):
+                usage[key] = raw_usage.get(key) if isinstance(
+                    raw_usage.get(key), (int, float)) else None
+            usage["calls"] = job.get("calls") or 0
+            usage["max_calls"] = job.get("max_calls") or 0
+            context = self._context_stats(job_id, job, {
+                k: v for k, v in usage.items() if v is not None})
+            profile_name = job.get("profile")
+            prof = self.profiles.get(profile_name) \
+                if isinstance(profile_name, str) else None
+            _found, latest = self._call_any(("latest_usage",), job_id)
+            latest = latest if isinstance(latest, dict) else {}
+            engine = {
+                "provider": latest.get("provider") or job.get("provider") or (
+                    prof.provider if prof else None),
+                "model": latest.get("model") or job.get("model") or None,
+                "profile": profile_name or None,
+                "route": (prof.route if prof else None),
+                "routing_reason": latest.get("routing_reason"),
             }
+            for key in ("cost_usd", "cost"):
+                value = raw_usage.get(key, job.get(key))
+                if isinstance(value, (int, float)) \
+                        and not isinstance(value, bool):
+                    cost = {"amount": value,
+                            "currency": job.get("currency") or "USD",
+                            "priced": True}
+                    break
+            at = lease.get("heartbeat_at")
+            age = (time.time() - at) if isinstance(
+                at, (int, float)) else None
+            heartbeat = {
+                "at": at, "age_s": round(age, 1)
+                if age is not None else None,
+                "active": bool(active or (
+                    age is not None and age <= self.lease_ttl
+                    and state == "running")),
+                "lease_expires_at": lease.get("expires_at"),
+                "worker_active": active,
+            }
+            for key in ("ttft_s", "tokens_per_sec",
+                        "prompt_per_second", "prompt_ms",
+                        "latency_s", "tool_call_source",
+                        "role", "switched_from"):
+                if latest.get(key) is not None:
+                    last_call[key] = latest[key]
+            # One event fetch shared by the embedding-assist and
+            # predictive telemetry (each used to scan 2000 events
+            # per poll on its own).
+            _found, fetched = self._call_any(
+                ("list_events",), job_id, 2000)
+            events = fetched if isinstance(fetched, list) else None
+        return {
+            "job_id": job_id,
+            "status": state,
+            "gpu": self._host_telemetry_cached(
+                "gpu", self._gpu_telemetry),
+            "memory": self._host_telemetry_cached(
+                "memory", self._memory_telemetry),
+            "engine": engine,
+            "context": context,
+            "usage": usage,
+            "cost": cost,
+            "heartbeat": heartbeat,
+            "inference": self._host_telemetry_cached(
+                "inference", self._inference_telemetry),
+            "last_call": last_call,
+            "budget": self._budget_telemetry(job_id),
+            "isolation": self._host_telemetry_cached(
+                "isolation", self._isolation_telemetry),
+            "embedding_assist": self._embedding_assist_telemetry(
+                job_id, job=job, events=events),
+            "predictive_routing": self._predictive_telemetry(
+                job_id, job=job, events=events),
+        }
 
-    def _embedding_assist_telemetry(self, job_id):
+    def _embedding_assist_telemetry(self, job_id, job=None,
+                                    events=None):
         """Embedding-assist state for the console: flag, server,
         latest gating, retrieval counts. Unknown stays None;
         the bridge never calls the embedding server on a poll —
@@ -3095,12 +3179,14 @@ class ConsoleBridge:
         if job_id is None:
             return out
         try:
-            job = self._load_job(job_id) or {}
+            if job is None:
+                job = self._load_job(job_id) or {}
             config = job.get("config") if isinstance(
                 job.get("config"), dict) else {}
             out["enabled"] = bool(config.get("embedding_assist"))
-            _found, events = self._call_any(
-                ("list_events",), job_id, 2000)
+            if events is None:
+                _found, events = self._call_any(
+                    ("list_events",), job_id, 2000)
             if isinstance(events, list):
                 for ev in reversed(events):
                     if ev.get("kind") != "embedding_assist":
@@ -3134,7 +3220,7 @@ class ConsoleBridge:
             pass
         return out
 
-    def _predictive_telemetry(self, job_id):
+    def _predictive_telemetry(self, job_id, job=None, events=None):
         """Predictive-routing state: flag, latest prediction +
         routing decision with evidence summary, calibration.
         Unknown stays None; the bridge never calls the
@@ -3149,12 +3235,14 @@ class ConsoleBridge:
         if job_id is None:
             return out
         try:
-            job = self._load_job(job_id) or {}
+            if job is None:
+                job = self._load_job(job_id) or {}
             config = job.get("config") if isinstance(
                 job.get("config"), dict) else {}
             out["enabled"] = bool(config.get("predictive_routing"))
-            _found, events = self._call_any(
-                ("list_events",), job_id, 2000)
+            if events is None:
+                _found, events = self._call_any(
+                    ("list_events",), job_id, 2000)
             if isinstance(events, list):
                 for ev in reversed(events):
                     if ev.get("kind") != "predictive_routing":
@@ -3511,8 +3599,8 @@ class ConsoleBridge:
             path_dirs = cap_mod.job_path_dirs(self._store, jid)
             job = self._load_job(jid)
             workspace = (job or {}).get("workspace") or None
-        detected = cap_mod.detect_all(workspace=workspace,
-                                      path_dirs=path_dirs)
+        detected = self._detect_capabilities_cached(
+            cap_mod, workspace, path_dirs)
         installs = self._store.list_capability_installs(job_id)
         by_name = {}
         for record in installs:
@@ -3573,6 +3661,7 @@ class ConsoleBridge:
                 result = cap_mod.install_capability(
                     self._store, jid, workspace, name, scope="workspace",
                     data_dir=str(self.root / "regula-data"))
+                self._invalidate_capability_cache()
                 return result
             # Host scope: go through the runtime approval flow.
             # The operator pressing "Host install" in the console
@@ -3589,6 +3678,7 @@ class ConsoleBridge:
                 ensured = self._runtime._ensure_capability_runtime(
                     jid, task, name, profile, workspace,
                     operator_initiated=True)
+                self._invalidate_capability_cache()
                 return {"ok": ensured["status"] in ("present", "installed"),
                         "status": ensured["status"],
                         "detail": ensured["detail"],

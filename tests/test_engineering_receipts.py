@@ -79,6 +79,29 @@ class ReceiptTests(unittest.TestCase):
                                               receipt_id=receipt["id"])
         self.assertFalse(ok)
 
+    def test_verify_all_verifies_ledger_once(self):
+        # Regression: verify_all used to re-verify the whole
+        # regula chain per receipt (O(receipts x chain)), making
+        # /verify take tens of seconds. The chain is verified
+        # and loaded once per batch now.
+        from unittest.mock import patch
+        from hub import regula
+        self._issue("k1")
+        self._issue("k2")
+        self._issue("k3")
+        real_verify = regula.verify
+        calls = []
+
+        def counting_verify(path):
+            calls.append(path)
+            return real_verify(path)
+
+        with patch("hub.regula.verify",
+                   side_effect=counting_verify):
+            result = receipts.verify_all(self.store, self.data_dir)
+        self.assertEqual(result["verified"], 3)
+        self.assertEqual(len(calls), 1)
+
     def test_verify_all_rate(self):
         self._issue("k1")
         self._issue("k2")

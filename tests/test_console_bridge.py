@@ -223,7 +223,80 @@ class ConsoleBridgeTests(unittest.TestCase):
             e["kind"] == "create_fallback" for e in events))
 
     @patch("hub.console_bridge.subprocess.Popen")
+    def test_verify_compute_does_not_block_bridge(self, popen):
+        # E2E mutex convoy: verify held the bridge mutex through
+        # whole-ledger re-hashing, so every poll queued behind
+        # it. Verify compute now runs outside the mutex; status
+        # must answer while a slow verify is in flight.
+        import threading
+        popen.side_effect = fake_popen_factory([])
+        j = self.bridge.start("audit", "local", clarify=False)
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_verify(path):
+            entered.set()
+            release.wait(10)
+            return (True, 1, "")
+
+        with patch("hub.regula.verify", side_effect=slow_verify):
+            worker = threading.Thread(
+                target=self.bridge.verify, args=(j["id"],),
+                daemon=True)
+            worker.start()
+            self.assertTrue(entered.wait(10))
+            started = time.time()
+            status = self.bridge.status(j["id"])
+            elapsed = time.time() - started
+            release.set()
+            worker.join(10)
+        self.assertEqual(status["id"], j["id"])
+        self.assertLess(elapsed, 2.0)
+
+    def test_capabilities_detection_cached(self):
+        # Capability detection shells out per tool; polls must
+        # reuse the TTL cache, and invalidation re-detects.
+        calls = []
+
+        def fake_detect(workspace=None, path_dirs=()):
+            calls.append(1)
+            return [{"name": "python", "present": True,
+                     "path": "/usr/bin/python3", "version": "3.12",
+                     "source": "host", "detail": ""}]
+
+        with patch("hub.engineering.capabilities.detect_all",
+                   side_effect=fake_detect):
+            first = self.bridge.capabilities()
+            second = self.bridge.capabilities()
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(first["capabilities"][0]["name"],
+                             "python")
+            self.assertEqual(second["capabilities"][0]["present"],
+                             True)
+            self.bridge._invalidate_capability_cache()
+            self.bridge.capabilities()
+            self.assertEqual(len(calls), 2)
+
     @patch("hub.console_bridge.subprocess.Popen")
+    def test_telemetry_host_probes_cached(self):
+        # Host probes (GPU/inference/isolation/memory) are
+        # TTL-cached: two polls, one probe each.
+        gpu = Mock(return_value={"available": False})
+        memory = Mock(return_value={"available": True})
+        inference = Mock(return_value={"available": True})
+        isolation = Mock(return_value={"label": "x", "probe": None})
+        with patch.object(self.bridge, "_gpu_telemetry", gpu), \
+                patch.object(self.bridge, "_memory_telemetry",
+                             memory), \
+                patch.object(self.bridge, "_inference_telemetry",
+                             inference), \
+                patch.object(self.bridge, "_isolation_telemetry",
+                             isolation):
+            self.bridge.telemetry()
+            self.bridge.telemetry()
+        for mock in (gpu, memory, inference, isolation):
+            self.assertEqual(mock.call_count, 1)
+
     @patch("hub.console_bridge.subprocess.Popen")
     def test_unknown_budget_field_rejected(self):
         # A typo'd budget dimension must fail loudly, not
