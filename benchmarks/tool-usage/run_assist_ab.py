@@ -816,7 +816,26 @@ def main():
         import scorer as scorer_mod
         scorer = scorer_mod
     try:
-        server.start()
+        # Server start can die under memory pressure (observed:
+        # SIGILL/OOM during model load when another track
+        # grabbed RAM mid-load). Retry through the window gate
+        # instead of dying with the measurement unrun.
+        start_attempts = 0
+        while True:
+            start_attempts += 1
+            try:
+                server.start()
+                break
+            except SystemExit as exc:
+                print("server start attempt %d failed: %s"
+                      % (start_attempts, exc), flush=True)
+                if start_attempts >= 10:
+                    raise
+                if not wait_window(args.window_wait_s,
+                                   "server restart"):
+                    raise SystemExit(
+                        "box window never reopened for server "
+                        "restart")
         result["server"] = {"binary": server.binary,
                             "model_id": server.model_id,
                             "probe": server.probe_tool_call()}

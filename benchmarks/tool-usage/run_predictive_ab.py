@@ -511,8 +511,29 @@ def main():
         ctx=args.ctx,
         log_path=os.path.join(run_root, "reasoner-server.log"))
     try:
-        worker_server.start()
-        reasoner_server.start()
+        # Server starts can die under memory pressure; retry
+        # through the window gate instead of dying unrun.
+        for _attempt in range(10):
+            try:
+                worker_server.start()
+                break
+            except SystemExit as exc:
+                print("worker server start failed: %s" % exc,
+                      flush=True)
+                if _attempt == 9 or not wait_window(
+                        args.window_wait_s, "worker restart"):
+                    raise
+        for _attempt in range(10):
+            try:
+                reasoner_server.start()
+                break
+            except SystemExit as exc:
+                print("reasoner server start failed: %s" % exc,
+                      flush=True)
+                if _attempt == 9 or not wait_window(
+                        args.window_wait_s, "reasoner restart",
+                        need_ram=False):
+                    raise
         result["servers"] = {
             "worker": {"model_id": worker_server.model_id,
                        "probe": worker_server.probe_tool_call()},
