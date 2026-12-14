@@ -1474,6 +1474,102 @@ Screenshots 24–27. The real-3B mission (item 9) reruns
 when its box window opens; everything else in the
 journey is proven.
 
+### 9. Rough-edge polish: convoy, submit, dispatch, strict fields (2026-12-14)
+
+The four performance/robustness edges §8 left open, fixed at
+the root with regression tests. Measurements use a scripted
+harness (real bridge + store, 30 seeded receipts, a poller
+looping telemetry+capabilities+status; 500-file copy tree and
+this repo as the git checkout) — before numbers were taken on
+the pre-fix tree in the same session.
+
+**Bridge mutex convoy** (`f91e5f3`). `verify()` now snapshots
+job existence + ledger target under the mutex and computes
+outside it; `telemetry()` snapshots bridge-owned state under
+the mutex and computes outside; GPU/memory/inference/isolation
+probes sit behind short-TTL single-flight caches (5–30 s);
+embedding/predictive telemetry share one event fetch instead
+of scanning 2000 events each per poll; `capabilities()` runs
+`detect_all` behind a 30 s TTL cache keyed by (workspace,
+path_dirs), invalidated on bridge-side installs (workspace
+installs also change the key; the installs list itself stays
+fresh). Root cause under the convoy: `receipts.verify_all`
+re-verified and re-loaded the whole regula chain **per
+receipt** — it now verifies + loads once per batch (failure
+details and check order unchanged, tamper tests green).
+
+| Measure | Before | After |
+|---|---|---|
+| verify under UI polling | 81.0 s | 6.4 s |
+| poll cycle (telemetry+capabilities+status) | 81.7 s (blocked) | 0.06 s mean, 0.22 s max |
+| status() while verify in flight | 86.5 s | 0.02 s |
+| verify, quiet (30 receipts) | 45.2 s | 4.6 s |
+| telemetry / capabilities, first call | 1.19 s / 2.91 s | 1.10 s / 1.63 s (cached after) |
+
+**Submit blocks on workspace prep** (`f5b9f15`).
+`Runtime.create_job(defer_prep=True)`: the synchronous contract
+holds (job created, criteria normalized, budgets resolved,
+clarification assessed and asked), but workspace prep + code
+index + pre-steps + planning move to `_prepare_and_plan`,
+which the worker runs before executing; the bridge submits
+deferred (with fallback for runtimes without the parameter).
+Answers/skip on a prep-pending job queue without finalizing;
+the worker plans with the amended objective. Prep is
+crash-idempotent (existing git worktree reused, index rebuilt,
+planning skipped when tasks exist; a prep failure leaves
+`prep_pending` set and the job interrupted, so resume retries
+prep instead of executing unprepped; `prep_seconds` lands in
+the pre-steps event). Measured: `bridge.start` on a git
+checkout 7.01 s → 0.01 s; deferred `create_job` on a 500-file
+copy tree 1.00 s (cold isolation probe), worker prep 0.46 s.
+Trade-off, stated: deferred clarification questions are worded
+without code excerpts (workspace not prepped yet).
+
+**Opportunistic dispatch** (`8313ac2`). The Hub enables a 2 s
+dispatch tick (`dispatch_tick_s`, off by default for tests and
+direct construction). The tick acquires the bridge mutex
+before dispatching — the same serialization API-triggered
+dispatch uses — and `_launch` refuses jobs with a live worker,
+so dispatch is single-flight with no double-launch race; the
+scheduler loop's launches take the mutex too (they previously
+launched unlocked). Regression test: a queued job launches
+after the slot frees with no bridge call in between, and
+further ticks do not double-launch.
+
+**API silently ignores unknown create fields** (`f98cda8`).
+`POST /api/engineering/jobs` rejects any field outside the
+console's own allowlist (goal/profile/acceptance_criteria/
+project/budget_preset/budgets/clarify) with a 400 naming the
+field; unknown `budgets` keys are rejected the same way.
+Agent-supplied endpoint/key fields are now rejected rather
+than ignored (never honored either way; the old test was
+updated to the stricter contract).
+
+**Suite:** **791 tests OK (skipped=1)** chunked per file
+(780 baseline + 11 new regression tests; the 11 custom-harness
+files that report "Ran 0" under unittest discovery are
+unchanged from the baseline's counting basis; QEMU file
+25 OK included).
+
+**Remaining rough edges (honest list):**
+
+- `verify` still pays one redundant full-chain verification:
+  `verify_all` verifies the ledger, then `bridge.verify`
+  calls `regula.verify` again for height. Returning height
+  from the snapshot would halve the remaining ~4.6 s.
+- First telemetry/capabilities call after boot still pays the
+  cold probes (~1–1.6 s); only polls are cached-fast.
+- Deferred submit still pays the cold isolation probe
+  (~1 s) inside config construction; cached thereafter.
+- Capability detection after a **worker-side** install
+  surfaces within the 30 s TTL, not instantly (bridge-side
+  installs invalidate immediately).
+- Jobs-list payload slimming (§8 suggestion) not done;
+  `list_jobs` still builds full summaries per poll.
+- QEMU guest boot cost + zombie reaping (§8) and the refusal
+  "No citations" warning (§8) were out of this pass's scope
+  and remain open.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the
