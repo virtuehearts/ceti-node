@@ -1006,6 +1006,20 @@ class ConsoleUiStaticTest(unittest.TestCase):
                        "Interrupt & apply"):
             self.assertIn(marker, self.html, marker)
 
+    def test_refusal_renders_without_citation_warning(self):
+        # The instructed refusal is a clean, intentional answer:
+        # the no-citations warning is suppressed for it, but an
+        # answer whose invented citations were dropped keeps it.
+        self.assertIn("No citations — treat with care.", self.html)
+        self.assertIn(
+            "const refusal = out.refusal ||", self.html)
+        self.assertIn(
+            "if(!(refusal && !(out.invalid_citations>0)))",
+            self.html)
+        self.assertIn("refusal:!!d.refusal", self.html)
+        self.assertIn(
+            "invalid_citations:d.invalid_citations||0", self.html)
+
     def test_file_browser_markers(self):
         for marker in ("Workspace files", "engFbCrumbs", "engFbList",
                        "engFbPanel", "engFbOpen", "engFbRename",

@@ -448,12 +448,25 @@ def dismiss_proposal(store, job_id, proposal_id):
 
 # ---- chat Q&A ----------------------------------------------------------------
 
+# The exact refusal the chat model is instructed to give when
+# the evidence pack does not answer the question. It is an
+# intentional, honest answer — the console renders it clean,
+# without the "No citations" warning real uncited answers get.
+REFUSAL_TEXT = "The job state doesn't answer that."
+
+
+def is_refusal(answer):
+    """True when a chat answer is the instructed refusal."""
+    return isinstance(answer, str) and \
+        answer.strip().startswith(REFUSAL_TEXT)
+
+
 _CHAT_SYSTEM = (
     "You answer an operator's questions about one CETI engineering "
     "job. Use ONLY the evidence pack provided. Cite evidence tags "
     "like [E3] for every factual claim you make. If the evidence "
-    "does not answer the question, say exactly: \"The job state "
-    "doesn't answer that.\" and name what is missing. Never invent "
+    "does not answer the question, say exactly: \"" + REFUSAL_TEXT +
+    "\" and name what is missing. Never invent "
     "file contents, test results, statuses, or intentions that "
     "are not in the evidence. Model reports in the evidence are "
     "claims, not proof; verifier results and receipts are proof. "
@@ -463,9 +476,12 @@ _CHAT_SYSTEM = (
 def chat(runtime, job_id, message):
     """Answer an operator chat message about a job.
 
-    Returns {ok, answer, citations, invalid_citations, provider,
-    model, fallback, proposal, usage}. Steering intents in the
-    message create a pending proposal (never applied here).
+    Returns {ok, answer, citations, invalid_citations, refusal,
+    provider, model, fallback, proposal, usage}. Steering intents
+    in the message create a pending proposal (never applied here).
+    `refusal` marks the instructed "job state doesn't answer
+    that" answer so the console renders it without the
+    no-citations warning.
     """
     store = runtime.store
     job = store.get_job(job_id)
@@ -494,7 +510,8 @@ def chat(runtime, job_id, message):
                               "proposal_id":
                                   proposal["proposal_id"]})
         return {"ok": True, "answer": answer, "citations": [],
-                "invalid_citations": 0, "provider": "", "model": "",
+                "invalid_citations": 0, "refusal": False,
+                "provider": "", "model": "",
                 "fallback": False, "proposal": proposal,
                 "usage": {}}
     items = build_evidence(store, job_id, message)
@@ -508,7 +525,8 @@ def chat(runtime, job_id, message):
                               "proposal_id": (proposal or {}).get(
                                   "proposal_id")})
         return {"ok": True, "answer": answer, "citations": [],
-                "invalid_citations": 0, "provider": "", "model": "",
+                "invalid_citations": 0, "refusal": False,
+                "provider": "", "model": "",
                 "fallback": True, "budget_exhausted": dimension,
                 "proposal": proposal, "usage": {}}
     config = job.get("config") or {}
@@ -537,7 +555,8 @@ def chat(runtime, job_id, message):
                   "proposal_id": (proposal or {}).get(
                       "proposal_id")})
         return {"ok": True, "answer": answer, "citations": [],
-                "invalid_citations": 0, "provider": "", "model": "",
+                "invalid_citations": 0, "refusal": False,
+                "provider": "", "model": "",
                 "fallback": True, "proposal": proposal, "usage": {}}
     answer = str((result.get("message") or {}).get("content")
                  or "").strip()[:MAX_ANSWER_CHARS]
@@ -547,19 +566,21 @@ def chat(runtime, job_id, message):
     else:
         fallback = False
     citations, invalid = parse_citations(answer, items)
+    refusal = is_refusal(answer) and not fallback
     usage = result.get("usage") or {}
     store.add_event(
         job_id, "chat_answer", answer[:2000],
         data={"provider": result.get("provider", ""),
               "model": result.get("model", ""),
               "fallback": fallback,
+              "refusal": refusal,
               "citations": ",".join(c["tag"] for c in citations),
               "citation_labels": {c["tag"]: c["label"]
                                   for c in citations},
               "invalid_citations": invalid,
               "proposal_id": (proposal or {}).get("proposal_id")})
     return {"ok": True, "answer": answer, "citations": citations,
-            "invalid_citations": invalid,
+            "invalid_citations": invalid, "refusal": refusal,
             "provider": result.get("provider", ""),
             "model": result.get("model", ""),
             "fallback": fallback, "proposal": proposal,
@@ -591,7 +612,8 @@ def chat_history(store, job_id):
             "time": event.get("created_at"),
             "text": event.get("detail") or "",
             "data": {k: data.get(k) for k in
-                     ("proposal_id", "fallback",
+                     ("proposal_id", "fallback", "refusal",
+                      "invalid_citations",
                       "provider", "model", "phase", "interrupt",
                       "budget_exhausted") if k in data},
         })

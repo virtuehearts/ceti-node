@@ -162,6 +162,33 @@ class ConversationRuntimeTests(unittest.TestCase):
         out = runtime.chat(job_id, "What failed?")
         self.assertEqual(out["citations"], [])
         self.assertEqual(out["invalid_citations"], 1)
+        # A real answer with dropped invented citations is not
+        # the refusal: the console keeps its warning for it.
+        self.assertFalse(out["refusal"])
+
+    def test_chat_refusal_flagged_for_clean_render(self):
+        # The instructed refusal is an intentional answer; the
+        # flag lets the console render it without the
+        # "No citations" warning. It must survive into history.
+        provider = convo_provider(
+            [{"content": "All done."}],
+            chat_fn=lambda req, st: _result(
+                {"content": "The job state doesn't answer that. "
+                            "No test output is recorded."}))
+        runtime, job_id = self.failed_job(provider)
+        out = runtime.chat(job_id, "What is the capital of France?")
+        self.assertTrue(out["refusal"])
+        self.assertEqual(out["citations"], [])
+        self.assertEqual(out["invalid_citations"], 0)
+        history = runtime.chat_history(job_id)
+        answers = [e for e in history["entries"]
+                   if e["kind"] == "chat_answer"]
+        self.assertTrue(answers[-1]["data"]["refusal"])
+        self.assertEqual(
+            answers[-1]["data"]["invalid_citations"], 0)
+        self.assertTrue(conversation.is_refusal(out["answer"]))
+        self.assertFalse(conversation.is_refusal(
+            "Everything is fine [E999]."))
 
     def test_chat_provider_failure_falls_back_labelled(self):
         def boom(request, state):
