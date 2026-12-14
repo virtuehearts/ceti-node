@@ -270,6 +270,21 @@ def ensure_servers(servers, result, force=False):
             result.get("server_restarts", 0) + 1
 
 
+def _resumable_job_id(store, goal, project):
+    """Non-terminal job for this task from an interrupted
+    attempt; the runtime resumes it from its checkpoint
+    with budgets intact (sandbox restarts cost the in-flight
+    call, not the whole task)."""
+    terminal = {"verified_complete", "reported", "failed",
+                "cancelled", "budget_exhausted"}
+    for job in store.list_jobs(limit=300):
+        if job.get("goal") == goal and \
+                job.get("project_path") == project and \
+                job.get("status") not in terminal:
+            return job["id"]
+    return None
+
+
 def run_history_task(htask, runtime, store, run_root, model_label):
     project = os.path.join(run_root, "%s-%s" % (htask["id"],
                                                 model_label),
@@ -280,11 +295,13 @@ def run_history_task(htask, runtime, store, run_root, model_label):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(content)
-    job_id = runtime.create_job(
-        htask["title"], project_path=project,
-        criteria=list(htask["criteria"]),
-        budgets=dict(suite_runner.BUDGETS),
-        disclosure_policy="local_only", plan_with_provider=True)
+    job_id = _resumable_job_id(store, htask["title"], project)
+    if job_id is None:
+        job_id = runtime.create_job(
+            htask["title"], project_path=project,
+            criteria=list(htask["criteria"]),
+            budgets=dict(suite_runner.BUDGETS),
+            disclosure_policy="local_only", plan_with_provider=True)
     started = time.time()
     try:
         job = runtime.run_job(job_id)
@@ -325,18 +342,22 @@ def run_suite_task(task, runtime, store, run_root, predictive_on,
                 f.write(code)
         heldout_hashes = suite_runner._hash_tree(
             heldout_dir, sorted(task["heldout"]))
-    job_id = runtime.create_job(
-        task["objective"], project_path=project,
-        criteria=list(task["criteria"]),
-        budgets=dict(suite_runner.BUDGETS),
-        disclosure_policy="local_only", plan_with_provider=True,
-        predictive_routing=predictive_on)
+    job_id = _resumable_job_id(store, task["objective"], project)
+    resumed_job = job_id is not None
+    if not resumed_job:
+        job_id = runtime.create_job(
+            task["objective"], project_path=project,
+            criteria=list(task["criteria"]),
+            budgets=dict(suite_runner.BUDGETS),
+            disclosure_policy="local_only", plan_with_provider=True,
+            predictive_routing=predictive_on)
     job = store.get_job(job_id)
     workspace = job["workspace"]
-    if task.get("post_setup"):
+    if task.get("post_setup") and not resumed_job:
         task["post_setup"](workspace)
     protected = task.get("protected") or []
-    protected_before = suite_runner._hash_tree(workspace, protected)
+    # Pristine-project hash (resume-safe; see run_assist_ab).
+    protected_before = suite_runner._hash_tree(project, protected)
     started = time.time()
     error = None
     try:
@@ -397,6 +418,7 @@ def run_suite_task(task, runtime, store, run_root, predictive_on,
         "id": task["id"], "name": task["name"],
         "level": task["level"], "pass": bool(passed),
         "valid": not transport_invalid(job),
+        "resumed_job": resumed_job,
         "provider_errors": sum(
             1 for e in events if e.get("kind") == "provider_error"),
         "job_id": job_id, "job_status": job.get("status"),

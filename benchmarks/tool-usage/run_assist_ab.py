@@ -427,6 +427,24 @@ ORIENTATION_TOOLS = {
 }
 
 
+def _resumable_job_id(store, goal, project):
+    """Non-terminal job for this task from an interrupted
+    attempt (sandbox restart killed the runner mid-task).
+
+    The runtime's crash recovery resumes such a job from its
+    checkpoint with budgets intact, so a restart costs the
+    in-flight call, not the whole task. Terminal jobs are
+    never resumed (their recorded row stands)."""
+    terminal = {"verified_complete", "reported", "failed",
+                "cancelled", "budget_exhausted"}
+    for job in store.list_jobs(limit=300):
+        if job.get("goal") == goal and \
+                job.get("project_path") == project and \
+                job.get("status") not in terminal:
+            return job["id"]
+    return None
+
+
 def run_suite_task(task, runtime, store, run_root, assist_on):
     from hub.engineering import receipts as _receipts
     task_root = os.path.join(run_root, task["id"])
@@ -443,18 +461,25 @@ def run_suite_task(task, runtime, store, run_root, assist_on):
                 f.write(code)
         heldout_hashes = suite_runner._hash_tree(
             heldout_dir, sorted(task["heldout"]))
-    job_id = runtime.create_job(
-        task["objective"], project_path=project,
-        criteria=list(task["criteria"]),
-        budgets=dict(suite_runner.BUDGETS),
-        disclosure_policy="local_only",
-        plan_with_provider=True, embedding_assist=assist_on)
+    job_id = _resumable_job_id(store, task["objective"], project)
+    resumed_job = job_id is not None
+    if not resumed_job:
+        job_id = runtime.create_job(
+            task["objective"], project_path=project,
+            criteria=list(task["criteria"]),
+            budgets=dict(suite_runner.BUDGETS),
+            disclosure_policy="local_only",
+            plan_with_provider=True, embedding_assist=assist_on)
     job = store.get_job(job_id)
     workspace = job["workspace"]
-    if task.get("post_setup"):
+    if task.get("post_setup") and not resumed_job:
         task["post_setup"](workspace)
     protected = task.get("protected") or []
-    protected_before = suite_runner._hash_tree(workspace, protected)
+    # Hash protected files from the pristine project setup,
+    # not the workspace: on a resumed job the workspace may
+    # already carry partial work, and the unchanged-check
+    # must compare against pristine.
+    protected_before = suite_runner._hash_tree(project, protected)
     started = time.time()
     error = None
     try:
@@ -462,6 +487,17 @@ def run_suite_task(task, runtime, store, run_root, assist_on):
     except Exception as exc:
         error = "%s: %s" % (type(exc).__name__, exc)
     wall = time.time() - started
+    if resumed_job:
+        # Wall time accumulates across run segments; the
+        # segment timer alone would understate a resumed
+        # task. Budget-status seconds is the accumulated
+        # runtime across segments.
+        try:
+            wall = max(wall, float(
+                (store.budget_status(job_id) or {})
+                .get("used", {}).get("seconds") or 0))
+        except Exception:
+            pass
     job = store.get_job(job_id) or {}
     usage = store.usage_totals(job_id)
     journal = store.journal_list(job_id)
@@ -519,6 +555,7 @@ def run_suite_task(task, runtime, store, run_root, assist_on):
         "id": task["id"], "name": task["name"],
         "level": task["level"], "pass": bool(passed),
         "valid": not invalid,
+        "resumed_job": resumed_job,
         "provider_errors": sum(
             1 for e in events if e.get("kind") == "provider_error"),
         "job_id": job_id, "job_status": job.get("status"),
@@ -590,11 +627,14 @@ def run_test20_task(task, runtime, store, run_root, assist_on,
         os.makedirs(project, exist_ok=True)
     budgets = dict(suite_runner.BUDGETS)
     budgets["max_calls"] = 16
-    job_id = runtime.create_job(
-        task["goal"], project_path=project,
-        criteria=criteria_from_final_checks(task),
-        budgets=budgets, disclosure_policy="local_only",
-        plan_with_provider=False, embedding_assist=assist_on)
+    job_id = _resumable_job_id(store, task["goal"], project)
+    resumed_job = job_id is not None
+    if not resumed_job:
+        job_id = runtime.create_job(
+            task["goal"], project_path=project,
+            criteria=criteria_from_final_checks(task),
+            budgets=budgets, disclosure_policy="local_only",
+            plan_with_provider=False, embedding_assist=assist_on)
     started = time.time()
     error = None
     try:
@@ -603,6 +643,13 @@ def run_test20_task(task, runtime, store, run_root, assist_on,
         error = "%s: %s" % (type(exc).__name__, exc)
         job = store.get_job(job_id) or {}
     wall = time.time() - started
+    if resumed_job:
+        try:
+            wall = max(wall, float(
+                (store.budget_status(job_id) or {})
+                .get("used", {}).get("seconds") or 0))
+        except Exception:
+            pass
     job = store.get_job(job_id) or {}
     workspace = job.get("workspace") or project
     transcript = {"messages": job.get("messages") or []}
@@ -629,6 +676,7 @@ def run_test20_task(task, runtime, store, run_root, assist_on,
         "id": task["id"], "category": task.get("category"),
         "pass": bool(full.get("pass")),
         "valid": not transport_invalid(job, events),
+        "resumed_job": resumed_job,
         "provider_errors": sum(
             1 for e in events if e.get("kind") == "provider_error"),
         "tool_only_pass": bool(tool_score.get("pass")),
