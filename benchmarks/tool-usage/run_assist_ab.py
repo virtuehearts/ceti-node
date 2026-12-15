@@ -1059,6 +1059,34 @@ def main():
                     else:
                         kept.append(row)
                 cond_result[key] = kept
+            # A task that keeps dying of transport failures
+            # across runner processes would rerun forever
+            # (each process resets its attempt budget). Cap
+            # total invalid attempts per task: at the cap the
+            # task is recorded as invalid-done and the A/B
+            # reports it unpaired, instead of stalling the
+            # whole measurement on one unlucky task.
+            invalid_counts = {}
+            for att in cond_result.get("invalid_attempts") or []:
+                k = (att.get("eval"), att.get("id"))
+                invalid_counts[k] = invalid_counts.get(k, 0) + 1
+            for key in ("suite", "test20"):
+                have = {r["id"] for r in cond_result.get(key)
+                        or []}
+                for (ev, tid), n in sorted(invalid_counts.items()):
+                    if ev == key and n >= 6 and tid not in have:
+                        cond_result[key].append({
+                            "id": tid, "pass": False,
+                            "valid": False,
+                            "invalid_exhausted": True,
+                            "invalid_attempts_total": n,
+                            "wall_seconds": 0,
+                            "detail": "transport-invalid on %d "
+                                      "attempts; recorded "
+                                      "unpaired" % n})
+                        print("== [%s] %s %s invalid-exhausted "
+                              "(%d attempts); recorded unpaired"
+                              % (cond, key, tid, n), flush=True)
             suite_done = {r["id"] for r in cond_result.get("suite")
                           or []}
             test20_done = {r["id"] for r in cond_result.get("test20")

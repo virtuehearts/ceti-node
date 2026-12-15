@@ -731,6 +731,29 @@ def main():
             cond_result["tasks"] = [
                 r for r in cond_result.get("tasks") or []
                 if r.get("valid") is not False]
+            # Cap total transport-invalid attempts per task
+            # across runner processes (each process resets its
+            # 3-attempt budget): at the cap, record the task
+            # invalid-done instead of rerunning it forever.
+            invalid_counts = {}
+            for att in result.get("invalid_attempts") or []:
+                if att.get("eval") == cond:
+                    invalid_counts[att.get("id")] = \
+                        invalid_counts.get(att.get("id"), 0) + 1
+            have = {r["id"] for r in cond_result["tasks"]}
+            for tid, n in sorted(invalid_counts.items()):
+                if n >= 6 and tid not in have:
+                    cond_result["tasks"].append({
+                        "id": tid, "pass": False, "valid": False,
+                        "invalid_exhausted": True,
+                        "invalid_attempts_total": n,
+                        "wall_seconds": 0,
+                        "verify_detail": "transport-invalid on "
+                                         "%d attempts; recorded "
+                                         "unpaired" % n})
+                    print("== [%s] %s invalid-exhausted (%d "
+                          "attempts); recorded unpaired"
+                          % (cond, tid, n), flush=True)
             result["conditions"][cond] = cond_result
             save()
             done_ids = {r["id"] for r in cond_result["tasks"]}
