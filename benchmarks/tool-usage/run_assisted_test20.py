@@ -59,7 +59,7 @@ import scorer as test20_scorer  # noqa: E402
 
 BUDGETS = dict(suite.BUDGETS)
 LORA_PORTS = (11462, 11463, 11464)
-MIN_OBTAINABLE_MB = 2600
+MIN_OBTAINABLE_MB = 2900
 MECHANISM_KINDS = ("assisted_grammar", "assisted_repair",
                    "assisted_early_exit", "assisted_progress_guard",
                    "assisted_deterministic_step", "assisted_recovery",
@@ -129,10 +129,40 @@ def lora_track_busy():
     return False
 
 
+def own_server_rss_mb():
+    """RSS of our own llama-server (MB), 0 if none.
+
+    The RAM floor must not count our own server's footprint:
+    once it runs, obtainable RAM drops by its RSS, which would
+    close the window after every task and churn stop/start
+    cycles. The floor applies to memory available to everyone
+    else plus what our server already holds.
+    """
+    total = 0
+    try:
+        out = subprocess.run(["pgrep", "-af", "llama-server"],
+                             capture_output=True, text=True, timeout=10)
+        for line in (out.stdout or "").splitlines():
+            if "tool-lora-3b" in line or "base-patched" in line \
+                    or "embedding" in line:
+                continue
+            pid = line.split(None, 1)[0]
+            try:
+                with open(f"/proc/{pid}/status") as fh:
+                    for row in fh:
+                        if row.startswith("VmRSS:"):
+                            total += int(row.split()[1]) // 1024
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return total
+
+
 def window_open():
     if lora_track_busy():
         return False, "LoRA track active"
-    obtainable = obtainable_mb()
+    obtainable = obtainable_mb() + own_server_rss_mb()
     if obtainable < MIN_OBTAINABLE_MB:
         return False, "obtainable RAM %d MB < %d" % (
             obtainable, MIN_OBTAINABLE_MB)
@@ -407,11 +437,21 @@ def run_task(task, profiles, run_root, condition):
             provider=router, profile=cap_profile)
         # Resume an interrupted job for this task if one exists.
         # budget_exhausted jobs are terminal rows (transport-
-        # invalid ones are rerun fresh by the caller).
+        # invalid ones are rerun fresh by the caller). A job
+        # whose wall-clock budget expired while the measurement
+        # waited for a box window is stale: resuming it would
+        # record an instant budget_exhausted that measures the
+        # queue, not the model. Cancel it and start fresh.
         job_id = None
         for job in store.list_jobs(limit=50):
             if job.get("goal") == goal and job.get("status") in (
                     "running", "interrupted", "paused"):
+                age = time.time() - float(job.get("created_at") or 0)
+                if age > 0.9 * BUDGETS["max_seconds"]:
+                    rt.cancel(job["id"])
+                    print("   stale resume discarded (age %.0fs)" % age,
+                          flush=True)
+                    break
                 job_id = job["id"]
                 break
         if job_id is None:
@@ -504,6 +544,31 @@ def attribution(off_rows, on_rows):
     return saves
 
 
+def start_server(server, port, window_wait):
+    """Start the local server, retrying through box contention.
+
+    A server killed by memory pressure during load (exit -9)
+    is a transport event, not a measurement result: wait for
+    the window and try again instead of dying.
+    """
+    for attempt in range(1, 7):
+        try:
+            server.start()
+            return True
+        except Exception as exc:
+            print("server start attempt %d failed: %s"
+                  % (attempt, exc), flush=True)
+            try:
+                server.stop()
+            except Exception:
+                pass
+            if attempt == 6:
+                return False
+            if not wait_window(window_wait, "server restart"):
+                return False
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
@@ -552,7 +617,8 @@ def main():
     try:
         if not wait_window(args.window_wait, "server start"):
             raise SystemExit("no box window for server start")
-        server.start()
+        if not start_server(server, args.port, args.window_wait):
+            raise SystemExit("server failed to start after retries")
         from hub.engineering import router as _router
         profile_kwargs = {}
         if "role" in _router.ProviderProfile.__init__.__code__.co_varnames:
@@ -595,7 +661,11 @@ def main():
                             server.stop()
                         except Exception:
                             pass
-                        server.start()
+                        if not start_server(
+                                server, args.port, args.window_wait):
+                            raise SystemExit(
+                                "server failed to restart; "
+                                "results checkpointed")
                     print("== %s %s %s" % (condition, task["id"],
                                            task.get("title")),
                           flush=True)
