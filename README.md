@@ -160,11 +160,11 @@ No mining, no voting, no platform in the middle. A node joins from today's block
 
 The chain above is not a diagram. It runs live, in a browser, at **[ceti.darknet.ca/mya03](https://ceti.darknet.ca/mya03)** — CETI / Mya Terminal, the demo-net.
 
-**What the demo shows.** 100 AIML files (464 patterns, 1,695 facts) answer from local memory; a memory graph (2D and 3D) shows how memories connect; and the Node tab shares an AIML file as a signed REGULA_CORE block. The share is real: your browser signs the file with its secp256k1 node identity, and the demo-net relay at **[relay.darknet.ca](https://relay.darknet.ca)** re-hashes the bytes, verifies the signature and the chain link, and appends a real block to its chain. The Ledger tab reads the relay chain back and verifies it. The first block on the live chain is usenet.aiml (block #1, 2026-11-27).
+**What the demo shows.** 100 AIML files (464 patterns, 1,695 facts) answer from local memory; a memory graph (2D and 3D) shows how memories connect; and the Node tab shares an AIML file as a signed REGULA_CORE block. The share is real: your browser signs the file with its secp256k1 node identity, and the demo-net relay re-hashes the bytes, verifies the signature and the chain link, and appends a real block to its chain. The Ledger tab reads the relay chain back and verifies it. The first block appended was usenet.aiml (block #1, 2026-11-27). **Relay status:** the relay's host was lost on 2026-12-16 (relay.darknet.ca currently returns 530); re-hosting the relay and discovery seed is pending, and the demo's signing and local verification work without it.
 
-**The regula_core peer-to-peer idea, as the demo shows it.** Every event is signed (ECDSA on secp256k1, DER, double-SHA-256) and hash-chained to the one before it. The chain starts at block 0 — the shared BLOCK 4 anchor, our Ceti block 4 that is block 0: block 0 in practice, really block 4; blocks 0–3 are hidden and never requested. A peer is on this network iff its block 0 carries the BLOCK 4 anchor hash (`8ec446a0…`), the way Bitcoin nodes check the genesis block hash. No mining, no voting, no platform in the middle: a node joins from today's blocks onward, verifies what it pulls, and follows forward. The relay's chain verifies live at relay.darknet.ca/verify.
+**The regula_core peer-to-peer idea, as the demo shows it.** Every event is signed (ECDSA on secp256k1, DER, double-SHA-256) and hash-chained to the one before it. The chain starts at block 0 — the shared BLOCK 4 anchor, our Ceti block 4 that is block 0: block 0 in practice, really block 4; blocks 0–3 are hidden and never requested. A peer is on this network iff its block 0 carries the BLOCK 4 anchor hash (`8ec446a0…`), the way Bitcoin nodes check the genesis block hash. No mining, no voting, no platform in the middle: a node joins from today's blocks onward, verifies what it pulls, and follows forward. The relay chain verified end-to-end while the relay was hosted (re-hosting pending — see the relay status note above).
 
-**Your node identity — a record of awakening.** A node creates its identity on first run: a 32-byte secret in `data/identity.dat` (0600), from which the compressed public key, the fingerprint and the node id are derived. That creation is recorded — the moment the node wakes up and joins the network. The Linode node that runs the relay:
+**Your node identity — a record of awakening.** A node creates its identity on first run: a 32-byte secret in `data/identity.dat` (0600), from which the compressed public key, the fingerprint and the node id are derived. That creation is recorded — the moment the node wakes up and joins the network. The node that ran the relay (its host was lost 2026-12-16; the identity record below is its history):
 
 | | |
 |---|---|
@@ -173,7 +173,7 @@ The chain above is not a diagram. It runs live, in a browser, at **[ceti.darknet
 | Public key | `038fd281778039cf07a834fc872d80243a1e265a9a3548ec1e559d6d2271d87993` |
 | Identity created | **2026-11-19T20:53:07Z** |
 | Genesis recorded | **2026-11-19T21:04:52Z** |
-| Ledger | 86 events and counting |
+| Ledger | 86 events recorded |
 
 The relay's own identity (`hub7970fa112574`, `HUB-7970-FA11-2574-63A4`) was created **2026-11-28T02:58:00Z** when the relay first started — its own awakening, recorded in its ledger's genesis. In the demo, booting creates your identity the same way, with its timestamp shown, and identity.dat downloads so the node survives the browser.
 
@@ -190,7 +190,7 @@ Finding each other is the hard part of a peer network, so CETI runs a **second B
 
 And it runs over **Tor onion routing**, so no IP is ever exposed:
 
-- The seed node has a `.onion` address, and peers connect to it through Tor. The peer list carries `.onion` addresses only — not in the connection, and not in the list.
+- The seed node is addressed by a `.onion` address, and peers connect to it through Tor. (The hosted seed was lost with its host on 2026-12-16; re-hosting is pending — the client and protocol ship in this repo.) The peer list carries `.onion` addresses only — not in the connection, and not in the list.
 - Onion routing also fixes NAT: a laptop behind a router cannot accept a direct connection, but it **can** be reached through its `.onion` address, so the network is truly peer to peer, not hub-and-spoke around one box.
 - The discovery client is disabled by default (loads stopped) — it only runs when you turn it on. The seed listener is a separate service.
 - The discovery network carries no money. The economics stay on real Bitcoin, testnet for now.
