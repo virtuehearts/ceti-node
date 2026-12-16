@@ -510,13 +510,25 @@ def main():
                 if task["id"] in done:
                     continue
                 while True:
-                    if not wait_window(
-                            args.window_wait,
-                            "%s %s" % (condition, task["id"])):
-                        raise SystemExit("window closed mid-run; "
-                                         "results checkpointed")
+                    ok, why = window_open()
+                    if not ok:
+                        # Yield the box: stop our server while
+                        # the LoRA track (or RAM pressure) owns
+                        # the window; restart when it reopens.
+                        if server_healthy(args.port):
+                            print("window closed (%s); stopping "
+                                  "server to yield" % why, flush=True)
+                            try:
+                                server.stop()
+                            except Exception:
+                                pass
+                        if not wait_window(
+                                args.window_wait,
+                                "%s %s" % (condition, task["id"])):
+                            raise SystemExit("window closed mid-run; "
+                                             "results checkpointed")
                     if not server_healthy(args.port):
-                        print("server unhealthy; restarting",
+                        print("server unhealthy; (re)starting",
                               flush=True)
                         try:
                             server.stop()
