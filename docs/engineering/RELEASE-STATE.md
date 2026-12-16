@@ -1,6 +1,16 @@
 # CETI code beta16 release state
 
-Updated: 2026-12-16 ~21:30Z (release finisher, post-reboot recovery).
+Updated: 2026-12-16 ~23:35Z (release finisher, post-reboot recovery #2).
+
+## Recovery note (2026-12-16 ~23:28Z reboot)
+
+Second reboot of the evening. Effects found and repaired:
+
+- Chain mask wiped again; re-masked (masked/inactive, verified ~23:31Z).
+- The assisted worker relaunched the measurement as iteration 1 (`sys_measure.py --label lora-patched-i1 --server-args --load-mode none`, pid 1995). First ON row recorded: **T01 system_pass=False** (1 scored, 0 passed — interim, not a verdict). Earlier T01 attempts died as transport-invalid (`budget_exhausted`) while a NetBSD cross-build (another track) saturated the 1.5-core box; that build was SIGSTOP-paused and did not resume after this reboot. A stale pre-reboot QEMU guest was killed.
+- Competing runners re-paused after reboot: base-suite chunk (`stages23.sh` pid 1814) and embed finisher assist-A/B (pids 2018/2028). Resume with `kill -CONT` after the measurement.
+- Monitor + assisted-suite queue relaunched as systemd transient units (`sysm-monitor`, `after-sysmeasure`, active ~23:33Z).
+- Screenshots: 28 (code tab) and 29 (provider manager, scripted-shim provider — labelled honestly) captured and visually verified.
 
 ## Recovery note (2026-12-16 ~21:18Z reboot/VM replacement)
 

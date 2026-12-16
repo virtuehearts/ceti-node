@@ -207,6 +207,28 @@ class RepairUnitTests(unittest.TestCase):
         self.assertIsNone(fixed)
         self.assertIn("content", error)
 
+    def test_finish_response_format_shape(self):
+        fmt = assisted.build_finish_response_format()
+        schema = fmt["json_schema"]["schema"]
+        self.assertEqual(fmt["json_schema"]["name"],
+                         "assisted_finish")
+        self.assertEqual(schema["required"], ["finish"])
+        self.assertNotIn("calls", schema["properties"])
+        self.assertFalse(schema["additionalProperties"])
+
+    def test_degenerate_turn_detection(self):
+        # Observed live: grammar turn collapses to braces +
+        # whitespace. That is a format failure, not a claim.
+        self.assertTrue(assisted.is_degenerate_turn(
+            "{\n\n\n \t\t\t\t    \t\t\t\t       }"))
+        self.assertTrue(assisted.is_degenerate_turn("{}"))
+        self.assertTrue(assisted.is_degenerate_turn("   "))
+        self.assertTrue(assisted.is_degenerate_turn(None))
+        self.assertFalse(assisted.is_degenerate_turn(
+            '{"finish": "The checksum is 7319."}'))
+        self.assertFalse(assisted.is_degenerate_turn(
+            "The file contains three lines."))
+
     def test_narrated_intent(self):
         self.assertTrue(assisted.looks_like_narrated_intent(
             "I will now read the file to check its contents."))
@@ -279,6 +301,33 @@ class RouterGrammarTests(unittest.TestCase):
         self.assertFalse(result["grammar_applied"])
         self.assertTrue(result["grammar_fallback"])
         self.assertEqual(result["message"]["content"], "plain")
+
+    def test_finish_only_turn_grammar_and_contract(self):
+        seen = {}
+
+        def transport(profile, payload):
+            seen.update(payload)
+            return {"choices": [{"message": {"content":
+                    '{"finish": "Done: value is 42."}'}}],
+                    "usage": {"prompt_tokens": 5,
+                              "completion_tokens": 7,
+                              "total_tokens": 12}}
+
+        request = self._request()
+        request["assisted_finish_only"] = True
+        request["response_format"] = \
+            assisted.build_finish_response_format()
+        request["max_tokens"] = assisted.FINISH_MAX_TOKENS
+        result = self._router(transport).complete(request)
+        schema = seen["response_format"]["json_schema"]["schema"]
+        self.assertEqual(schema["required"], ["finish"])
+        self.assertEqual(seen["max_tokens"],
+                         assisted.FINISH_MAX_TOKENS)
+        system = seen["messages"][0]["content"]
+        self.assertIn("criteria are already verified", system)
+        self.assertTrue(result["grammar_applied"])
+        self.assertEqual(result["message"]["content"],
+                         "Done: value is 42.")
 
     def test_external_profile_never_gets_grammar(self):
         seen = {}
@@ -367,6 +416,53 @@ class AssistedRuntimeTests(unittest.TestCase):
         evidence = self.store.list_evidence(job_id)
         self.assertTrue(any(e["kind"] == "assisted:tool_evidence"
                             for e in evidence))
+
+    def test_degenerate_finish_turn_reprompts_and_recovers(self):
+        # Live failure shape (patched-LoRA T01): after the finish
+        # directive the grammar turn collapsed to braces +
+        # whitespace, burning claim attempts. The directed turn
+        # must be finish-only constrained, the degenerate output
+        # reprompted as a format failure, and the retry finish.
+        self._write("data.txt", "the magic word is alpha\n")
+        runtime, provider = self._runtime([
+            {"content": "{\n\n\n \t\t\t\t    \t\t\t\t       }"},
+            {"content": "The magic word is alpha."},
+        ])
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        requests = task_requests(provider)
+        self.assertTrue(requests[0].get("assisted_finish_only"))
+        self.assertEqual(
+            requests[0]["response_format"]["json_schema"]["name"],
+            "assisted_finish")
+        self.assertEqual(requests[0]["max_tokens"],
+                         assisted.FINISH_MAX_TOKENS)
+        repairs = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_repair"]
+        self.assertTrue(any(e["data"].get("reason")
+                            == "degenerate_turn" for e in repairs))
+        # The degenerate turn must not consume claim attempts.
+        self.assertNotIn("assisted_claim_check",
+                         self._event_kinds(job_id))
+
+    def test_empty_finish_summary_reprompts(self):
+        self._write("data.txt", "the magic word is alpha\n")
+        runtime, provider = self._runtime([
+            {"content": '{"finish": "   "}'},
+            {"content": '{"finish": "The magic word is alpha."}'},
+        ])
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        repairs = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_repair"]
+        self.assertTrue(any(e["data"].get("reason")
+                            == "degenerate_turn" for e in repairs))
 
     def test_deterministic_arithmetic_zero_model_steps(self):
         runtime, provider = self._runtime([

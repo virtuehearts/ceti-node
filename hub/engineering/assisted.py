@@ -104,6 +104,41 @@ def build_response_format(schemas):
                     "additionalProperties": False}}}
 
 
+def build_finish_response_format():
+    """Finish-only response format for directed-finish turns.
+
+    When verification already confirms the criteria, the only
+    correct turn is a finish summary. Constraining the turn to
+    ``{"finish": "..."}`` removes the calls branch entirely, so
+    the model cannot wander, re-call tools, or stall choosing
+    between branches. Paired with a bounded max_tokens at the
+    Router so a degenerate generation terminates quickly.
+    """
+    return {"type": "json_schema",
+            "json_schema": {
+                "name": "assisted_finish",
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "finish": {"type": "string",
+                                   "minLength": 1}},
+                    "required": ["finish"],
+                    "additionalProperties": False}}}
+
+
+def finish_contract_text():
+    """System-prompt block for a directed-finish turn."""
+    return ("[assisted mode] The acceptance criteria are already "
+            "verified. Respond with exactly one JSON object and "
+            "nothing else:\n"
+            '{"finish": "<one or two sentence summary stating '
+            "the outcome and the key values from the evidence>\"}\n"
+            "Do not call tools.")
+
+
+FINISH_MAX_TOKENS = 320
+
+
 def contract_text(schemas):
     """System-prompt block describing the assisted turn contract."""
     lines = [
@@ -480,6 +515,25 @@ _INTENT_RE = re.compile(
     r"\b(read|write|create|edit|run|search|list|check|open|fix|"
     r"count|fetch|look|apply|count|inspect|delegate|verify)\b",
     re.I | re.S)
+
+
+def is_degenerate_turn(content):
+    """True when a turn carries no usable content.
+
+    Observed live under grammar constraint: the model emits
+    ``{`` + whitespace + ``}`` — valid JSON, no calls, no
+    finish. That is a format failure, not a claim: it must
+    reprompt under the repair budget instead of burning
+    claim-check attempts on an empty summary.
+    """
+    if not isinstance(content, str):
+        return True
+    stripped = content.strip()
+    if not stripped:
+        return True
+    if stripped in ("{}", "[]", "{", "}", "[", "]"):
+        return True
+    return all(ch in '{}[]"\',: \t\r\n' for ch in stripped)
 
 
 def looks_like_narrated_intent(content):
