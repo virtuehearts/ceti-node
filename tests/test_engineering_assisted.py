@@ -170,6 +170,36 @@ class RepairUnitTests(unittest.TestCase):
         self.assertEqual(fixed, {"path": "a.txt"})
         self.assertTrue(any("dropped" in r for r in repairs))
 
+    def test_strip_marker_leaked_into_arg_string(self):
+        # Observed live (patched-LoRA rescore, wrong_args class):
+        # a search pattern carrying a leaked tool-call marker.
+        cleaned, notes = assisted.strip_arg_markers(
+            {"pattern": "def quokka<tool_call>"})
+        self.assertEqual(cleaned, {"pattern": "def quokka"})
+        self.assertTrue(any("pattern" in n for n in notes))
+
+    def test_strip_markers_nested_and_chat(self):
+        cleaned, notes = assisted.strip_arg_markers(
+            {"argv": ["run<|im_end|>", "plain"],
+             "content": "<tool_call>{\"x\": 1}</tool_call>"})
+        self.assertEqual(cleaned["argv"], ["run", "plain"])
+        self.assertEqual(cleaned["content"], '{"x": 1}')
+        self.assertEqual(len(notes), 2)
+
+    def test_strip_markers_preserves_legitimate_brackets(self):
+        args = {"content": "<div class=\"x\">a < b</div>",
+                "pattern": "List<int>"}
+        cleaned, notes = assisted.strip_arg_markers(args)
+        self.assertEqual(cleaned, args)
+        self.assertEqual(notes, [])
+
+    def test_repair_strips_marker_before_validation(self):
+        spec = tools.get_spec("search_code")
+        fixed, repairs = assisted.repair_args(
+            spec, {"pattern": "TODO</tool_call>"}, {})
+        self.assertEqual(fixed, {"pattern": "TODO"})
+        self.assertTrue(any("marker" in r for r in repairs))
+
     def test_repair_never_invents_judgment(self):
         spec = tools.get_spec("write_file")
         fixed, error = assisted.repair_args(
@@ -431,6 +461,32 @@ class AssistedRuntimeTests(unittest.TestCase):
                    if e["kind"] == "assisted_repair"]
         self.assertTrue(any(e["data"].get("kind") == "arg_repair"
                             for e in repairs))
+
+    def test_marker_in_arg_stripped_before_execution(self):
+        # Schema-valid but corrupted: the pattern carries a leaked
+        # harness marker. Unstripped, the search finds nothing and
+        # the claim cannot ground; stripped, it verifies.
+        self._write("code.py", "def quokka():\n    return 1\n")
+        runtime, provider = self._runtime([
+            tool_call("search_code",
+                      {"pattern": "def quokka<tool_call>"}),
+            {"content": "Found def quokka in code.py."},
+        ])
+        job_id = self._job(
+            runtime, "Report the workspace contents",
+            [{"type": "text_contains", "text": "quokka"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        repairs = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_repair"]
+        self.assertTrue(any(e["data"].get("kind") == "marker_strip"
+                            for e in repairs))
+        journal = self.store.journal_list(job_id)
+        searched = [r for r in journal
+                    if r.get("tool") == "search_code"]
+        self.assertTrue(searched)
+        self.assertNotIn("<tool_call>",
+                         searched[0].get("args_json") or "")
 
     def test_repair_unrepairable_reprompts_with_exact_error(self):
         self._write("a.txt", "one\n")

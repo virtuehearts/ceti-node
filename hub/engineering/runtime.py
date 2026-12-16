@@ -1530,6 +1530,23 @@ class Runtime:
                     "arguments matching this schema: %s"
                     % (name, name, json.dumps(spec.schema())),
                     "args_not_object")
+            # Marker stripping runs even on schema-valid args: a
+            # leaked harness marker inside a string is valid JSON
+            # and valid schema, but it is format corruption, not
+            # content (grammar fixes structure, not string bodies).
+            args, marker_notes = _assisted.strip_arg_markers(args)
+            if marker_notes:
+                self.store.add_event(
+                    job_id, "assisted_repair",
+                    "%s: %s" % (name, "; ".join(marker_notes)),
+                    task_id=task["id"],
+                    data={"kind": "marker_strip", "tool": name,
+                          "repairs": marker_notes})
+                call = {"id": call.get("id")
+                        or ("assist-" + uuid.uuid4().hex[:12]),
+                        "type": "function",
+                        "function": {"name": name,
+                                     "arguments": json.dumps(args)}}
             error = _assisted.validate_call(spec, args)
             if error is None:
                 repaired_calls.append(call)

@@ -93,6 +93,18 @@ def port_listening(port):
 
 _LORA_ORPHAN_CHECKS = {"count": 0}
 
+# This runner's own server port (set in main). The LoRA-busy scan
+# must never count our own server as LoRA-track activity: when the
+# measured model is the patched base + LoRA, our server's cmdline
+# legitimately contains the LoRA paths, and counting it would make
+# the gate stop/start our own server around every task.
+OWN_PORT = {"port": 0}
+
+
+def _is_own_server_line(line):
+    port = OWN_PORT["port"]
+    return bool(port) and ("--port %d" % port) in line
+
 
 def lora_track_busy():
     """LoRA rescore/scoring active (ports move; scan cmdlines).
@@ -109,6 +121,8 @@ def lora_track_busy():
         out = subprocess.run(["pgrep", "-af", "llama-server"],
                              capture_output=True, text=True, timeout=10)
         for line in (out.stdout or "").splitlines():
+            if _is_own_server_line(line):
+                continue
             if "tool-lora-3b" in line or "base-patched" in line:
                 server = True
         out = subprocess.run(["pgrep", "-af", "python"],
@@ -143,7 +157,9 @@ def own_server_rss_mb():
         out = subprocess.run(["pgrep", "-af", "llama-server"],
                              capture_output=True, text=True, timeout=10)
         for line in (out.stdout or "").splitlines():
-            if "tool-lora-3b" in line or "base-patched" in line \
+            if _is_own_server_line(line):
+                pass  # our server: its RSS counts as obtainable
+            elif "tool-lora-3b" in line or "base-patched" in line \
                     or "embedding" in line:
                 continue
             pid = line.split(None, 1)[0]
@@ -600,6 +616,7 @@ def main():
     ap.add_argument("--root", default="")
     ap.add_argument("--window-wait", type=int, default=7200)
     args = ap.parse_args()
+    OWN_PORT["port"] = args.port
 
     conditions = [c.strip() for c in args.conditions.split(",")
                   if c.strip()]

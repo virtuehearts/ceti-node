@@ -14,10 +14,11 @@ side and never conflated):
   grammar support fall back to native tool calls plus the repair
   layer.
 * **Repair layer** — lenient extraction of calls from imperfect
-  content, schema validation, argument repair (name mapping,
-  type coercion, unambiguous fills), and error-specific
-  re-prompts. Every repair is journaled as an event; repairs are
-  harness actions, never hidden.
+  content, schema validation, argument repair (harness-marker
+  stripping inside argument strings, name mapping, type coercion,
+  unambiguous fills), and error-specific re-prompts. Every repair
+  is journaled as an event; repairs are harness actions, never
+  hidden.
 * **Criteria-met early exit + progress guard** — after each tool
   group, deterministically check whether the acceptance criteria
   are already satisfiable; finish (or direct the model to finish)
@@ -337,6 +338,63 @@ def _coerce(value, prop):
     return value, True
 
 
+# Harness/template markers that must never reach a tool inside an
+# argument string. A model trained on a marker format can leak the
+# marker into string content even under grammar constraint (the
+# grammar fixes structure, not string contents) — observed live as
+# a search pattern ending in a leaked tool-call marker. Stripping
+# exact harness markers is format repair, not judgment: legitimate
+# angle-bracket content (HTML, generics, comparisons) is untouched.
+_MARKER_RE = re.compile(
+    r"<\s*/?\s*(?:tool_call|tool_response|function_call)\s*>",
+    re.I)
+_CHAT_MARKERS = ("<|im_start|>", "<|im_end|>", "<|endoftext|>",
+                 "<start_of_turn>", "<end_of_turn>")
+
+
+def _strip_markers_text(text):
+    cleaned = _MARKER_RE.sub("", text)
+    for marker in _CHAT_MARKERS:
+        cleaned = cleaned.replace(marker, "")
+    if cleaned == text:
+        return text, False
+    # A marker leak corrupts the string's edges; internal
+    # whitespace is content and stays.
+    return cleaned.strip(), True
+
+
+def strip_arg_markers(args, _path=""):
+    """Strip harness markers from argument strings, recursively.
+
+    Returns (cleaned_args, notes). Notes name the argument path
+    each marker was stripped from, for the repair journal.
+    """
+    notes = []
+    if isinstance(args, dict):
+        out = {}
+        for key, value in args.items():
+            cleaned, sub = strip_arg_markers(
+                value, "%s.%s" % (_path, key) if _path else str(key))
+            out[key] = cleaned
+            notes.extend(sub)
+        return out, notes
+    if isinstance(args, list):
+        out = []
+        for idx, value in enumerate(args):
+            cleaned, sub = strip_arg_markers(
+                value, "%s[%d]" % (_path, idx))
+            out.append(cleaned)
+            notes.extend(sub)
+        return out, notes
+    if isinstance(args, str):
+        cleaned, hit = _strip_markers_text(args)
+        if hit:
+            notes.append("stripped harness marker from %s"
+                         % (_path or "argument"))
+        return cleaned, notes
+    return args, notes
+
+
 def _map_key(spec, key):
     """Map an unknown argument name to a schema field, or None."""
     if key in spec.properties:
@@ -367,7 +425,8 @@ def repair_args(spec, args, context=None):
     context = context or {}
     if not isinstance(args, dict):
         return None, "arguments must be a JSON object"
-    repairs = []
+    args, marker_notes = strip_arg_markers(args)
+    repairs = list(marker_notes)
     out = {}
     for key, value in args.items():
         mapped = _map_key(spec, str(key))
