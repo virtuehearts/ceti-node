@@ -91,9 +91,24 @@ def port_listening(port):
         return False
 
 
-def window_open():
+def lora_track_busy():
+    """LoRA rescore/scoring active (ports move; scan cmdlines)."""
     if any(port_listening(p) for p in LORA_PORTS):
-        return False, "LoRA track ports busy"
+        return True
+    try:
+        out = subprocess.run(["pgrep", "-af", "llama-server"],
+                             capture_output=True, text=True, timeout=10)
+        for line in (out.stdout or "").splitlines():
+            if "tool-lora-3b" in line or "base-patched" in line:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def window_open():
+    if lora_track_busy():
+        return False, "LoRA track active"
     obtainable = obtainable_mb()
     if obtainable < MIN_OBTAINABLE_MB:
         return False, "obtainable RAM %d MB < %d" % (
