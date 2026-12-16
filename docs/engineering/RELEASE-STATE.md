@@ -10,7 +10,8 @@ Second reboot of the evening. Effects found and repaired:
 - The assisted worker relaunched the measurement as iteration 1 (`sys_measure.py --label lora-patched-i1 --server-args --load-mode none`, pid 1995). First ON row recorded: **T01 system_pass=False** (1 scored, 0 passed — interim, not a verdict). Earlier T01 attempts died as transport-invalid (`budget_exhausted`) while a NetBSD cross-build (another track) saturated the 1.5-core box; that build was SIGSTOP-paused and did not resume after this reboot. A stale pre-reboot QEMU guest was killed.
 - Competing runners re-paused after reboot: base-suite chunk (`stages23.sh` pid 1814) and embed finisher assist-A/B (pids 2018/2028). Resume with `kill -CONT` after the measurement.
 - Monitor + assisted-suite queue relaunched as systemd transient units (`sysm-monitor`, `after-sysmeasure`, active ~23:33Z).
-- Screenshots: 28 (code tab) and 29 (provider manager, scripted-shim provider — labelled honestly) captured and visually verified.
+- Screenshots: 28 (code tab), 29 (provider manager, scripted-shim provider — labelled honestly), 32 (jobs queue states), 34 (file browser with rendered markdown + diff) captured and visually verified. Shot 35 (QEMU) in progress.
+- **Chain pause hardened (2026-12-16 ~23:34Z):** the watchdog self-heal reinstalled + restarted `lora-patched-chain` past the mask (jobchat leg on :11467 starved sys_measure's window). The chain tree was stopped and `watchdog.sh` now respects a `PATCHED_PAUSE` flag (`~/workspace/tool-lora-3b/eval/results/PATCHED_PAUSE`, backup `watchdog.sh.bak-20261216-releasepause`). Remove the flag to resume jobchat after the measurement/release.
 
 ## Recovery note (2026-12-16 ~21:18Z reboot/VM replacement)
 
