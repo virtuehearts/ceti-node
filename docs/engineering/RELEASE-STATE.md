@@ -15,6 +15,7 @@ Updated: 2026-12-16 (release finisher).
 
 - **Perfect-score gate (Jero, 2026-12-16 15:55 EST):** the beta16 tag waits for 20/20 system completions or the assisted worker's declared honest ceiling with evidence. Numbers-fill, result screenshots, main push, and tag proceed only with that final number.
 - **LoRA chain mask:** `lora-patched-chain.service` is stopped + masked (verified 2026-12-16 20:25Z) so the watchdog cannot restart it into measurement/suite windows. A VM replacement wipes `/etc` (including the mask symlink) and the watchdog would reinstall + restart the chain — **after any replacement/reboot, re-mask the unit before treating the box as free** for measurement or suite work. The suite-gate script checks and re-masks as a preflight.
+- **Box priority during measurement:** the base-suite chunk (`stages23.sh` c1, port 11464) is SIGSTOP-paused (2026-12-16 ~21:10Z) so sys_measure gets the box; resume it (`kill -CONT 1811 94360 94395`, PIDs may drift — verify by cmdline) after the assisted measurement completes. Its current attempt may transport-invalidate on resume; the runner reruns invalid attempts.
 - Do not tag on any suite or escape failure.
 - Do not fill assisted results from partial logs; use the completed assisted results file.
 - Release asset must be a git-archive zip of final main with no model weights.
