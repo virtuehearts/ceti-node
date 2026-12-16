@@ -1650,6 +1650,110 @@ could equally replace the QEMU binary); verify still pays
 one full chain pass plus per-receipt store writes, which is
 the honest cost of checking every signature.
 
+### 11. Assisted mode: Python around the local model (2026-12-15)
+
+Jero's direction: "Can we build it in a way so all pass even
+if we wire in some python scripts to assist the local model?"
+The bare-model numbers stand as the honest skill metric
+(base 1/20, LoRA run 2 2/20 on held-out test20; wrapper root
+cause: untrained `<tool_call>` marker embeddings). Assisted
+mode targets the other number: **system-level verified
+completion** — the console runtime wrapping the model so
+format errors cannot sink a task. The two numbers are
+reported side by side and never conflated. No mechanism is
+keyed to any test task; all are general.
+
+**Design rule:** Python handles format, routing, validation,
+bookkeeping; the model handles judgment (what edit to make,
+what code to write, which file to pick). Flag-controlled
+(`assisted_mode` job config / `CETI_ASSISTED_MODE` env),
+default OFF until measured; flag-off behavior is unchanged
+(pinned by test).
+
+**Mechanisms** (`hub/engineering/assisted.py`, wiring in
+`runtime.py`/`router.py`):
+
+1. **Grammar-constrained turns.** Local llama.cpp profiles
+   get a JSON-schema `response_format` envelope —
+   `{"calls":[{tool,arguments}×1–4]}` XOR `{"finish":...}` —
+   built from the presented tool schemas (per-tool variants,
+   `additionalProperties: false`). Malformed tool syntax is
+   impossible; only choice errors remain. A provider 400/422
+   retries once unconstrained (`grammar_fallback` journaled);
+   external profiles keep native tool calls. Verified live
+   against `llama-serve-safe` (Qwen2.5-Coder-3B): envelope
+   compliance at 3-tool and 30-tool schemas; decode cost
+   ≈ plain decode under equal contention (prompt eval
+   dominates: ~6 tok/s on this 1.5-CPU box). The probe model
+   twice chose `finish` with a hallucinated value — a choice
+   error grammar cannot fix, which is what mechanisms 3–4
+   and the claim check exist for.
+2. **Repair layer.** Envelope parse → lenient extraction
+   (balanced-JSON scan; marker-less/fenced/function shapes;
+   unambiguous arg-shape inference) → schema validation →
+   arg repair (name mapping, type coercion, fills only when
+   unambiguous from task context; judgment fields never
+   invented) → error-specific re-prompt (exact validation
+   error + schema), max 2 repairs per step, then standard
+   failure accounting. Narrated intent ("I will now read…")
+   re-prompts for the call itself. Every repair, extraction,
+   and re-prompt is journaled (`assisted_repair`).
+3. **Criteria-met early exit + claim check.** After each
+   tool group: cheap criteria state → authoritative
+   `verify_criteria`. Verified non-text criteria
+   force-finish; text criteria get a bounded finish
+   directive (the answer is never composed from criterion
+   needles). The claim check requires stated values to be
+   grounded in finished tool results (numeric-aware) and
+   writes `assisted:tool_evidence` rows; ungrounded or
+   unstated values get specific feedback, not a generic
+   failure. This kills the wander-after-correct-first-call
+   failure class.
+4. **Progress guard.** Workspace content signature +
+   result-hash novelty; two sterile groups → stagnation
+   directive + reasoner escalation; four → pause.
+5. **Deterministic first-step router.** Conservative
+   mechanical classification (arithmetic, named-file read +
+   CSV aggregate, search-then-read, git inspection, run
+   tests, diagnostics, list skills/files, count lines,
+   supplied diff, URL fetch, capability detection, run
+   named script) executed through the tool group, labelled
+   `assisted-deterministic` in events/receipts (0 model
+   tokens). Read-miss recovery lists the parent directory
+   once; choosing the right file stays with the model.
+   Also fixed: `delegate()` now propagates the assist flags
+   and repoints the child at the parent workspace (child
+   jobs previously ran in empty workspaces).
+
+**Tests:** 33 new (`tests/test_engineering_assisted.py`):
+grammar schema/envelope, Router grammar + 400 fallback +
+external exclusion, every repair class, early exit without
+wandering calls, finish directive + claim grounding, router
+mechanical-vs-judgment, progress guard, delegate workspace
+sharing, flag-off identity. **Full suite: 838 tests OK
+(skipped=1)** (803 baseline + 33 assisted + 2 concurrent).
+
+**Measurement:** `benchmarks/tool-usage/run_assisted_test20.py`
+— system pass = job `verified_complete` AND the test20
+scorer's final+answer checks; criteria mapping is the
+operator expressing each task's own checks; per-mechanism
+attribution from `assisted_*` events ("saved by X" =
+passed ON, failed OFF, X fired). LoRA-track box priority:
+cmdline-scanned gate + obtainable-RAM gate, server yields
+while the window is closed, per-task checkpoint/resume,
+transport-invalid attempts rerun (never counted as
+failures).
+
+| Metric | Bare model (skill) | System, assist OFF | System, assist ON |
+|---|---|---|---|
+| test20 verified completion | base 1/20 · LoRA 2/20 | _pending_ | _pending_ |
+
+_Measurement in flight (base 3B first; patched base+LoRA
+after the rescore verdict). This section will be updated
+with per-task outcomes, per-mechanism saves, tokens/time,
+and the honest list of remaining failures (choice vs
+judgment errors)._
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the
