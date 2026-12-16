@@ -92,7 +92,12 @@ def port_listening(port):
 
 
 def lora_track_busy():
-    """LoRA rescore/scoring active (ports move; scan cmdlines)."""
+    """LoRA rescore/scoring active (ports move; scan cmdlines).
+
+    Strict priority: the chain driver counts as busy even
+    between server legs, so this measurement never blocks the
+    rescore's next leg from claiming the box.
+    """
     if any(port_listening(p) for p in LORA_PORTS):
         return True
     try:
@@ -101,6 +106,11 @@ def lora_track_busy():
         for line in (out.stdout or "").splitlines():
             if "tool-lora-3b" in line or "base-patched" in line:
                 return True
+        out = subprocess.run(
+            ["pgrep", "-af", "patched_chain|rescore|probe_wrapper"],
+            capture_output=True, text=True, timeout=10)
+        if (out.stdout or "").strip():
+            return True
     except Exception:
         pass
     return False
