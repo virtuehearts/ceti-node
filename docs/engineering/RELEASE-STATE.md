@@ -13,6 +13,7 @@ Updated: 2026-12-16 (release finisher).
 
 ## Gates
 
+- **LoRA chain mask:** `lora-patched-chain.service` is stopped + masked (verified 2026-12-16 20:25Z) so the watchdog cannot restart it into measurement/suite windows. A VM replacement wipes `/etc` (including the mask symlink) and the watchdog would reinstall + restart the chain — **after any replacement/reboot, re-mask the unit before treating the box as free** for measurement or suite work. The suite-gate script checks and re-masks as a preflight.
 - Do not tag on any suite or escape failure.
 - Do not fill assisted results from partial logs; use the completed assisted results file.
 - Release asset must be a git-archive zip of final main with no model weights.

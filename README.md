@@ -296,9 +296,13 @@ score measures the model's raw tool-calling skill; the system score
 measures verified task completions through the CETI runtime.
 
 - **Bare model:** the tool-calling LoRA on Qwen2.5-Coder-3B scores
-  **9/20** on the held-out 20-task tool test after a two-row output
-  patch that fixed untrained tool-call markers (up from 2/20
-  unpatched; parse failures 0/20). Base model: 1/20.
+  **9 passed / 20 scored** on the held-out 20-task tool test after a
+  two-row output patch that fixed untrained tool-call markers (up
+  from 2/20 unpatched; tool-only 13/20 at full marks, mean 0.684;
+  0 malformed calls; parse failures 0/20). Base model: 1/20.
+  Patched-base control: **0 passed of 18 validly scored** (20
+  attempted; T15 + T19 invalid runner-error rows) — the patch alone
+  creates no skill; the LoRA's tool-calling skill is real.
 - **System:** assisted mode — grammar-constrained tool calls, a
   repair layer, criteria-met early exit, a progress guard, a
   deterministic first-step router, and embedding retrieval assist —

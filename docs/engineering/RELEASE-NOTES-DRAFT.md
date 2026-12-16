@@ -26,7 +26,8 @@ verified task completions through the CETI runtime.
 
 | Metric | Result | Evidence |
 |---|---|---|
-| Bare patched base+LoRA, held-out test20 | **9/20** full pass (tool-only mean 0.684; parse fails 0/20) | `eval/results/lora-r1-test20-rescore/summary.md` (tool-lora-3b) |
+| Bare patched base+LoRA, held-out test20 | **9/20** full pass (9 passed / 20 scored / 20 attempted; tool-only 13/20 at 1.0, mean 0.684; 0 malformed; parse fails 0/20) | `eval/results/lora-r1-test20-rescore/summary.md` (tool-lora-3b) |
+| Patched-base control, test20 | 0 passed / 18 validly scored / 20 attempted (T15 + T19 invalid runner-error rows, model-caused, reproduced on clean re-runs) | `eval/results/LORA_TEST20_RESCORE.json` (tool-lora-3b) |
 | Bare base 3B, test20 | 1/20 | baseline report |
 | System verified completions, assist OFF | [[PENDING: assisted measurement]] | [[results file]] |
 | System verified completions, assist ON | [[PENDING: assisted measurement]] | [[results file]] |

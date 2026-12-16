@@ -1756,7 +1756,8 @@ failures).
 | Metric | Bare model (skill) | System, assist OFF | System, assist ON |
 |---|---|---|---|
 | test20, base 3B | 1/20 | _pending_ | _pending_ |
-| test20, patched base+LoRA | **9/20** (rescore 2026-12-16; parse fails 0/20) | _pending_ | _pending_ |
+| test20, patched base (control) | 0 passed / 18 validly scored / 20 attempted (T15+T19 invalid runner_error rows) | — | — |
+| test20, patched base+LoRA | **9/20** (9 passed / 20 scored; tool-only 13/20 at 1.0, mean 0.684; 0 malformed; parse fails 0/20) | _pending_ | _pending_ |
 
 **Rescore failure classes → mechanisms.** The patched-LoRA
 bare rescore (9/20, up from 2/20 unpatched) eliminated the
