@@ -1,6 +1,15 @@
 # CETI code beta16 release state
 
-Updated: 2026-12-16 (release finisher).
+Updated: 2026-12-16 ~21:30Z (release finisher, post-reboot recovery).
+
+## Recovery note (2026-12-16 ~21:18Z reboot/VM replacement)
+
+The box rebooted during sys_measure's first ON task. Effects found and repaired:
+
+- `lora-patched-chain.service` mask was wiped with `/etc`; the watchdog reinstalled the unit and it came up enabled+active. Re-masked (unit file removed, `systemctl mask` → masked/inactive, verified ~21:25Z).
+- `sys_measure.py` restarted under systemd (pid 1781) and re-entered its window gate; the T01 run store from before the reboot is intact.
+- The base-suite chunk (`stages23.sh`, pid 1868) and the embed finisher's assist-A/B runner + server (pids 1698/1701, port 11465) lost their SIGSTOP pauses in the reboot; both re-paused so sys_measure gets the box. Resume both with `kill -CONT` (verify PIDs by cmdline) after the assisted measurement completes.
+- `/tmp` release scripts were wiped; recreated under `~/workspace/release-tools/` (`after_sysmeasure.sh`, `sysm_monitor.sh`) and relaunched as systemd transient units `after-sysmeasure` + `sysm-monitor` (active ~21:26Z). The assisted-suite cross-check remains queued behind the sys_measure summary.
 
 ## Stage status
 
