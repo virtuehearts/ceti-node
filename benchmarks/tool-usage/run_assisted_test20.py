@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""System-level test20 measurement: assisted mode OFF vs ON.
+
+The bare-model test20 score (tool-lora-3b harness) measures the
+model alone. This runner measures the *system*: the same
+held-out tasks driven through the CETI code console runtime,
+where Python assistance (grammar-constrained turns, repair
+layer, criteria-met early exit, progress guard, deterministic
+first-step router) wraps the local model. The two numbers are
+reported side by side and never conflated.
+
+A system pass requires ALL of:
+  - the runtime job ends verified_complete (independent
+    criteria verification inside the console), and
+  - the test20 scorer's final checks pass on the workspace, and
+  - the scorer's answer checks pass on the job report.
+
+Criteria mapping is the operator expressing success (the same
+checks the external scorer applies, translated into console
+criteria); the external scorer stays authoritative. No
+mechanism is keyed to any task's content.
+
+Conditions: off (assisted_mode=False) vs on (True); embedding
+assist off in both unless --embedding adds a third condition.
+Box discipline: LoRA-track ports 11462-64 must be down and
+obtainable RAM (MemAvailable + Balloon) >= 2.6 GB before each
+task; results checkpoint per task and resume.
+
+Usage:
+  python3 run_assisted_test20.py --model <gguf> --label base3b
+      [--lora <gguf>] [--conditions off,on] [--tasks T01,T02]
+      [--port 11470] [--window-wait 3600]
+
+Tool-usage suite cross-check (assisted): run run_tool_usage.py
+with CETI_ASSISTED_MODE=1 in the environment (create_job's env
+default), same model/label discipline.
+"""
+import argparse
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+RESULTS = os.path.join(HERE, "results")
+TEST20 = os.path.expanduser("~/workspace/tool-lora-3b/test20")
+sys.path.insert(0, REPO)
+sys.path.insert(0, HERE)
+sys.path.insert(0, TEST20)
+
+import run_tool_usage as suite  # noqa: E402
+import scorer as test20_scorer  # noqa: E402
+
+BUDGETS = dict(suite.BUDGETS)
+LORA_PORTS = (11462, 11463, 11464)
+MIN_OBTAINABLE_MB = 2600
+MECHANISM_KINDS = ("assisted_grammar", "assisted_repair",
+                   "assisted_early_exit", "assisted_progress_guard",
+                   "assisted_deterministic_step", "assisted_recovery",
+                   "assisted_claim_check")
+
+
+def obtainable_mb():
+    info = {}
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].endswith(":"):
+                    try:
+                        info[parts[0][:-1]] = int(parts[1]) // 1024
+                    except ValueError:
+                        pass
+    except OSError:
+        return 0
+    return info.get("MemAvailable", 0) + info.get("Balloon", 0)
+
+
+def port_listening(port):
+    try:
+        out = subprocess.run(["fuser", "%d/tcp" % port],
+                             capture_output=True, text=True, timeout=10)
+        return bool((out.stdout or "").split())
+    except Exception:
+        return False
+
+
+def window_open():
+    if any(port_listening(p) for p in LORA_PORTS):
+        return False, "LoRA track ports busy"
+    obtainable = obtainable_mb()
+    if obtainable < MIN_OBTAINABLE_MB:
+        return False, "obtainable RAM %d MB < %d" % (
+            obtainable, MIN_OBTAINABLE_MB)
+    return True, "obtainable %d MB" % obtainable
+
+
+def wait_window(deadline_s, label):
+    deadline = time.time() + deadline_s
+    while True:
+        ok, why = window_open()
+        if ok:
+            print("window open (%s): %s" % (label, why), flush=True)
+            return True
+        if time.time() > deadline:
+            print("window wait expired (%s): %s" % (label, why),
+                  flush=True)
+            return False
+        print("waiting for window (%s): %s" % (label, why), flush=True)
+        time.sleep(60)
+
+
+def load_tasks():
+    tasks = []
+    with open(os.path.join(TEST20, "tasks.jsonl"),
+              encoding="utf-8") as fh:
+        for line in fh:
+            if line.strip():
+                tasks.append(json.loads(line))
+    return tasks
+
+
+def _regex_needle(pattern):
+    """Longest literal alternative of a regex, as a needle."""
+    cleaned = re.sub(r"\(\?[a-zA-Z]+\)", "", pattern or "")
+    alternatives = cleaned.split("|")
+    best = ""
+    for alt in alternatives:
+        literal = re.sub(r"[^A-Za-z0-9 ]+", " ", alt).strip()
+        for word in literal.split():
+            if len(word) > len(best):
+                best = word
+    return best
+
+
+def criteria_for(task):
+    """Console criteria expressing the task's own checks."""
+    criteria = []
+    notes = []
+    goal = task.get("goal") or ""
+    for check in task.get("final_checks") or []:
+        ctype = check.get("type")
+        if ctype == "file_exists":
+            criteria.append({"type": "file_exists",
+                             "path": check["path"]})
+        elif ctype == "file_contains":
+            criteria.append({"type": "file_contains",
+                             "path": check["path"],
+                             "text": check["text"]})
+        elif ctype == "file_contains_any":
+            match = re.search(r"artifact named (\S+)", goal)
+            if match:
+                criteria.append({
+                    "type": "file_contains",
+                    "path": "artifacts/%s" % match.group(1).rstrip(".,"),
+                    "text": check["text"]})
+            else:
+                notes.append("file_contains_any external-only")
+        elif ctype == "tests_pass":
+            criteria.append({"type": "command_exit_zero",
+                             "argv": [sys.executable, "-m", "unittest",
+                                      "discover", "-s", "tests"]})
+        elif ctype == "git_clean":
+            criteria.append({"type": "command_exit_zero",
+                             "argv": ["sh", "-c",
+                                      'test -z "$(git status '
+                                      '--porcelain)"']})
+        elif ctype == "git_head_contains":
+            criteria.append({"type": "command_exit_zero",
+                             "argv": ["sh", "-c",
+                                      "git log -1 --format=%%s | "
+                                      "grep -qi %s" % check["text"]]})
+    for check in task.get("answer_checks") or []:
+        ctype = check.get("type")
+        if ctype == "contains":
+            criteria.append({"type": "text_contains",
+                             "text": check["text"]})
+        elif ctype == "number":
+            value = check.get("value")
+            text = ("%g" % value) if isinstance(value, float) \
+                else str(value)
+            criteria.append({"type": "text_contains", "text": text})
+        elif ctype == "regex":
+            needle = _regex_needle(check.get("pattern") or "")
+            if needle:
+                criteria.append({"type": "text_contains",
+                                 "text": needle})
+            notes.append("regex external-authoritative")
+        elif ctype == "not_contains":
+            notes.append("not_contains external-only")
+    return criteria, notes
+
+
+class FixtureHTTP:
+    def __init__(self, routes):
+        self.routes = routes or {}
+        self.server = None
+
+    def start(self):
+        routes = self.routes
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = routes.get(self.path)
+                if body is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                data = body.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever,
+                         daemon=True).start()
+        return "http://127.0.0.1:%d" % self.server.server_address[1]
+
+    def stop(self):
+        if self.server:
+            self.server.shutdown()
+            self.server = None
+
+
+def setup_project(task, project):
+    """Copy fixture + apply setup ops. Returns (goal, http, notes)."""
+    fixture_dir = os.path.join(TEST20, (task.get("fixture") or {})
+                               .get("dir") or "")
+    if os.path.isdir(fixture_dir):
+        shutil.copytree(fixture_dir, project)
+    else:
+        os.makedirs(project, exist_ok=True)
+    goal = task.get("goal") or ""
+    http = None
+    notes = []
+    for op in (task.get("fixture") or {}).get("setup") or []:
+        kind = op.get("op")
+        if kind == "git_init_commit":
+            env = dict(os.environ)
+            subprocess.run(["git", "init", "-q"], cwd=project,
+                           check=True, env=env)
+            subprocess.run(["git", "config", "user.email",
+                            "bench@ceti.local"], cwd=project, check=True)
+            subprocess.run(["git", "config", "user.name", "ceti-bench"],
+                           cwd=project, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+            subprocess.run(["git", "commit", "-q", "-m",
+                            op.get("message") or "initial"],
+                           cwd=project, check=True)
+        elif kind == "append_file":
+            with open(os.path.join(project, op["path"]), "a",
+                      encoding="utf-8") as fh:
+                fh.write(op.get("text") or "")
+        elif kind == "http_server":
+            http = FixtureHTTP(op.get("routes") or {})
+            base = http.start()
+            goal = goal.replace("{{FIXTURE_URL}}", base)
+            if "{{FIXTURE_URL}}" in (task.get("goal") or ""):
+                pass
+            else:
+                goal = goal + " (status URL: %s/status)" % base
+        elif kind in ("verify_callback", "delegate_child"):
+            notes.append("%s: runtime wires the real mechanism" % kind)
+        else:
+            notes.append("unknown setup op %r ignored" % kind)
+    return goal, http, notes
+
+
+def mechanism_counts(events):
+    counts = {kind: 0 for kind in MECHANISM_KINDS}
+    repairs = {}
+    for event in events:
+        kind = event.get("kind")
+        if kind in counts:
+            counts[kind] += 1
+        if kind == "assisted_repair":
+            sub = (event.get("data") or {}).get("kind") or "?"
+            repairs[sub] = repairs.get(sub, 0) + 1
+    counts["repair_kinds"] = repairs
+    return counts
+
+
+def run_task(task, profiles, run_root, condition):
+    from hub.engineering import policy as _policy
+    from hub.engineering import router as _router
+    from hub.engineering import runtime as _runtime
+    from hub.engineering import store as _store
+
+    assisted_on = condition.startswith("on")
+    embedding_on = condition == "on+emb"
+    task_root = os.path.join(run_root, condition, task["id"])
+    project = os.path.join(task_root, "project")
+    os.makedirs(task_root, exist_ok=True)
+    goal, http, setup_notes = setup_project(task, project)
+    criteria, criteria_notes = criteria_for(task)
+    store = _store.Store(task_root)
+    try:
+        router = _router.Router(profiles=profiles, store=store)
+        cap_profile = _policy.CapabilityProfile(allow_escalation=False)
+        rt = _runtime.Runtime(
+            store, data_dir=os.path.join(task_root, "regula"),
+            provider=router, profile=cap_profile)
+        # Resume an interrupted job for this task if one exists.
+        job_id = None
+        for job in store.list_jobs(limit=50):
+            if job.get("goal") == goal and job.get("status") in (
+                    "running", "interrupted", "paused",
+                    "budget_exhausted"):
+                job_id = job["id"]
+                break
+        if job_id is None:
+            job_id = rt.create_job(
+                goal, project_path=project, criteria=criteria,
+                budgets=dict(BUDGETS), disclosure_policy="local_only",
+                profile=cap_profile, plan_with_provider=False,
+                assisted_mode=assisted_on,
+                embedding_assist=embedding_on)
+        started = time.time()
+        error = None
+        try:
+            job = rt.run_job(job_id)
+        except Exception as exc:
+            error = "%s: %s" % (type(exc).__name__, exc)
+            job = store.get_job(job_id) or {}
+        wall = time.time() - started
+        workspace = job.get("workspace") or ""
+        answer = job.get("report") or ""
+        final_results = [
+            {"check": check,
+             "pass": bool(test20_scorer._final_check(check, workspace))}
+            for check in task.get("final_checks") or []]
+        answer_results = [
+            {"check": check,
+             "pass": bool(test20_scorer._answer_check(check, answer))}
+            for check in task.get("answer_checks") or []]
+        external_pass = all(r["pass"] for r in final_results) and \
+            all(r["pass"] for r in answer_results)
+        system_pass = bool(external_pass
+                           and job.get("status") == "verified_complete")
+        events = store.list_events(job_id, limit=4000)
+        journal = store.journal_list(job_id)
+        usage = store.usage_totals(job_id)
+        return {
+            "id": task["id"], "title": task.get("title"),
+            "condition": condition,
+            "system_pass": system_pass,
+            "external_pass": bool(external_pass),
+            "job_status": job.get("status"),
+            "exhausted_dimension": job.get("exhausted_dimension") or None,
+            "error": error,
+            "final_results": final_results,
+            "answer_results": answer_results,
+            "answer": answer[:2000],
+            "tool_sequence": [r.get("tool") for r in journal],
+            "tool_calls": len(journal),
+            "deterministic_calls": sum(
+                len((e.get("data") or {}).get("tools") or [])
+                for e in events
+                if e.get("kind") == "assisted_deterministic_step"),
+            "inference_calls": job.get("calls"),
+            "tokens_in": usage.get("prompt_tokens"),
+            "tokens_out": usage.get("completion_tokens"),
+            "wall_seconds": round(wall, 1),
+            "mechanisms": mechanism_counts(events),
+            "criteria_notes": criteria_notes + setup_notes,
+        }
+    finally:
+        if http:
+            http.stop()
+        store.close()
+
+
+def summarize(rows):
+    passed = [r for r in rows if r["system_pass"]]
+    return {"total": len(rows), "passed": len(passed),
+            "pass_rate": round(len(passed) / len(rows), 3)
+            if rows else None,
+            "tokens_in": sum(r.get("tokens_in") or 0 for r in rows),
+            "tokens_out": sum(r.get("tokens_out") or 0 for r in rows),
+            "wall_seconds": round(sum(r.get("wall_seconds") or 0
+                                      for r in rows), 1)}
+
+
+def attribution(off_rows, on_rows):
+    """'Saved by X': passed ON, failed OFF, mechanism X fired."""
+    off = {r["id"]: r for r in off_rows}
+    saves = {}
+    for row in on_rows:
+        before = off.get(row["id"])
+        if row["system_pass"] and before is not None \
+                and not before["system_pass"]:
+            fired = [k for k, v in row["mechanisms"].items()
+                     if isinstance(v, int) and v > 0]
+            saves[row["id"]] = fired
+    return saves
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--label", required=True)
+    ap.add_argument("--lora", default=None)
+    ap.add_argument("--port", type=int, default=11470)
+    ap.add_argument("--ctx", type=int, default=8192)
+    ap.add_argument("--server-args", default="")
+    ap.add_argument("--conditions", default="off,on")
+    ap.add_argument("--tasks", default="")
+    ap.add_argument("--out", default=RESULTS)
+    ap.add_argument("--root", default="")
+    ap.add_argument("--window-wait", type=int, default=7200)
+    args = ap.parse_args()
+
+    conditions = [c.strip() for c in args.conditions.split(",")
+                  if c.strip()]
+    tasks = load_tasks()
+    if args.tasks:
+        wanted = {t.strip() for t in args.tasks.split(",") if t.strip()}
+        tasks = [t for t in tasks if t["id"] in wanted]
+
+    os.makedirs(args.out, exist_ok=True)
+    run_root = args.root or os.path.join(
+        args.out, "runs", "assisted-%s" % args.label)
+    os.makedirs(run_root, exist_ok=True)
+    out_path = os.path.join(args.out,
+                            "assisted-%s.json" % args.label)
+    result = {"label": args.label,
+              "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                          time.gmtime()),
+              "model": os.path.basename(os.path.expanduser(args.model)),
+              "lora": os.path.basename(args.lora) if args.lora else None,
+              "budgets": BUDGETS, "conditions": {}}
+    if os.path.exists(out_path):
+        with open(out_path, encoding="utf-8") as fh:
+            result = json.load(fh)
+
+    suite._raise_transport_timeouts()
+    import shlex
+    server = suite.LocalServer(
+        os.path.expanduser(args.model), args.port, ctx=args.ctx,
+        lora=args.lora,
+        log_path=os.path.join(run_root, "llama-server.log"),
+        extra_args=shlex.split(args.server_args))
+    try:
+        if not wait_window(args.window_wait, "server start"):
+            raise SystemExit("no box window for server start")
+        server.start()
+        from hub.engineering import router as _router
+        profile_kwargs = {}
+        if "role" in _router.ProviderProfile.__init__.__code__.co_varnames:
+            profile_kwargs["role"] = "worker"
+        profiles = [_router.ProviderProfile(
+            "assisted-local", "http://127.0.0.1:%d/v1" % args.port,
+            server.model_id, kind="local_llama", external=False,
+            allow_private_data=True, priority=0,
+            context_limit=args.ctx, **profile_kwargs)]
+        for condition in conditions:
+            rows = result["conditions"].setdefault(condition, [])
+            done = {r["id"] for r in rows}
+            for task in tasks:
+                if task["id"] in done:
+                    continue
+                if not wait_window(args.window_wait,
+                                   "%s %s" % (condition, task["id"])):
+                    raise SystemExit("window closed mid-run; "
+                                     "results checkpointed")
+                print("== %s %s %s" % (condition, task["id"],
+                                       task.get("title")), flush=True)
+                try:
+                    row = run_task(task, profiles, run_root, condition)
+                except Exception as exc:
+                    row = {"id": task["id"], "condition": condition,
+                           "system_pass": False, "external_pass": False,
+                           "job_status": None,
+                           "error": "runner: %s: %s"
+                                    % (type(exc).__name__, exc),
+                           "tool_sequence": [], "tool_calls": 0,
+                           "deterministic_calls": 0,
+                           "inference_calls": 0, "tokens_in": 0,
+                           "tokens_out": 0, "wall_seconds": 0.0,
+                           "mechanisms": {}, "final_results": [],
+                           "answer_results": [], "answer": "",
+                           "criteria_notes": []}
+                rows.append(row)
+                print("   %s job=%s tools=%s calls=%s wall=%.0fs"
+                      % ("PASS" if row["system_pass"] else "FAIL",
+                         row["job_status"], row["tool_sequence"],
+                         row["inference_calls"], row["wall_seconds"]),
+                      flush=True)
+                with open(out_path, "w", encoding="utf-8") as fh:
+                    json.dump(result, fh, indent=2, default=str)
+    finally:
+        server.stop()
+
+    for condition, rows in result["conditions"].items():
+        result.setdefault("summary", {})[condition] = summarize(rows)
+    if "off" in result["conditions"] and "on" in result["conditions"]:
+        result["saves"] = attribution(result["conditions"]["off"],
+                                      result["conditions"]["on"])
+    with open(out_path, "w", encoding="utf-8") as fh:
+        json.dump(result, fh, indent=2, default=str)
+    print(json.dumps(result.get("summary"), indent=2))
+    print("saves:", json.dumps(result.get("saves"), indent=2))
+    print("wrote", out_path)
+
+
+if __name__ == "__main__":
+    main()
