@@ -292,6 +292,38 @@ def mechanism_counts(events):
     return counts
 
 
+def transport_invalid(job, events):
+    """A task whose provider transport died mid-run.
+
+    Retry-budget exhaustion means the final provider calls all
+    failed at transport: the model never got to act, so the
+    row measures infrastructure, not the system. Such rows are
+    invalid attempts: rerun after a server restart, never
+    counted as failures. (Same rule as run_assist_ab.)
+    """
+    if (job or {}).get("status") != "budget_exhausted":
+        return False
+    if (job or {}).get("exhausted_dimension") == "retries":
+        return True
+    for event in events or []:
+        if event.get("kind") != "budget_exhausted":
+            continue
+        data = event.get("data") or {}
+        if isinstance(data, dict) and data.get("dimension") == "retries":
+            return True
+    return False
+
+
+def server_healthy(port):
+    try:
+        import urllib.request
+        with urllib.request.urlopen(
+                "http://127.0.0.1:%d/health" % port, timeout=10) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
 def run_task(task, profiles, run_root, condition):
     from hub.engineering import policy as _policy
     from hub.engineering import router as _router
@@ -313,11 +345,12 @@ def run_task(task, profiles, run_root, condition):
             store, data_dir=os.path.join(task_root, "regula"),
             provider=router, profile=cap_profile)
         # Resume an interrupted job for this task if one exists.
+        # budget_exhausted jobs are terminal rows (transport-
+        # invalid ones are rerun fresh by the caller).
         job_id = None
         for job in store.list_jobs(limit=50):
             if job.get("goal") == goal and job.get("status") in (
-                    "running", "interrupted", "paused",
-                    "budget_exhausted"):
+                    "running", "interrupted", "paused"):
                 job_id = job["id"]
                 break
         if job_id is None:
@@ -355,6 +388,7 @@ def run_task(task, profiles, run_root, condition):
         return {
             "id": task["id"], "title": task.get("title"),
             "condition": condition,
+            "valid": not transport_invalid(job, events),
             "system_pass": system_pass,
             "external_pass": bool(external_pass),
             "job_status": job.get("status"),
@@ -385,6 +419,8 @@ def run_task(task, profiles, run_root, condition):
 def summarize(rows):
     passed = [r for r in rows if r["system_pass"]]
     return {"total": len(rows), "passed": len(passed),
+            "invalid_capped": sum(1 for r in rows
+                                  if r.get("invalid_capped")),
             "pass_rate": round(len(passed) / len(rows), 3)
             if rows else None,
             "tokens_in": sum(r.get("tokens_in") or 0 for r in rows),
@@ -468,38 +504,73 @@ def main():
         for condition in conditions:
             rows = result["conditions"].setdefault(condition, [])
             done = {r["id"] for r in rows}
+            invalid_attempts = result.setdefault(
+                "invalid_attempts", {}).setdefault(condition, {})
             for task in tasks:
                 if task["id"] in done:
                     continue
-                if not wait_window(args.window_wait,
-                                   "%s %s" % (condition, task["id"])):
-                    raise SystemExit("window closed mid-run; "
-                                     "results checkpointed")
-                print("== %s %s %s" % (condition, task["id"],
-                                       task.get("title")), flush=True)
-                try:
-                    row = run_task(task, profiles, run_root, condition)
-                except Exception as exc:
-                    row = {"id": task["id"], "condition": condition,
-                           "system_pass": False, "external_pass": False,
-                           "job_status": None,
-                           "error": "runner: %s: %s"
-                                    % (type(exc).__name__, exc),
-                           "tool_sequence": [], "tool_calls": 0,
-                           "deterministic_calls": 0,
-                           "inference_calls": 0, "tokens_in": 0,
-                           "tokens_out": 0, "wall_seconds": 0.0,
-                           "mechanisms": {}, "final_results": [],
-                           "answer_results": [], "answer": "",
-                           "criteria_notes": []}
-                rows.append(row)
-                print("   %s job=%s tools=%s calls=%s wall=%.0fs"
-                      % ("PASS" if row["system_pass"] else "FAIL",
-                         row["job_status"], row["tool_sequence"],
-                         row["inference_calls"], row["wall_seconds"]),
-                      flush=True)
-                with open(out_path, "w", encoding="utf-8") as fh:
-                    json.dump(result, fh, indent=2, default=str)
+                while True:
+                    if not wait_window(
+                            args.window_wait,
+                            "%s %s" % (condition, task["id"])):
+                        raise SystemExit("window closed mid-run; "
+                                         "results checkpointed")
+                    if not server_healthy(args.port):
+                        print("server unhealthy; restarting",
+                              flush=True)
+                        try:
+                            server.stop()
+                        except Exception:
+                            pass
+                        server.start()
+                    print("== %s %s %s" % (condition, task["id"],
+                                           task.get("title")),
+                          flush=True)
+                    try:
+                        row = run_task(task, profiles, run_root,
+                                       condition)
+                    except Exception as exc:
+                        row = {"id": task["id"], "condition": condition,
+                               "system_pass": False,
+                               "external_pass": False,
+                               "valid": False,
+                               "job_status": None,
+                               "error": "runner: %s: %s"
+                                        % (type(exc).__name__, exc),
+                               "tool_sequence": [], "tool_calls": 0,
+                               "deterministic_calls": 0,
+                               "inference_calls": 0, "tokens_in": 0,
+                               "tokens_out": 0, "wall_seconds": 0.0,
+                               "mechanisms": {}, "final_results": [],
+                               "answer_results": [], "answer": "",
+                               "criteria_notes": []}
+                    if row.get("valid") is False:
+                        count = invalid_attempts.get(task["id"], 0) + 1
+                        invalid_attempts[task["id"]] = count
+                        print("   INVALID attempt %d (transport): %s"
+                              % (count, row.get("error")
+                                 or row.get("job_status")), flush=True)
+                        with open(out_path, "w", encoding="utf-8") as fh:
+                            json.dump(result, fh, indent=2, default=str)
+                        if count >= 3:
+                            row["valid"] = True
+                            row["invalid_capped"] = True
+                            rows.append(row)
+                            with open(out_path, "w",
+                                      encoding="utf-8") as fh:
+                                json.dump(result, fh, indent=2,
+                                          default=str)
+                            break
+                        continue
+                    rows.append(row)
+                    print("   %s job=%s tools=%s calls=%s wall=%.0fs"
+                          % ("PASS" if row["system_pass"] else "FAIL",
+                             row["job_status"], row["tool_sequence"],
+                             row["inference_calls"],
+                             row["wall_seconds"]), flush=True)
+                    with open(out_path, "w", encoding="utf-8") as fh:
+                        json.dump(result, fh, indent=2, default=str)
+                    break
     finally:
         server.stop()
 
