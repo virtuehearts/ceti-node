@@ -15,6 +15,12 @@
 
 # CETI: Uncensored Node
 
+<p align="center">
+  <img src="docs/artwork/ceti-family.webp" alt="Mya before the infinite mirrors at the JERO-NODE CORE — the CETI family" width="720">
+</p>
+
+<p align="center"><em>The CETI family — Mya before the infinite mirrors at the JERO-NODE CORE. Artwork produced with a custom model via MGPU.</em></p>
+
 **Sovereign AI that never leaves your building.**
 
 CETI is a local brain that answers from what it knows, instead of a model guessing in the moment. The model is the night shift — it researches, distills, and promotes while you sleep. Serving is pure retrieval. Teach it once and the next ask costs nothing, because the answer already lives on the box. No tokens. No per-question bill. No account. That is the design goal: **zero tokens at serve time**.
@@ -265,19 +271,52 @@ CETI is the front end to sovereign knowledge: own the machine, own the data, own
 
 The full CETI BIOS for general intelligence is still ahead. This release does not use CETI AIML technology yet. CETI technology was used in developing this release, and the node network is the platform the new CETI is built on. The Brain pane shows CETI components as a read-only view; the packaged release runs the node network, the ledger, and the model serving described above.
 
-## CETI code console — Phase A (branch only, not released)
+## CETI code — the autonomous engineering console (branch, release in preparation)
 
-Phase A evolves CETI-node from sovereign AI terminal to sovereign
+CETI code evolves CETI-node from sovereign AI terminal to sovereign
 autonomous workstation: CETI's own autonomous runtime (no Hermes or
-OpenClaw dependency), SQLite-durable jobs, a policy-gated tool registry,
-local-first provider routing, REGULA_CORE signed receipts, and the CETI
-code console UI. **This work lives on the `feat/ceti-code-console`
-branch. It is not merged and not part of the beta15 release above.**
+OpenClaw dependency), SQLite-durable jobs with a jobs queue, a
+policy-gated tool registry, local-first provider routing with a
+graphical provider manager, VM-sandboxed execution (QEMU guest with
+a full C toolchain; Windows fails closed without it), an
+independent verifier — model prose is a claim, never evidence —
+REGULA_CORE signed receipts for every action, crash recovery that
+never loses state or replays a completed operation, and a
+conversational console: talk to a running job, steer it through a
+confirmation gate, interrupt mid-step, browse and edit its
+workspace files. **This work lives on the `feat/ceti-code-console`
+branch; the release is in preparation and the merge to main awaits
+the operator's word. It is not part of the beta15 release above.**
 
 Design principle: spend inference tokens on reasoning, not on operations
 ordinary software can already perform — code indexing, targeted
 retrieval, vector memory, deterministic tools, and structured compaction,
 measured as tokens per *verified* completion.
+
+**Measured results (two numbers, never conflated).** The bare-model
+score measures the model's raw tool-calling skill; the system score
+measures verified task completions through the CETI runtime.
+
+- **Bare model:** the tool-calling LoRA on Qwen2.5-Coder-3B scores
+  **9/20** on the held-out 20-task tool test after a two-row output
+  patch that fixed untrained tool-call markers (up from 2/20
+  unpatched; parse failures 0/20). Base model: 1/20.
+- **System:** assisted mode — grammar-constrained tool calls, a
+  repair layer, criteria-met early exit, a progress guard, a
+  deterministic first-step router, and embedding retrieval assist —
+  is being measured now (assist OFF vs ON, system verified
+  completions). Results land in
+  [the progress log](docs/engineering/PROGRESS.md) before any claim
+  is made here.
+- **Safety:** sandbox escape suite **22/22 PASS** on the QEMU
+  toolchain guest (filesystem, subprocess, network, resources,
+  prompt injection).
+- **Predictive routing:** calibrated on 61 verified outcomes —
+  when the predictor confidently says a model will fail, it was
+  right 100% of the time (8–10 cases); precise mid-range
+  probabilities are weak, so it routes away from likely failure
+  rather than pretending to be an oracle.
+- **Tests:** full suite **847 tests, exit 0** (2026-12-16).
 
 - [Autonomy architecture](docs/AUTONOMY.md) — execution cycle, SQLite
   schema, job/task states, provider profiles, approvals, receipts,
@@ -289,15 +328,30 @@ measured as tokens per *verified* completion.
   comparison protocol vs. pinned OpenClaw/Hermes baselines. Protocol
   only: no results and no superiority claim exist yet.
 - [Phase A progress log](docs/engineering/PROGRESS.md) — baseline
-  (333 tests, 1 pre-existing failure, 1 Windows skip) and gates A–D.
+  (333 tests, 1 pre-existing failure, 1 Windows skip) through the
+  current 847-test suite, with every measured result and its
+  evidence.
+- [RTX 3060 runbook](docs/engineering/RTX3060-RUNBOOK.md) — exact
+  install/launch commands for running the local 7B on a 6 GB GPU.
 - [First mission: Hipstreet Titan](engineering/tablet/README.md) —
   read-only hardware audit, sunxi research plan, and build plan that
   stops at a checksummed image artifact. The original Android is
   preserved; nothing writes to the device.
 
-## Find us
+## The CETI family
 
 CETI is built by **darknet.ca labs** — the lab behind darknet.ca, running since 2002. The lab's home is **[darknet.ca](https://darknet.ca)** (and **[labs.darknet.ca](https://labs.darknet.ca)**), and CETI lives at **[ceti.darknet.ca](https://ceti.darknet.ca)** — the CETI page, the [donate page](https://ceti.darknet.ca/donate.html), and the [infrastructure page](https://ceti.darknet.ca/infrastructure).
+
+One substrate runs through the whole family: **regula_core** — a secp256k1 node identity (`identity.dat`) and a signed, hash-chained ledger with 64-block checkpoints. The same identity and ledger format carries across every chamber below, so a story sealed in one verifies in another.
+
+- **[ceti-node](https://github.com/virtuehearts/ceti-node)** (this repo) — the sovereign local-first agent node: Hub, Mya agent, Community chain, discovery network, and the CETI code engineering console.
+- **[Jero Terminal](https://github.com/virtuehearts/jero-terminal)** · [play it](https://ceti.darknet.ca/jero-terminal/) — a 14-day-locked terminal story where Mya guides Jero through five endings; every run seals on regula_core.
+- **[StoryBlocks](https://github.com/virtuehearts/StoryBlocks)** · [open it](https://ceti.darknet.ca/storyblocks/) — a self-hosted story engine that seals every story block on the same signed ledger, with a branch map of your choices.
+- **[ceti-homelab / plantlab](https://github.com/virtuehearts/ceti-homelab)** · [visit the greenhouse](https://ceti.darknet.ca/plantlab/) — Mission CETI: Keeping Jero's Plants Alive — a living greenhouse simulation with a visual-novel custodian and a proof-of-work page.
+- **[Mya04](https://github.com/virtuehearts/Mya04)** · [try the demo](https://ceti.darknet.ca/mya04/) — the SICHI browser agent: a 1,364-pattern AIML archive with local Qwen + LoRAs, running entirely in your browser.
+- **[Labs](https://labs.darknet.ca)** — the CETI family showcase: the four chambers, the artwork, and a live regula_core terminal demo.
+- **[Reiki](https://reiki.darknet.ca)** — a healing-room visual novel where Mya receives a five-chapter session, sealed on regula_core; the real Toronto practice is linked from its footer.
+- **[ceti.darknet.ca](https://ceti.darknet.ca)** · [donate](https://ceti.darknet.ca/donate.html) — the hub for the whole family, and how to support it (money, hardware, compute, time).
 
 - **Web:** [darknet.ca](https://darknet.ca) · [labs.darknet.ca](https://labs.darknet.ca) · [ceti.darknet.ca](https://ceti.darknet.ca)
 - **X:** the original handle is [@darknet_ca](https://x.com/darknet_ca) (since 2008); the new one is [@virtue_hearts](https://x.com/virtue_hearts)
