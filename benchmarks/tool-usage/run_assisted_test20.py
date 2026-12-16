@@ -106,6 +106,20 @@ def _is_own_server_line(line):
     return bool(port) and ("--port %d" % port) in line
 
 
+def _exe_is(line, names):
+    """True when a pgrep -af line's executable matches a name.
+
+    pgrep -f matches anywhere in the command line, so shells
+    mentioning the pattern self-match; the executable (second
+    field) is the ground truth.
+    """
+    parts = line.split(None, 2)
+    if len(parts) < 2:
+        return False
+    exe = os.path.basename(parts[1])
+    return any(name in exe for name in names)
+
+
 def lora_track_busy():
     """LoRA rescore/scoring active (ports move; scan cmdlines).
 
@@ -123,11 +137,19 @@ def lora_track_busy():
         for line in (out.stdout or "").splitlines():
             if _is_own_server_line(line):
                 continue
+            if not _exe_is(line, ("llama-server", "llama")):
+                continue
             if "tool-lora-3b" in line or "base-patched" in line:
                 server = True
         out = subprocess.run(["pgrep", "-af", "python"],
                              capture_output=True, text=True, timeout=10)
         for line in (out.stdout or "").splitlines():
+            # Only real python driver processes count. Shells whose
+            # command lines merely mention python/rescore (monitor
+            # loops, this gate's own debug shells) must not wedge
+            # the gate shut — observed live 2026-12-16.
+            if not _exe_is(line, ("python",)):
+                continue
             if "patched_chain.py" in line or "probe_wrapper" in line \
                     or ("rescore" in line and ".py" in line):
                 driver = True
@@ -157,6 +179,8 @@ def own_server_rss_mb():
         out = subprocess.run(["pgrep", "-af", "llama-server"],
                              capture_output=True, text=True, timeout=10)
         for line in (out.stdout or "").splitlines():
+            if not _exe_is(line, ("llama-server", "llama")):
+                continue
             if _is_own_server_line(line):
                 pass  # our server: its RSS counts as obtainable
             elif "tool-lora-3b" in line or "base-patched" in line \
