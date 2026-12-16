@@ -170,17 +170,34 @@ def window_open():
 
 
 def wait_window(deadline_s, label):
+    """Wait for a stable window: 5 consecutive open checks.
+
+    The LoRA chain driver briefly disappears between leg
+    restarts; opening on a single idle check once started
+    this measurement inside such a gap, and the returning
+    chain fit plus this server OOM-killed both. Stability
+    (5 idle minutes) keeps the measurement out of the gaps.
+    """
     deadline = time.time() + deadline_s
+    stable = 0
     while True:
         ok, why = window_open()
         if ok:
-            print("window open (%s): %s" % (label, why), flush=True)
-            return True
-        if time.time() > deadline:
-            print("window wait expired (%s): %s" % (label, why),
+            stable += 1
+            if stable >= 5:
+                print("window open (%s): %s" % (label, why),
+                      flush=True)
+                return True
+            print("window stabilizing (%s): %s (%d/5)"
+                  % (label, why, stable), flush=True)
+        else:
+            stable = 0
+            if time.time() > deadline:
+                print("window wait expired (%s): %s" % (label, why),
+                      flush=True)
+                return False
+            print("waiting for window (%s): %s" % (label, why),
                   flush=True)
-            return False
-        print("waiting for window (%s): %s" % (label, why), flush=True)
         time.sleep(60)
 
 
