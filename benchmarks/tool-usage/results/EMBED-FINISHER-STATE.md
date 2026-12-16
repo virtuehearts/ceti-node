@@ -17,6 +17,9 @@ LOO: coverage 53/61, hit 0.83, Brier 0.11; route-away (confident p<0.4) n=8 actu
 LOTO: coverage 51/61, hit 0.843, Brier 0.089; route-away n=10 actual fail 1.0; keep n=41 success 0.732; top bucket [0.75-1] actual 0.909 (n=33); middle buckets actual 0.0 (small n, miscalibrated downward).
 Verdict shaping: strong route-away signal, weak precise probability; one model at volume — meaningful calibration needs >=30 outcomes/model across >=15 task shapes. Files: predictive-calibration.json/.md committed.
 
+## Rescore verdict LANDED (2026-12-16 ~18:39Z)
+LORA_TEST20_RESCORE.json: patched LoRA 9/20 full, 13/20 tool-only (unpatched 2/20, base 1/20). Marker patch works. Box sequencing now frees for assist A/B + assisted test20.
+
 ## Running / next
 1. Runner pid 1854 RUNNING (relaunched 11:21Z after reboot 11:19Z). No more SIGSTOP: the brief's gate is LoRA ports + RAM, the runner implements it (first server start OOM-killed code -9 while LoRA probe11 loaded; runner gate-waits and retries — correct coexistence). The Dec 15 pause was for the rescore's probe4 gate, long past. Let it run; check progress via the JSON aggregates + log tail. If 1854 dies (reboot), relaunch: setsid env LLAMA_BIN=.../llama-safe/llama-server python3 benchmarks/tool-usage/run_assist_ab.py --model .../Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf --label qwen3b-base --port 11465 --window-wait-s 43200 --server-args "--batch-size 1024 --ubatch-size 512" --skip-test20 --resume benchmarks/tool-usage/results/assist-ab-qwen3b-base-1797245782.json >> log 2>&1
 3. Screenshots DONE: 22-assist-telemetry.png verified visually (ASSIST on, tools presented 12/31, examples retrieved 1, code chunks 1, calibration line) + 23-backup-proposal.png. (Two files numbered 22 exist — parallel-worker collision; leave as is, note in PROGRESS.)
