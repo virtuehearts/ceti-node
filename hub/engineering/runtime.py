@@ -1149,6 +1149,7 @@ class Runtime:
             "repair_attempts": 0,
             "claim_attempts": 0,
             "finish_directives": 0,
+            "finish_only_pending": False,
             "stagnation": 0,
             "seen_hashes": set(),
             "prev_signature": None,
@@ -1366,13 +1367,16 @@ class Runtime:
             self._checkpoint(job_id, task["id"], step, messages)
             return {"status": "reported", "messages": messages}
         a_state["finish_directives"] += 1
+        a_state["finish_only_pending"] = True
         messages.append({"role": "user", "content":
                          "[criteria met] Independent verification "
                          "confirms the acceptance criteria are "
                          "satisfied by the gathered evidence. "
                          "Finish now: state the outcome and the "
                          "key values from the evidence in one or "
-                         "two sentences. Do not call more tools."})
+                         "two sentences. Do not call more tools. "
+                         "Reply with exactly one JSON object: "
+                         "{\"finish\": \"<summary>\"}."})
         self.store.add_event(
             job_id, "assisted_early_exit",
             "criteria verified; finish directive %d"
@@ -1466,6 +1470,14 @@ class Runtime:
             if env_calls:
                 calls = env_calls
                 from_content = True
+            elif finish_text is not None and not finish_text.strip():
+                return self._assisted_reprompt(
+                    job_id, task, messages, a_state,
+                    "Your finish summary was empty. Reply with "
+                    "exactly one JSON object: {\"finish\": "
+                    "\"<one or two sentences stating the outcome "
+                    "and the key values from the evidence>\"}.",
+                    "degenerate_turn")
             elif finish_text is not None:
                 message["content"] = finish_text
                 message.pop("tool_calls", None)
@@ -1483,6 +1495,15 @@ class Runtime:
                         "content" % len(calls), task_id=task["id"],
                         data={"kind": "extraction", "notes": notes})
         if not calls:
+            if _assisted.is_degenerate_turn(content):
+                return self._assisted_reprompt(
+                    job_id, task, messages, a_state,
+                    "Your last response was empty. Reply with "
+                    "exactly one JSON object: {\"calls\": "
+                    "[{\"tool\": \"<name>\", \"arguments\": "
+                    "{...}}]} for an offered tool, or "
+                    "{\"finish\": \"<summary>\"}.",
+                    "degenerate_turn")
             parse_failures = int(result.get("tool_parse_failures") or 0)
             if parse_failures > 0:
                 return self._assisted_reprompt(
@@ -2965,8 +2986,17 @@ class Runtime:
                 # support them (the Router decides by profile);
                 # the repair layer covers every other path.
                 request["assisted_mode"] = True
-                request["response_format"] = \
-                    _assisted.build_response_format(tool_schemas)
+                if a_state.get("finish_only_pending"):
+                    # Directed finish: criteria already verified,
+                    # so constrain the turn to the finish branch
+                    # with a bounded completion.
+                    request["assisted_finish_only"] = True
+                    request["response_format"] = \
+                        _assisted.build_finish_response_format()
+                    request["max_tokens"] = _assisted.FINISH_MAX_TOKENS
+                else:
+                    request["response_format"] = \
+                        _assisted.build_response_format(tool_schemas)
             try:
                 result = self._call_provider(request, job_id, profile,
                                              disclosure,
@@ -3199,9 +3229,13 @@ class Runtime:
                                     "no evidence yet for %r; gather "
                                     "it with a tool, then state it"
                                     % problem["needle"])
+                        a_state["finish_only_pending"] = True
                         messages.append({"role": "user", "content":
                                          "[claim check] The task "
-                                         "cannot finish yet: %s."
+                                         "cannot finish yet: %s. "
+                                         "Reply with exactly one "
+                                         "JSON object: {\"finish\": "
+                                         "\"<summary>\"}."
                                          % "; ".join(lines)})
                         self.store.add_event(
                             job_id, "assisted_claim_check",
@@ -3293,7 +3327,10 @@ class Runtime:
                     and _is_compile_failure(tool_outcome["error_text"]):
                 signals["compile_failures"] += 1
             if assisted:
-                # A group executed: repair budget resets.
+                # A group executed: repair budget resets, and any
+                # directed-finish constraint lifts (the model chose
+                # tools; criteria state is re-checked below).
+                a_state["finish_only_pending"] = False
                 # Recovery (read-miss -> list parent), then
                 # criteria-met early exit, then the progress
                 # guard — all before loop/error accounting, so

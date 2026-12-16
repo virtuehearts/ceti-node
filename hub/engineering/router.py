@@ -586,9 +586,10 @@ def tool_names_from_request(request):
     return names
 
 
-def _inject_assisted_contract(messages, tools):
+def _inject_assisted_contract(messages, tools, finish_only=False):
     """Append the assisted turn contract to the system message."""
-    contract = _assisted.contract_text(tools)
+    contract = (_assisted.finish_contract_text() if finish_only
+                else _assisted.contract_text(tools))
     out = []
     injected = False
     for message in messages or []:
@@ -1025,7 +1026,8 @@ class Router:
                 and not profile.external:
             payload["response_format"] = request["response_format"]
             payload["messages"] = _inject_assisted_contract(
-                payload["messages"], request.get("tools") or [])
+                payload["messages"], request.get("tools") or [],
+                finish_only=bool(request.get("assisted_finish_only")))
             grammar_applied = True
         elif request.get("tools"):
             payload["tools"] = request["tools"]
