@@ -91,29 +91,41 @@ def port_listening(port):
         return False
 
 
+_LORA_ORPHAN_CHECKS = {"count": 0}
+
+
 def lora_track_busy():
     """LoRA rescore/scoring active (ports move; scan cmdlines).
 
-    Strict priority: the chain driver counts as busy even
-    between server legs, so this measurement never blocks the
-    rescore's next leg from claiming the box.
+    Strict priority while the chain driver lives. An orphaned
+    LoRA server with no driver for several consecutive checks
+    is idle infrastructure, not active work: after a grace
+    period the track counts as idle (the chain's own gate
+    waits politely if it restarts).
     """
-    if any(port_listening(p) for p in LORA_PORTS):
-        return True
+    driver = False
+    server = any(port_listening(p) for p in LORA_PORTS)
     try:
         out = subprocess.run(["pgrep", "-af", "llama-server"],
                              capture_output=True, text=True, timeout=10)
         for line in (out.stdout or "").splitlines():
             if "tool-lora-3b" in line or "base-patched" in line:
-                return True
+                server = True
         out = subprocess.run(["pgrep", "-af", "python"],
                              capture_output=True, text=True, timeout=10)
         for line in (out.stdout or "").splitlines():
             if "patched_chain.py" in line or "probe_wrapper" in line \
                     or ("rescore" in line and ".py" in line):
-                return True
+                driver = True
     except Exception:
         pass
+    if driver:
+        _LORA_ORPHAN_CHECKS["count"] = 0
+        return True
+    if server:
+        _LORA_ORPHAN_CHECKS["count"] += 1
+        return _LORA_ORPHAN_CHECKS["count"] <= 10
+    _LORA_ORPHAN_CHECKS["count"] = 0
     return False
 
 
