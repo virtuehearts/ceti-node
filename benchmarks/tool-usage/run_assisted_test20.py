@@ -106,11 +106,12 @@ def lora_track_busy():
         for line in (out.stdout or "").splitlines():
             if "tool-lora-3b" in line or "base-patched" in line:
                 return True
-        out = subprocess.run(
-            ["pgrep", "-af", "patched_chain|rescore|probe_wrapper"],
-            capture_output=True, text=True, timeout=10)
-        if (out.stdout or "").strip():
-            return True
+        out = subprocess.run(["pgrep", "-af", "python"],
+                             capture_output=True, text=True, timeout=10)
+        for line in (out.stdout or "").splitlines():
+            if "patched_chain.py" in line or "probe_wrapper" in line \
+                    or ("rescore" in line and ".py" in line):
+                return True
     except Exception:
         pass
     return False
