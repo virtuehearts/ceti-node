@@ -435,29 +435,89 @@ def selected_backend(backend=None):
     return "restricted"
 
 
+def _guest_path(value, cwd, share):
+    """Map one host path inside the share to its guest form.
+
+    The guest sees the share mounted as its workspace root and
+    runs with cwd_rel as its working directory, so a host
+    absolute path inside the share becomes the equivalent path
+    relative to cwd. Returns None when value is not a host path
+    inside the share.
+    """
+    if not os.path.isabs(value):
+        return None
+    try:
+        inside = os.path.commonpath([value, share]) == share
+    except ValueError:
+        return None
+    if not inside:
+        return None
+    return os.path.relpath(value, cwd)
+
+
+def _guest_arg(arg, cwd, share):
+    """Rewrite one non-executable argv element for the guest.
+
+    Tool handlers pass host absolute paths as arguments
+    (run_python's script path, run_tests' -s directory,
+    compileall's workspace). The guest has no such paths, so
+    any element that is a path inside the share — bare, or as
+    the value of a --flag=value element — becomes cwd-relative.
+    A share path embedded in a longer string (a shell command
+    line) is replaced by the equivalent relative prefix.
+    """
+    mapped = _guest_path(arg, cwd, share)
+    if mapped is not None:
+        return mapped
+    if "=" in arg:
+        head, _, tail = arg.partition("=")
+        mapped = _guest_path(tail, cwd, share)
+        if mapped is not None:
+            return head + "=" + mapped
+    if share in arg:
+        prefix = os.path.relpath(share, cwd)
+        arg = arg.replace(share + os.sep,
+                          "" if prefix == "." else prefix + os.sep)
+        arg = arg.replace(share, prefix)
+    return arg
+
+
 def _guest_argv(argv, cwd, share):
-    """Rewrite argv[0] for the QEMU guest.
+    """Rewrite argv for the QEMU guest.
 
     Callers resolve executables against the HOST (shell_argv
     returns /usr/bin/bash); the guest resolves against its own
     PATH and Alpine keeps bash at /bin/bash, so a host absolute
     path must become a bare name. Paths inside the shared
     workspace tree become cwd-relative so built binaries
-    (./hello) still run.
+    (./hello) still run — in argv[0] and in every later
+    element, since handlers pass script and directory paths
+    as arguments (a guest told to run /home/.../calc.py
+    fails with ENOENT even though the file is in the share).
     """
     argv = list(argv)
     exe = argv[0]
     if os.path.isabs(exe):
-        try:
-            inside = os.path.commonpath([exe, share]) == share
-        except ValueError:
-            inside = False
-        if inside:
-            rel = os.path.relpath(exe, cwd)
-            argv[0] = rel if rel.startswith(".") else "./" + rel
+        mapped = _guest_path(exe, cwd, share)
+        if mapped is not None:
+            argv[0] = mapped if mapped.startswith(".") \
+                else "./" + mapped
         else:
             argv[0] = os.path.basename(exe)
+    argv[1:] = [_guest_arg(a, cwd, share) for a in argv[1:]]
     return argv
+
+
+def _guest_env(env, cwd, share):
+    """Rewrite share paths in guest env values (e.g. PYTHONPATH)."""
+    out = {}
+    for key, value in env.items():
+        parts = []
+        for part in str(value).split(os.pathsep):
+            mapped = _guest_path(part, cwd, share)
+            parts.append(mapped if mapped is not None else part)
+        out[key] = os.pathsep.join(parts)
+    return out
 
 
 def _run_argv_qemu(argv, cwd, timeout, max_output, env_extra,
@@ -497,6 +557,7 @@ def _run_argv_qemu(argv, cwd, timeout, max_output, env_extra,
     env = {}
     for k, v in (env_extra or {}).items():
         env[str(k)] = str(v)
+    env = _guest_env(env, cwd, share)
     argv = _guest_argv(argv, cwd, share)
     try:
         result = guest.run(argv, cwd_rel=cwd_rel, env=env,

@@ -295,6 +295,54 @@ class GuestArgvTests(unittest.TestCase):
             executor._guest_argv(["gcc", "-O2"], share, share)[0],
             "gcc")
 
+    def test_argument_paths_inside_share_become_relative(self):
+        # Live finding (LoRA test20 re-score, 2026-12-16):
+        # run_python passes the script's host absolute path as
+        # an argument; only argv[0] was rewritten, so the guest
+        # failed with ENOENT on a file sitting in the share
+        # and the task scored as a model failure. Every
+        # argument path inside the share must be rewritten.
+        share = "/data/ws/job1/workspace"
+        argv = executor._guest_argv(
+            ["/usr/bin/python3", "-I", share + "/calc.py"],
+            share, share)
+        self.assertEqual(argv, ["python3", "-I", "calc.py"])
+        argv = executor._guest_argv(
+            ["/usr/bin/python3", "-m", "unittest", "discover",
+             "-s", share + "/tests", "-v"], share, share)
+        self.assertEqual(argv[5], "tests")
+        argv = executor._guest_argv(
+            ["python3", share + "/sub/tool.py"],
+            share + "/sub", share)
+        self.assertEqual(argv[1], "tool.py")
+
+    def test_flag_values_and_embedded_share_paths(self):
+        share = "/data/ws/job1/workspace"
+        argv = executor._guest_argv(
+            ["python3", "--root=" + share + "/src"], share, share)
+        self.assertEqual(argv[1], "--root=src")
+        argv = executor._guest_argv(
+            ["/usr/bin/bash", "-lc",
+             "cd %s && python3 calc.py" % share], share, share)
+        self.assertEqual(argv[2], "cd . && python3 calc.py")
+        argv = executor._guest_argv(
+            ["bash", "-lc", "python3 %s/calc.py" % share],
+            share + "/sub", share)
+        self.assertEqual(argv[2], "python3 ../calc.py")
+
+    def test_paths_outside_share_unchanged(self):
+        share = "/data/ws/job1/workspace"
+        argv = executor._guest_argv(
+            ["python3", "/etc/hosts", "-I"], share, share)
+        self.assertEqual(argv[1], "/etc/hosts")
+
+    def test_guest_env_paths_rewritten(self):
+        share = "/data/ws/job1/workspace"
+        env = executor._guest_env(
+            {"PYTHONPATH": share + ":/usr/lib/python3"},
+            share, share)
+        self.assertEqual(env["PYTHONPATH"], ".:/usr/lib/python3")
+
 
 class QemuGuestIntegrationTests(unittest.TestCase):
     @classmethod
