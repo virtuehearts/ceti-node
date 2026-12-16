@@ -8,6 +8,9 @@ Do not touch assisted-mode worker files (uncommitted: RESULTS.md, run_tool_usage
 - A/B runner ALREADY RUNNING detached (pid 1912, `run_assist_ab.py --resume assist-ab-qwen3b-base-1797245782.json --skip-test20`, port 11465, log `results/assist-ab-base-suite.log`). It gate-waits on LoRA ports; do NOT launch a duplicate. It will finish off t09/t10 then run ON.
 - Calibration script written: `benchmarks/tool-usage/calibrate_predictive.py` (LOO + leave-one-task-out, engine constants K=12/MIN_SIM=0.20/MIN_EVID=3/MIN_NB=6). Outcomes: terminal tasks from 4 off stores + Gemma suite. No `outcome` embeddings exist in stores (OFF condition doesn't record them) — calibration builds from raw task outcomes. Script launched; writes `results/predictive-calibration.json` + `.md`.
 
+## Build verified (2026-12-16 ~08:27Z)
+tests.test_engineering_embeddings + tests.test_engineering_predictive: 34 tests OK (unittest). Gating/retrieval/flag-off/predictive unit coverage green.
+
 ## Calibration DONE (2026-12-16 ~04:35Z)
 61 outcomes (47 base-3B, 12 unknown-model, 2 gemma), 12 task groups.
 LOO: coverage 53/61, hit 0.83, Brier 0.11; route-away (confident p<0.4) n=8 actual fail 1.0; keep n=45 success 0.711.
