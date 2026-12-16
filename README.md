@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/virtuehearts/ceti-node/blob/main/README.md"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <a href="https://github.com/virtuehearts/ceti-node/releases"><img src="https://img.shields.io/badge/version-0.0.1--beta15-17cfff" alt="Version 0.0.1-beta15"></a>
+  <a href="https://github.com/virtuehearts/ceti-node/releases"><img src="https://img.shields.io/badge/version-0.0.1--beta16-17cfff" alt="Version 0.0.1-beta16"></a>
   <a href="https://github.com/virtuehearts/ceti-node/stargazers"><img src="https://img.shields.io/github/stars/virtuehearts/ceti-node.svg?style=social&label=Star" alt="GitHub stars"></a>
   <a href="https://ceti.darknet.ca"><img src="https://img.shields.io/badge/Visit-ceti.darknet.ca-17cfff" alt="Visit ceti.darknet.ca"></a>
 </p>
@@ -29,9 +29,9 @@ This is not a chatbot you rent by the token. It is a BIOS for AI: a small layer 
 
 And the brain is not alone. Every node is a peer: it holds its own sovereign knowledge, answers its own questions, and shares signed facts with the nodes it trusts. Knowledge travels node to node, verified by signature, never by a platform. The network is the sum of its nodes, not a server in someone else's building. It feels like Gopher — retro but super useful: every peer is a public key.
 
-[![Download CETI Uncensored Node beta15](docs/images/download-beta15.svg)](https://github.com/virtuehearts/ceti-node/releases)
+[![Download CETI Uncensored Node beta16](docs/images/download-beta16.svg)](https://github.com/virtuehearts/ceti-node/releases)
 
-**Version:** 0.0.1-beta15 — now with the rebuilt routing rack (up to 3 provider slots, local as a slot like any other, Anthropic support), Mac in Dark mode as the default agent theme, and a rewritten README. Mya the agent is built in, the Community chain runs on Bitcoin and regula_core, and self-discovery runs over Tor onion routing. No account, no install to babysit, no credentials in the download: every API key ships unset, and you add your own in the agent's routing rack.
+**Version:** 0.0.1-beta16 — now with **CETI code**, the autonomous engineering console: a local-first coding agent that plans, executes inside a VM sandbox, and finishes only when an independent verifier confirms the work — every action signed as a regula_core receipt. Beta16 also carries the tool-calling LoRA (9/20 bare on the held-out tool test after the marker patch), assisted mode (grammar-constrained tool calls, repair layer, deterministic first steps), predictive routing, the QEMU guest C toolchain, and the conversational console with jobs queue, cited job chat, and a workspace file browser. Mya the agent is built in, the Community chain runs on Bitcoin and regula_core, and self-discovery runs over Tor onion routing. No account, no install to babysit, no credentials in the download: every API key ships unset, and you add your own in the agent's routing rack.
 
 ## Quick start
 
@@ -271,7 +271,7 @@ CETI is the front end to sovereign knowledge: own the machine, own the data, own
 
 The full CETI BIOS for general intelligence is still ahead. This release does not use CETI AIML technology yet. CETI technology was used in developing this release, and the node network is the platform the new CETI is built on. The Brain pane shows CETI components as a read-only view; the packaged release runs the node network, the ledger, and the model serving described above.
 
-## CETI code — the autonomous engineering console (branch, release in preparation)
+## CETI code — the autonomous engineering console (new in beta16)
 
 CETI code evolves CETI-node from sovereign AI terminal to sovereign
 autonomous workstation: CETI's own autonomous runtime (no Hermes or
@@ -284,9 +284,7 @@ REGULA_CORE signed receipts for every action, crash recovery that
 never loses state or replays a completed operation, and a
 conversational console: talk to a running job, steer it through a
 confirmation gate, interrupt mid-step, browse and edit its
-workspace files. **This work lives on the `feat/ceti-code-console`
-branch; the release is in preparation and the merge to main awaits
-the operator's word. It is not part of the beta15 release above.**
+workspace files. **CETI code ships in beta16, merged to main.**
 
 Design principle: spend inference tokens on reasoning, not on operations
 ordinary software can already perform — code indexing, targeted
@@ -317,6 +315,18 @@ measures verified task completions through the CETI runtime.
   probabilities are weak, so it routes away from likely failure
   rather than pretending to be an oracle.
 - **Tests:** full suite **847 tests, exit 0** (2026-12-16).
+
+![CETI code console](docs/engineering/screenshots/28-release-code-tab.png)
+
+![Assisted mission mid-run](docs/engineering/screenshots/30-release-assisted-midrun.png)
+
+![Verified completion with regula_core receipts](docs/engineering/screenshots/31-release-verified-complete.png)
+
+![Job chat with cited evidence](docs/engineering/screenshots/33-release-job-chat.png)
+
+![Workspace file browser](docs/engineering/screenshots/34-release-file-browser.png)
+
+![QEMU guest compiling C](docs/engineering/screenshots/35-release-qemu-compile.png)
 
 - [Autonomy architecture](docs/AUTONOMY.md) — execution cycle, SQLite
   schema, job/task states, provider profiles, approvals, receipts,
@@ -351,7 +361,7 @@ One substrate runs through the whole family: **regula_core** — a secp256k1 nod
 - **[Mya04](https://github.com/virtuehearts/Mya04)** · [try the demo](https://ceti.darknet.ca/mya04/) — the SICHI browser agent: a 1,364-pattern AIML archive with local Qwen + LoRAs, running entirely in your browser.
 - **[Labs](https://labs.darknet.ca)** — the CETI family showcase: the four chambers, the artwork, and a live regula_core terminal demo.
 - **[Reiki](https://reiki.darknet.ca)** — a healing-room visual novel where Mya receives a five-chapter session, sealed on regula_core; the real Toronto practice is linked from its footer.
-- **[ceti.darknet.ca](https://ceti.darknet.ca)** · [donate](https://ceti.darknet.ca/donate.html) — the hub for the whole family, and how to support it (money, hardware, compute, time).
+- **[ceti.darknet.ca](https://ceti.darknet.ca)** · [ceti-node page](https://ceti.darknet.ca/ceti-node/) · [donate](https://ceti.darknet.ca/donate.html) — the hub for the whole family, and how to support it (money, hardware, compute, time).
 
 - **Web:** [darknet.ca](https://darknet.ca) · [labs.darknet.ca](https://labs.darknet.ca) · [ceti.darknet.ca](https://ceti.darknet.ca)
 - **X:** the original handle is [@darknet_ca](https://x.com/darknet_ca) (since 2008); the new one is [@virtue_hearts](https://x.com/virtue_hearts)
