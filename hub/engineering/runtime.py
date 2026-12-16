@@ -16,6 +16,7 @@ import re
 import time
 import uuid
 
+from . import assisted as _assisted
 from . import context as _context
 from . import conversation as _conversation
 from . import embeddings as _embeddings
@@ -598,7 +599,8 @@ class Runtime:
                    clarify=False, embedding_assist=None,
                    embedding_assist_top_k=None,
                    predictive_routing=None,
-                   predictive_threshold=None, defer_prep=False):
+                   predictive_threshold=None, assisted_mode=None,
+                   defer_prep=False):
         profile = profile or self.profile
         criteria = _verifier.normalize_criteria(criteria)
         preset_name, merged_budgets = resolve_budgets(budget_preset,
@@ -609,6 +611,8 @@ class Runtime:
             predictive_routing = _predictive.env_default_enabled()
         if predictive_threshold is None:
             predictive_threshold = _predictive.DEFAULT_THRESHOLD
+        if assisted_mode is None:
+            assisted_mode = _assisted.env_default_enabled()
         config = {"budgets": merged_budgets,
                   "budget_preset": preset_name,
                   "preferred_provider": "",
@@ -623,6 +627,7 @@ class Runtime:
                   "predictive_routing": bool(predictive_routing),
                   "predictive_threshold":
                       float(predictive_threshold),
+                  "assisted_mode": bool(assisted_mode),
                   "prep_pending": bool(defer_prep),
                   "clarify": bool(clarify),
                   "plan_with_provider": bool(plan_with_provider)}
@@ -1134,6 +1139,447 @@ class Runtime:
         result["tool_parse_failures"] = failures
         return result
 
+    # ---- assisted mode ---------------------------------------------------
+    def _assisted_state(self, job, task):
+        workspace = job.get("workspace") or ""
+        objective = "%s. %s %s" % (job.get("goal") or "",
+                                   task.get("title") or "",
+                                   task.get("description") or "")
+        return {
+            "repair_attempts": 0,
+            "claim_attempts": 0,
+            "finish_directives": 0,
+            "stagnation": 0,
+            "seen_hashes": set(),
+            "prev_signature": None,
+            "last_checked": None,
+            "recovery_done": set(),
+            "grammar_announced": False,
+            "repair_context": {
+                "named_files": [p for p in _assisted.named_paths(
+                    objective, workspace)
+                    if os.path.isfile(os.path.join(workspace, p))],
+                "search_term": _assisted._search_term(objective)},
+            "objective": objective,
+        }
+
+    def _assisted_group(self, job_id, task, calls, messages, profile,
+                        step, label, data):
+        """Execute deterministic assisted steps via the tool group.
+
+        Returns (outcome, messages); outcome is the tool-group
+        result. Steps are journaled and receipted like any tool
+        execution, labelled deterministic (0 model tokens).
+        """
+        self.store.add_event(
+            job_id, "assisted_deterministic_step", label,
+            task_id=task["id"],
+            data=dict(data or {}, step=step,
+                      tools=[(c.get("function") or {}).get("name")
+                             for c in calls]))
+        messages.append({"role": "assistant", "content": None,
+                         "tool_calls": calls})
+        self.store.update_job(job_id, messages=messages)
+        outcome = self._execute_tool_group(
+            job_id, task, calls, messages, profile, step,
+            {"provider": "assisted-deterministic", "model": ""})
+        return outcome, outcome["messages"]
+
+    def _assisted_terminal(self, job_id, task, outcome, messages, step):
+        """Map a deterministic-group outcome to a task return, or None."""
+        status = outcome.get("status")
+        if status == "interrupted":
+            self._settle_interrupt(job_id, phase="tool_execution",
+                                   task_id=task["id"], step=step,
+                                   messages=messages)
+            return {"status": "paused", "messages": messages}
+        if status == "waiting_approval":
+            self.store.set_status(job_id, "waiting_approval")
+            self.store.update_task(task["id"],
+                                   status="waiting_approval")
+            return {"status": "waiting_approval", "messages": messages}
+        if status == "cancelled":
+            return {"status": "cancelled", "messages": messages}
+        if status == "budget_exhausted":
+            return self._exhaust_budget(
+                job_id, task["id"], step, messages,
+                outcome.get("dimension") or "tool_executions")
+        return None
+
+    def _assisted_router_steps(self, job_id, task, messages, profile,
+                               a_state):
+        """Deterministic first steps for mechanical objectives.
+
+        Returns a terminal task outcome or None to continue into
+        the model loop.
+        """
+        job = self.store.get_job(job_id)
+        workspace = job.get("workspace") or ""
+        classification = _assisted.classify_objective(
+            a_state["objective"], workspace, task.get("criteria"))
+        if not classification:
+            return None
+        step = 0
+        outcome, messages = self._assisted_group(
+            job_id, task, classification["steps"], messages, profile,
+            step, "%s: %s" % (classification["kind"],
+                              classification["rationale"]),
+            {"kind": classification["kind"],
+             "rationale": classification["rationale"]})
+        terminal = self._assisted_terminal(
+            job_id, task, outcome, messages, step)
+        if terminal is not None:
+            terminal["messages"] = messages
+            return terminal
+        for _round in range(2):
+            evidence = _assisted.evidence_entries(
+                self.store, job_id, task["id"])
+            followups = _assisted.followup_steps(
+                classification, evidence, text=a_state["objective"],
+                workspace=workspace)
+            if not followups:
+                break
+            outcome, messages = self._assisted_group(
+                job_id, task, followups, messages, profile, step,
+                "%s followup" % classification["kind"],
+                {"kind": classification["kind"], "followup": True})
+            terminal = self._assisted_terminal(
+                job_id, task, outcome, messages, step)
+            if terminal is not None:
+                terminal["messages"] = messages
+                return terminal
+        # A named-file read that missed triggers list-the-parent.
+        recovered = self._assisted_recovery(
+            job_id, task, messages, profile, step, a_state,
+            journal_before=0)
+        if recovered is not None:
+            return recovered
+        return None
+
+    def _assisted_recovery(self, job_id, task, messages, profile,
+                           step, a_state, journal_before):
+        """Read-miss -> list parent dir (once per path)."""
+        journal = self.store.journal_list(job_id)
+        for row in journal[journal_before:]:
+            if row.get("task_id") not in (task["id"], None, ""):
+                continue
+            try:
+                result = json.loads(row.get("result_json") or "{}")
+                args = json.loads(row.get("args_json") or "{}")
+            except Exception:
+                continue
+            call = _assisted.recovery_step(
+                row.get("tool") or "", args, result,
+                a_state["recovery_done"])
+            if call is None:
+                continue
+            path = (args or {}).get("path") or ""
+            a_state["recovery_done"].add(path)
+            outcome, messages = self._assisted_group(
+                job_id, task, [call], messages, profile, step,
+                "recovery: %s missed; listing parent" % path,
+                {"kind": "recovery", "missed_path": path})
+            self.store.add_event(
+                job_id, "assisted_recovery",
+                "read miss on %s; listed parent" % path,
+                task_id=task["id"], data={"path": path})
+            terminal = self._assisted_terminal(
+                job_id, task, outcome, messages, step)
+            if terminal is not None:
+                terminal["messages"] = messages
+                return terminal
+        return None
+
+    def _assisted_early_exit(self, job_id, task, messages, a_state,
+                             step):
+        """Finish (or direct a finish) when criteria are satisfied.
+
+        Returns a terminal outcome, or None to continue. Force-
+        finish applies only when no text criteria remain: the
+        independent verifier has passed everything, so the task
+        is complete regardless of model prose. Text criteria
+        require the model to state the grounded values, so the
+        model gets a finish directive instead.
+        """
+        job = self.store.get_job(job_id)
+        workspace = job.get("workspace") or ""
+        signature = _assisted.workspace_signature(workspace)
+        evidence = _assisted.evidence_entries(
+            self.store, job_id, task["id"])
+        check_key = (signature, len(evidence))
+        if check_key == a_state["last_checked"]:
+            return None
+        journal = self.store.journal_list(job_id)
+        maybe, _pending = _assisted.cheap_criteria_state(
+            self.store, job_id, workspace, task.get("criteria"),
+            evidence, journal)
+        a_state["last_checked"] = check_key
+        if not maybe:
+            return None
+        _assisted.ground_text_criteria(
+            self.store, job_id, task["id"], task.get("criteria"),
+            evidence)
+        outcome = _verifier.verify_criteria(
+            self.store, job_id, workspace, task.get("criteria"),
+            task_id=task["id"], claim_text="",
+            data_dir=self.data_dir)
+        self.store.add_event(
+            job_id, "verification",
+            "verified" if outcome["verified"] else outcome["reason"],
+            task_id=task["id"],
+            data={"phase": "assisted_early_exit"})
+        if not outcome["verified"]:
+            return None
+        details = "; ".join(
+            "%s: %s" % ((r.get("criterion") or {}).get("type") or "?",
+                        r.get("detail") or "")
+            for r in outcome.get("results") or [])
+        if not _assisted.text_criteria(task.get("criteria")):
+            claim = "Verified complete. %s" % details[:1000]
+            self.store.add_claim(job_id, claim, task_id=task["id"])
+            self.store.update_job(job_id, report=claim,
+                                  messages=messages)
+            self.store.update_task(task["id"],
+                                   status="verified_complete",
+                                   result=claim)
+            self.store.add_event(
+                job_id, "assisted_early_exit",
+                "criteria verified; finished without further "
+                "model calls", task_id=task["id"],
+                data={"mode": "force_finish", "step": step})
+            job_now = self.store.get_job(job_id)
+            self._record_procedure(job_now, task)
+            self._checkpoint(job_id, task["id"], step, messages)
+            return {"status": "verified_complete", "messages": messages}
+        if a_state["finish_directives"] >= \
+                _assisted.MAX_FINISH_DIRECTIVES:
+            self.store.add_event(
+                job_id, "assisted_early_exit",
+                "criteria evidence-satisfied but the model did "
+                "not state the answer after %d directives"
+                % a_state["finish_directives"],
+                task_id=task["id"], data={"mode": "reported"})
+            self.store.update_task(task["id"], status="reported",
+                                   result="criteria evidence-"
+                                          "satisfied; answer not "
+                                          "stated by model")
+            self._checkpoint(job_id, task["id"], step, messages)
+            return {"status": "reported", "messages": messages}
+        a_state["finish_directives"] += 1
+        messages.append({"role": "user", "content":
+                         "[criteria met] Independent verification "
+                         "confirms the acceptance criteria are "
+                         "satisfied by the gathered evidence. "
+                         "Finish now: state the outcome and the "
+                         "key values from the evidence in one or "
+                         "two sentences. Do not call more tools."})
+        self.store.add_event(
+            job_id, "assisted_early_exit",
+            "criteria verified; finish directive %d"
+            % a_state["finish_directives"], task_id=task["id"],
+            data={"mode": "directive", "step": step})
+        self.store.update_job(job_id, messages=messages)
+        return None
+
+    def _assisted_progress_guard(self, job_id, task, messages,
+                                 a_state, step, tool_outcome):
+        """Stagnation directive/escalation; terminal outcome or None."""
+        job = self.store.get_job(job_id)
+        signature = _assisted.workspace_signature(
+            job.get("workspace") or "")
+        result_hash = tool_outcome.get("result_hash") or ""
+        new_info = bool(result_hash) and \
+            result_hash not in a_state["seen_hashes"]
+        a_state["seen_hashes"].add(result_hash)
+        progress = signature != a_state["prev_signature"] or new_info
+        a_state["prev_signature"] = signature
+        if progress:
+            a_state["stagnation"] = 0
+            return None
+        a_state["stagnation"] += 1
+        if a_state["stagnation"] == _assisted.STAGNATION_DIRECTIVE_AT:
+            messages.append({"role": "user", "content":
+                             "[no progress] The last steps changed "
+                             "nothing in the workspace and added no "
+                             "new evidence. Take a different action "
+                             "that changes state or gathers the "
+                             "missing evidence for the unmet "
+                             "criteria, or finish if they are met."})
+            self.store.add_event(
+                job_id, "assisted_progress_guard",
+                "stagnation directive at step %d" % step,
+                task_id=task["id"],
+                data={"stagnation": a_state["stagnation"]})
+            self.store.update_job(job_id, messages=messages)
+            a_state["stagnation_escalated"] = True
+            return None
+        if a_state["stagnation"] >= _assisted.STAGNATION_PAUSE_AT:
+            self.store.add_event(
+                job_id, "assisted_progress_guard",
+                "paused: no progress after %d sterile groups"
+                % a_state["stagnation"], task_id=task["id"],
+                data={"stagnation": a_state["stagnation"]})
+            self.store.set_status(
+                job_id, "paused",
+                error="assisted progress guard: no progress")
+            self.store.update_task(task["id"], status="paused")
+            return {"status": "paused", "messages": messages}
+        return None
+
+    def _assisted_turn(self, job_id, task, result, messages, step,
+                       a_state, tool_schemas):
+        """Assisted processing of one provider turn.
+
+        Mutates result["message"] (calls installed, content
+        cleaned) and returns the action: "calls" (execute),
+        "reprompt" (feedback appended; loop again), "exhausted"
+        (repairs spent; standard failure accounting), or
+        "finish" (claim path).
+        """
+        message = dict(result.get("message") or {})
+        content = message.get("content")
+        calls = list(message.get("tool_calls") or [])
+        presented = {}
+        for schema in tool_schemas or []:
+            fn = (schema or {}).get("function") or {}
+            spec = _tools.get_spec(fn.get("name") or "")
+            if spec is not None:
+                presented[spec.name] = spec
+        if result.get("grammar_applied") \
+                and not a_state["grammar_announced"]:
+            a_state["grammar_announced"] = True
+            self.store.add_event(
+                job_id, "assisted_grammar",
+                "grammar-constrained tool calls active",
+                task_id=task["id"],
+                data={"applied": True,
+                      "fallback": bool(result.get("grammar_fallback"))})
+        elif result.get("grammar_fallback"):
+            self.store.add_event(
+                job_id, "assisted_grammar",
+                "grammar rejected by provider; unconstrained "
+                "fallback with repair layer", task_id=task["id"],
+                data={"applied": False, "fallback": True})
+        from_content = False
+        if not calls:
+            env_calls, finish_text = _assisted.parse_envelope(content)
+            if env_calls:
+                calls = env_calls
+                from_content = True
+            elif finish_text is not None:
+                message["content"] = finish_text
+                message.pop("tool_calls", None)
+                result["message"] = message
+                return "finish"
+            else:
+                extracted, notes = _assisted.extract_calls_lenient(
+                    content, list(presented.values()))
+                if extracted:
+                    calls = extracted
+                    from_content = True
+                    self.store.add_event(
+                        job_id, "assisted_repair",
+                        "extracted %d call(s) from imperfect "
+                        "content" % len(calls), task_id=task["id"],
+                        data={"kind": "extraction", "notes": notes})
+        if not calls:
+            parse_failures = int(result.get("tool_parse_failures") or 0)
+            if parse_failures > 0:
+                return self._assisted_reprompt(
+                    job_id, task, messages, a_state,
+                    "Your last message contained an invalid tool "
+                    "call (%d parse failure(s)). Emit exactly one "
+                    "JSON object: {\"calls\": [{\"tool\": \"<name>\", "
+                    "\"arguments\": {...}}]} for an offered tool, "
+                    "or {\"finish\": \"<summary>\"}. Offered tools: %s."
+                    % (parse_failures,
+                       ", ".join(sorted(presented)) or "none"),
+                    "parse_failure")
+            if _assisted.looks_like_narrated_intent(content):
+                return self._assisted_reprompt(
+                    job_id, task, messages, a_state,
+                    "You described an action but emitted no tool "
+                    "call. Emit the tool call now as "
+                    "{\"calls\": [{\"tool\": \"<name>\", "
+                    "\"arguments\": {...}}]}.",
+                    "narrated_intent")
+            return "finish"
+        # Repair pass over the calls.
+        repaired_calls = []
+        for call in calls:
+            fn = call.get("function") or {}
+            name = fn.get("name") or ""
+            spec = presented.get(name)
+            if spec is None:
+                return self._assisted_reprompt(
+                    job_id, task, messages, a_state,
+                    "Tool %r is not available this turn. Offered "
+                    "tools: %s. Emit a call for an offered tool."
+                    % (name, ", ".join(sorted(presented)) or "none"),
+                    "unknown_tool")
+            raw_args = fn.get("arguments")
+            try:
+                args = json.loads(raw_args or "{}", strict=False)
+            except Exception:
+                args = None
+            if not isinstance(args, dict):
+                return self._assisted_reprompt(
+                    job_id, task, messages, a_state,
+                    "Arguments for %s were not a JSON object. Emit "
+                    "{\"tool\": \"%s\", \"arguments\": {...}} with "
+                    "arguments matching this schema: %s"
+                    % (name, name, json.dumps(spec.schema())),
+                    "args_not_object")
+            error = _assisted.validate_call(spec, args)
+            if error is None:
+                repaired_calls.append(call)
+                continue
+            fixed, repairs_or_error = _assisted.repair_args(
+                spec, args, a_state["repair_context"])
+            if fixed is None:
+                return self._assisted_reprompt(
+                    job_id, task, messages, a_state,
+                    "Invalid arguments for %s: %s. Emit a corrected "
+                    "call matching this schema: %s"
+                    % (name, repairs_or_error,
+                       json.dumps(spec.schema())),
+                    "invalid_args")
+            self.store.add_event(
+                job_id, "assisted_repair",
+                "%s: %s" % (name, "; ".join(repairs_or_error)),
+                task_id=task["id"],
+                data={"kind": "arg_repair", "tool": name,
+                      "repairs": repairs_or_error})
+            repaired_calls.append({
+                "id": call.get("id") or ("assist-" + uuid.uuid4().hex[:12]),
+                "type": "function",
+                "function": {"name": name,
+                             "arguments": json.dumps(fixed)}})
+        message["tool_calls"] = repaired_calls
+        if from_content:
+            # The calls were recovered from content; the raw
+            # envelope/narration would only pollute history.
+            message["content"] = None
+        result["message"] = message
+        return "calls"
+
+    def _assisted_reprompt(self, job_id, task, messages, a_state,
+                           feedback, kind):
+        a_state["repair_attempts"] += 1
+        self.store.add_event(
+            job_id, "assisted_repair",
+            "re-prompt (%s, attempt %d): %s" % (
+                kind, a_state["repair_attempts"], feedback[:200]),
+            task_id=task["id"],
+            data={"kind": "reprompt", "reason": kind,
+                  "attempt": a_state["repair_attempts"]})
+        if a_state["repair_attempts"] > _assisted.MAX_REPAIRS_PER_STEP:
+            return "exhausted"
+        messages.append({"role": "user",
+                         "content": "[assisted repair] %s" % feedback})
+        self.store.update_job(job_id, messages=messages)
+        return "reprompt"
+
     def _call_callable_provider(self, provider, request, job_id):
         """Support complete(request)->dict and legacy (job)->(msg,usage)."""
         try:
@@ -1606,13 +2052,34 @@ class Runtime:
         child_profile = parent_profile
         if requested_profile is not None:
             child_profile = parent_profile.intersect(requested_profile)
+        parent_config = parent["config"] or {}
         child_id = self.create_job(
             goal, criteria=criteria or [], budgets=child_budgets,
-            disclosure_policy=(parent["config"] or {}).get("disclosure_policy", "local_only"),
+            disclosure_policy=parent_config.get("disclosure_policy", "local_only"),
             parent_job_id=parent_job_id, depth=depth, profile=child_profile,
             plan_with_provider=False,
-            budget_preset=(parent["config"] or {}).get(
+            embedding_assist=bool(parent_config.get("embedding_assist")),
+            predictive_routing=bool(
+                parent_config.get("predictive_routing")),
+            assisted_mode=bool(parent_config.get("assisted_mode")),
+            budget_preset=parent_config.get(
                 "budget_preset") or DEFAULT_BUDGET_PRESET)
+        # A bounded sub-task operates on the parent's workspace
+        # files (read the manifest, write the summary). Delegation
+        # is synchronous, so sharing the workspace has no
+        # concurrent writers; repoint the child at the parent
+        # workspace and rebuild its code index there. Without
+        # this the child ran in an empty workspace and could
+        # neither read parent files nor land writes the parent's
+        # criteria can verify.
+        parent_workspace = parent.get("workspace") or ""
+        if parent_workspace:
+            self.store.update_job(child_id, workspace=parent_workspace)
+            try:
+                _context.build_code_index(
+                    self.store, child_id, parent_workspace)
+            except Exception:
+                pass
         self.store.add_event(parent_job_id, "delegated", goal[:300],
                              data={"child_job_id": child_id, "depth": depth,
                                    "max_calls": child_calls})
@@ -1622,6 +2089,14 @@ class Runtime:
         if run_child:
             child = self.run_job(child_id)
             result["child_status"] = child["status"] if child else "unknown"
+            if parent_workspace:
+                # The child may have written files the parent's
+                # retrieval should now see.
+                try:
+                    _context.build_code_index(
+                        self.store, parent_job_id, parent_workspace)
+                except Exception:
+                    pass
         return result
 
     # ---- memory -------------------------------------------------------------
@@ -2349,6 +2824,23 @@ class Runtime:
                 return wait_outcome
             if p_role:
                 task_role = p_role
+        # Assisted mode (flag-controlled): deterministic first
+        # steps for mechanical objectives run before the first
+        # model turn; grammar/repair/early-exit/progress-guard
+        # apply inside the loop. Flag off = today's behavior.
+        assisted = _assisted.enabled_for(self.store.get_job(job_id))
+        a_state = None
+        if assisted:
+            a_state = self._assisted_state(
+                self.store.get_job(job_id), task)
+            routed = self._assisted_router_steps(
+                job_id, task, messages, profile, a_state)
+            if routed is not None:
+                return routed
+            early = self._assisted_early_exit(
+                job_id, task, messages, a_state, step)
+            if early is not None:
+                return early
         while True:
             job = self.store.get_job(job_id)
             if job["status"] == "cancelling":
@@ -2451,6 +2943,13 @@ class Runtime:
                        "current_provider":
                            self._current_provider_for(job_id),
                        "has_private_data": telemetry.get("has_private_data")}
+            if assisted:
+                # Grammar-constrained turns on providers that
+                # support them (the Router decides by profile);
+                # the repair layer covers every other path.
+                request["assisted_mode"] = True
+                request["response_format"] = \
+                    _assisted.build_response_format(tool_schemas)
             try:
                 result = self._call_provider(request, job_id, profile,
                                              disclosure,
@@ -2546,6 +3045,25 @@ class Runtime:
                                        task_id=task_id, step=step,
                                        messages=messages)
                 return {"status": "paused", "messages": messages}
+            assisted_exhausted = False
+            if assisted:
+                action = self._assisted_turn(
+                    job_id, task, result, messages, step, a_state,
+                    tool_schemas)
+                if action == "reprompt":
+                    continue
+                message = result["message"]
+                calls = message.get("tool_calls") or []
+                if action == "exhausted":
+                    # Repairs spent: standard failure accounting
+                    # below (parse-failure branch) takes over.
+                    assisted_exhausted = True
+                    result["tool_parse_failures"] = max(
+                        1, int(result.get("tool_parse_failures") or 0))
+                    calls = []
+                    message = dict(message)
+                    message.pop("tool_calls", None)
+                    result["message"] = message
             if len(calls) > MAX_TOOL_CALLS_PER_TURN:
                 self.store.set_status(job_id, "failed",
                                       error="too many tool calls in one response")
@@ -2585,7 +3103,8 @@ class Runtime:
                       "switched_from":
                           result.get("switched_from") or "",
                       "tool_calls": len(calls)})
-            if not calls and int(result.get("tool_parse_failures") or 0) > 0:
+            if not calls and int(result.get("tool_parse_failures") or 0) > 0 \
+                    and (not assisted or assisted_exhausted):
                 # The model tried to call a tool as content and
                 # the call was invalid. That is not a final claim:
                 # feed back a correction and retry — escalating
@@ -2624,6 +3143,61 @@ class Runtime:
                 continue
             if not calls:
                 claim_text = message.get("content") or ""
+                if assisted:
+                    # Assisted claim check: text criteria must
+                    # be stated in the summary AND grounded in
+                    # gathered evidence. Specific feedback beats
+                    # a generic verification failure.
+                    evidence = _assisted.evidence_entries(
+                        self.store, job_id, task_id)
+                    evidence = evidence + [(
+                        "tool_schemas",
+                        _assisted.contract_text(tool_schemas), {})]
+                    claim_ok, problems = _assisted.claim_check(
+                        claim_text, task["criteria"], evidence)
+                    if claim_ok:
+                        _assisted.ground_text_criteria(
+                            self.store, job_id, task_id,
+                            task["criteria"], evidence)
+                    elif a_state["claim_attempts"] < 3:
+                        a_state["claim_attempts"] += 1
+                        lines = []
+                        for problem in problems:
+                            if problem["in_evidence"] and \
+                                    not problem["in_claim"]:
+                                lines.append(
+                                    "the evidence shows %r but your "
+                                    "summary does not state it; "
+                                    "restate the summary including "
+                                    "that value" % problem["needle"])
+                            elif problem["in_claim"] and \
+                                    not problem["in_evidence"]:
+                                lines.append(
+                                    "your summary states %r but no "
+                                    "tool result grounds it yet; "
+                                    "gather that evidence with a "
+                                    "tool first" % problem["needle"])
+                            else:
+                                lines.append(
+                                    "no evidence yet for %r; gather "
+                                    "it with a tool, then state it"
+                                    % problem["needle"])
+                        messages.append({"role": "user", "content":
+                                         "[claim check] The task "
+                                         "cannot finish yet: %s."
+                                         % "; ".join(lines)})
+                        self.store.add_event(
+                            job_id, "assisted_claim_check",
+                            "; ".join(lines)[:300], task_id=task_id,
+                            data={"problems": problems,
+                                  "attempt":
+                                      a_state["claim_attempts"]})
+                        self.store.update_job(job_id,
+                                              messages=messages)
+                        failures += 1
+                        self._checkpoint(job_id, task_id, step,
+                                         messages)
+                        continue
                 self.store.add_claim(job_id, claim_text, task_id=task_id)
                 self.store.update_job(job_id, report=claim_text,
                                       messages=messages)
@@ -2675,6 +3249,8 @@ class Runtime:
                 self._checkpoint(job_id, task_id, step, messages)
                 return {"status": "reported", "messages": messages}
             # Execute the tool group.
+            journal_before = len(self.store.journal_list(job_id)) \
+                if assisted else 0
             tool_outcome = self._execute_tool_group(
                 job_id, task, calls, messages, profile, step, result)
             messages = tool_outcome["messages"]
@@ -2699,6 +3275,31 @@ class Runtime:
                     or tool_outcome.get("negative")) \
                     and _is_compile_failure(tool_outcome["error_text"]):
                 signals["compile_failures"] += 1
+            if assisted:
+                # A group executed: repair budget resets.
+                # Recovery (read-miss -> list parent), then
+                # criteria-met early exit, then the progress
+                # guard — all before loop/error accounting, so
+                # a satisfied task finishes instead of being
+                # paused for wandering.
+                a_state["repair_attempts"] = 0
+                recovered = self._assisted_recovery(
+                    job_id, task, messages, profile, step, a_state,
+                    journal_before=journal_before)
+                if recovered is not None:
+                    return recovered
+                early = self._assisted_early_exit(
+                    job_id, task, messages, a_state, step)
+                if early is not None:
+                    return early
+                guarded = self._assisted_progress_guard(
+                    job_id, task, messages, a_state, step,
+                    tool_outcome)
+                if guarded is not None:
+                    return guarded
+                if a_state.pop("stagnation_escalated", False):
+                    signals["loop_detected"] = True
+                    task_role = "reasoner"
             # Loop detection: same tool+args+result repeated.
             # Counts are cumulative per signature, not just
             # consecutive: an A,B,A,B cycle (two calls alternating)

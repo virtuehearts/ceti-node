@@ -54,6 +54,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from . import assisted as _assisted
 from . import policy as _policy
 
 ROLES = ("worker", "reasoner", "any")
@@ -585,6 +586,23 @@ def tool_names_from_request(request):
     return names
 
 
+def _inject_assisted_contract(messages, tools):
+    """Append the assisted turn contract to the system message."""
+    contract = _assisted.contract_text(tools)
+    out = []
+    injected = False
+    for message in messages or []:
+        message = dict(message)
+        if not injected and message.get("role") == "system":
+            message["content"] = "%s\n\n%s" % (
+                message.get("content") or "", contract)
+            injected = True
+        out.append(message)
+    if not injected:
+        out.insert(0, {"role": "system", "content": contract})
+    return out
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **kw):
         return None
@@ -992,21 +1010,71 @@ class Router:
                        request.get("messages") or []),
                    "max_tokens": int(request.get("max_tokens") or 1024),
                    "temperature": request.get("temperature", 0.2)}
-        if request.get("tools"):
+        # Assisted mode: on local (non-external) llama.cpp
+        # profiles, constrain the turn to the JSON envelope via
+        # a response-format grammar; the tool schemas ride in
+        # the system contract instead of the tools parameter.
+        # External profiles keep native tool calls (the runtime
+        # repair layer still applies). A provider that rejects
+        # the grammar gets one unconstrained retry, journaled
+        # via the result flags.
+        grammar_applied = False
+        grammar_fallback = False
+        if request.get("assisted_mode") \
+                and request.get("response_format") \
+                and not profile.external:
+            payload["response_format"] = request["response_format"]
+            payload["messages"] = _inject_assisted_contract(
+                payload["messages"], request.get("tools") or [])
+            grammar_applied = True
+        elif request.get("tools"):
             payload["tools"] = request["tools"]
             payload["tool_choice"] = "auto"
         started = time.time()
-        raw = self._call_transport(profile, payload, request)
+        try:
+            raw = self._call_transport(profile, payload, request)
+        except ProviderError as exc:
+            if grammar_applied and getattr(exc, "status", None) \
+                    in (400, 422):
+                payload = {"model": profile.model,
+                           "messages": normalize_messages(
+                               request.get("messages") or []),
+                           "max_tokens": int(
+                               request.get("max_tokens") or 1024),
+                           "temperature":
+                               request.get("temperature", 0.2)}
+                if request.get("tools"):
+                    payload["tools"] = request["tools"]
+                    payload["tool_choice"] = "auto"
+                raw = self._call_transport(profile, payload, request)
+                grammar_applied = False
+                grammar_fallback = True
+            else:
+                raise
         latency = time.time() - started
         try:
             message = raw["choices"][0]["message"]
         except Exception:
             raise ProviderError("provider returned a malformed response") from None
         normalized = _normalize_message(message)
-        # Content tool-call fallback for models that emit calls as
-        # text (structured tool_calls stay authoritative).
+        # Grammar envelope (assisted mode): the constrained turn
+        # is one JSON object — calls or finish. Parse it into
+        # the standard shape; if the server ignored the grammar
+        # the content fallback below still applies.
         tool_call_source = "structured" if normalized.get("tool_calls") else "none"
         parse_failures = 0
+        if grammar_applied and not normalized.get("tool_calls"):
+            env_calls, finish_text = _assisted.parse_envelope(
+                normalized.get("content"))
+            if env_calls:
+                normalized["tool_calls"] = env_calls
+                normalized["content"] = None
+                tool_call_source = "grammar"
+            elif finish_text is not None:
+                normalized["content"] = finish_text
+                tool_call_source = "grammar"
+        # Content tool-call fallback for models that emit calls as
+        # text (structured tool_calls stay authoritative).
         if not normalized.get("tool_calls") and request.get("tools"):
             calls, cleaned, parse_failures = parse_content_tool_calls(
                 normalized.get("content"), tool_names_from_request(request))
@@ -1062,6 +1130,8 @@ class Router:
                 "escalation_reason": selection["escalation_reason"],
                 "tool_call_source": tool_call_source,
                 "tool_parse_failures": parse_failures,
+                "grammar_applied": grammar_applied,
+                "grammar_fallback": grammar_fallback,
                 "gpu": gpu_info() if not profile.external else None}
 
 
