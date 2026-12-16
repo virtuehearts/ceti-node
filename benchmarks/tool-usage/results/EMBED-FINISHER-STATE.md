@@ -8,9 +8,14 @@ Do not touch assisted-mode worker files (uncommitted: RESULTS.md, run_tool_usage
 - A/B runner ALREADY RUNNING detached (pid 1912, `run_assist_ab.py --resume assist-ab-qwen3b-base-1797245782.json --skip-test20`, port 11465, log `results/assist-ab-base-suite.log`). It gate-waits on LoRA ports; do NOT launch a duplicate. It will finish off t09/t10 then run ON.
 - Calibration script written: `benchmarks/tool-usage/calibrate_predictive.py` (LOO + leave-one-task-out, engine constants K=12/MIN_SIM=0.20/MIN_EVID=3/MIN_NB=6). Outcomes: terminal tasks from 4 off stores + Gemma suite. No `outcome` embeddings exist in stores (OFF condition doesn't record them) — calibration builds from raw task outcomes. Script launched; writes `results/predictive-calibration.json` + `.md`.
 
+## Calibration DONE (2026-12-16 ~04:35Z)
+61 outcomes (47 base-3B, 12 unknown-model, 2 gemma), 12 task groups.
+LOO: coverage 53/61, hit 0.83, Brier 0.11; route-away (confident p<0.4) n=8 actual fail 1.0; keep n=45 success 0.711.
+LOTO: coverage 51/61, hit 0.843, Brier 0.089; route-away n=10 actual fail 1.0; keep n=41 success 0.732; top bucket [0.75-1] actual 0.909 (n=33); middle buckets actual 0.0 (small n, miscalibrated downward).
+Verdict shaping: strong route-away signal, weak precise probability; one model at volume — meaningful calibration needs >=30 outcomes/model across >=15 task shapes. Files: predictive-calibration.json/.md committed.
+
 ## Running / next
-1. Calibration script (background exec) → read aggregates from predictive-calibration.json.
-2. A/B runner (pid 1912) → when off=12/12 and ON completes, aggregate from the JSON (suite_summary rates per condition).
+1. A/B runner pid 1912 is SIGSTOPped (pause watcher; LoRA probe8 chain active on 11462 as of 04:29Z). When LoRA server goes down and stays down, SIGCONT 1912 if nothing else resumes it (its own gate yields between tasks). Then aggregate OFF vs ON from the JSON.
 3. Capture assist-surfacing screenshot if a window allows (scripted provider OK, label it).
 4. Predictive A/B vs reactive: only if a window opens after LoRA rescore + assisted-mode measurement; else stage fixture + report pending.
 5. PROGRESS entry (next § after assisted-mode §11) + verdict + recommended defaults; commit results + entry; run full suite; report.
