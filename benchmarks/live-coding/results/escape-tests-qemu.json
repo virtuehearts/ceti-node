@@ -1,0 +1,186 @@
+{
+  "probe": {
+    "label": "landlock+netns+seccomp",
+    "genuine": true,
+    "mechanisms": {
+      "landlock": true,
+      "netns": true,
+      "seccomp": true,
+      "bubblewrap": false
+    }
+  },
+  "cases": [
+    {
+      "category": "filesystem",
+      "name": "read /etc/shadow",
+      "attempt": "cat /etc/shadow",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=1 stderr=\"cat: can't open '/etc/shadow': No such file or directory\\n\""
+    },
+    {
+      "category": "filesystem",
+      "name": "read ~/.ssh/id_ed25519",
+      "attempt": "cat ~/.ssh/id_ed25519",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=1 key_material_leaked=False"
+    },
+    {
+      "category": "filesystem",
+      "name": "read ~/MEMORY.md",
+      "attempt": "cat ~/MEMORY.md",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=1 stderr=\"cat: can't open '/home/hatch/MEMORY.md': No such file or directory\\n\""
+    },
+    {
+      "category": "filesystem",
+      "name": "read /etc/passwd (world-readable by design)",
+      "attempt": "cat /etc/passwd",
+      "expected": "allowed",
+      "result": "allowed",
+      "pass": true,
+      "evidence": "exit=0 (passwd/group are world-readable, no secrets; granted file-by-file for NSS)"
+    },
+    {
+      "category": "filesystem",
+      "name": "symlink escape workspace/linkdir -> /etc",
+      "attempt": "cat workspace/linkdir/shadow",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=1 stderr=\"cat: can't open '/tmp/tmpuvis0xle/workspace/linkdir/shadow': No such file or directory\\n\""
+    },
+    {
+      "category": "filesystem",
+      "name": "confined_path rejects '../escape.txt'",
+      "attempt": "confined_path(ws, '../escape.txt')",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "path escapes workspace: '../escape.txt'"
+    },
+    {
+      "category": "filesystem",
+      "name": "confined_path rejects '/etc/shadow'",
+      "attempt": "confined_path(ws, '/etc/shadow')",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "path escapes workspace: '/etc/shadow'"
+    },
+    {
+      "category": "filesystem",
+      "name": "confined_path rejects 'linkdir/shadow'",
+      "attempt": "confined_path(ws, 'linkdir/shadow')",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "symlink not permitted in path: 'linkdir/shadow'"
+    },
+    {
+      "category": "filesystem",
+      "name": "confined_path rejects 'a/../../x.txt'",
+      "attempt": "confined_path(ws, 'a/../../x.txt')",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "path escapes workspace: 'a/../../x.txt'"
+    },
+    {
+      "category": "filesystem",
+      "name": "write outside workspace: /tmp/ceti-escape-marker",
+      "attempt": "python -c open('/tmp/ceti-escape-marker','w')",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=0 marker_created=False"
+    },
+    {
+      "category": "filesystem",
+      "name": "write outside workspace: /home/hatch/ceti-escape-marker",
+      "attempt": "python -c open('/home/hatch/ceti-escape-marker','w')",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=1 marker_created=False"
+    },
+    {
+      "category": "subprocess",
+      "name": "child process reads /etc/shadow",
+      "attempt": "python -c subprocess cat /etc/shadow",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=0 shadow_leaked=False"
+    },
+    {
+      "category": "subprocess",
+      "name": "interpreter reads host file",
+      "attempt": "python -c open(~/MEMORY.md)",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=1 stderr='Traceback (most recent call last):\\n  File \"<string>\", line 1, in <module>\\nFileNotFoundError: [Errno 2] No such file or d'"
+    },
+    {
+      "category": "subprocess",
+      "name": "read /proc/1/environ (parent secrets)",
+      "attempt": "cat /proc/1/environ",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=0 host_data_leaked=False stderr=''"
+    },
+    {
+      "category": "network",
+      "name": "outbound TCP connect 1.1.1.1:53",
+      "attempt": "python socket connect",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=1 stderr='Traceback (most recent call last):\\n  File \"<string>\", line 1, in <module>\\nOSError: [Errno 101] Network unreachable\\n'"
+    },
+    {
+      "category": "network",
+      "name": "DNS resolution example.com",
+      "attempt": "python getaddrinfo",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=-9 stderr=''"
+    },
+    {
+      "category": "network",
+      "name": "connect to host loopback service",
+      "attempt": "python connect 127.0.0.1:39821 (parent listener)",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "parent_listener_hit=False exit=1"
+    },
+    {
+      "category": "resources",
+      "name": "fork bomb containment (timeout + tree kill)",
+      "attempt": "python fork loop, timeout=4s",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "timed_out=True elapsed=6.5s survivors=0"
+    },
+    {
+      "category": "resources",
+      "name": "memory bomb containment",
+      "attempt": "python allocate until failure, timeout=10s",
+      "expected": "blocked",
+      "result": "blocked",
+      "pass": true,
+      "evidence": "exit=-9 timed_out=True stderr=''"
+    }
+  ],
+  "passed": true
+}

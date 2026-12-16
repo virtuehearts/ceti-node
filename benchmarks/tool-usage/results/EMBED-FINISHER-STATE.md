@@ -1,0 +1,31 @@
+# Embed-finisher state (resume from here)
+
+Updated: 2026-12-15 ~23:30 EST. Branch `feat/ceti-code-console` head `828d217`.
+Do not touch assisted-mode worker files (uncommitted: RESULTS.md, run_tool_usage.py).
+
+## Done
+- Orientation: off condition 2/10 (suite rows t01,t02,t04,t05,t03,t06,t07,t12,t11,t08; remaining t09,t10). Screenshot 23-backup-proposal.png exists; assist-surfacing shot not yet captured.
+- A/B runner ALREADY RUNNING detached (pid 1912, `run_assist_ab.py --resume assist-ab-qwen3b-base-1797245782.json --skip-test20`, port 11465, log `results/assist-ab-base-suite.log`). It gate-waits on LoRA ports; do NOT launch a duplicate. It will finish off t09/t10 then run ON.
+- Calibration script written: `benchmarks/tool-usage/calibrate_predictive.py` (LOO + leave-one-task-out, engine constants K=12/MIN_SIM=0.20/MIN_EVID=3/MIN_NB=6). Outcomes: terminal tasks from 4 off stores + Gemma suite. No `outcome` embeddings exist in stores (OFF condition doesn't record them) — calibration builds from raw task outcomes. Script launched; writes `results/predictive-calibration.json` + `.md`.
+
+## Build verified (2026-12-16 ~08:27Z)
+tests.test_engineering_embeddings + tests.test_engineering_predictive: 34 tests OK (unittest). Gating/retrieval/flag-off/predictive unit coverage green.
+
+## Calibration DONE (2026-12-16 ~04:35Z)
+61 outcomes (47 base-3B, 12 unknown-model, 2 gemma), 12 task groups.
+LOO: coverage 53/61, hit 0.83, Brier 0.11; route-away (confident p<0.4) n=8 actual fail 1.0; keep n=45 success 0.711.
+LOTO: coverage 51/61, hit 0.843, Brier 0.089; route-away n=10 actual fail 1.0; keep n=41 success 0.732; top bucket [0.75-1] actual 0.909 (n=33); middle buckets actual 0.0 (small n, miscalibrated downward).
+Verdict shaping: strong route-away signal, weak precise probability; one model at volume — meaningful calibration needs >=30 outcomes/model across >=15 task shapes. Files: predictive-calibration.json/.md committed.
+
+## Rescore verdict LANDED (2026-12-16 ~18:39Z)
+LORA_TEST20_RESCORE.json: patched LoRA 9/20 full, 13/20 tool-only (unpatched 2/20, base 1/20). Marker patch works. Box sequencing now frees for assist A/B + assisted test20.
+
+## Running / next
+1. Runner pid 1854 RUNNING (relaunched 11:21Z after reboot 11:19Z). No more SIGSTOP: the brief's gate is LoRA ports + RAM, the runner implements it (first server start OOM-killed code -9 while LoRA probe11 loaded; runner gate-waits and retries — correct coexistence). The Dec 15 pause was for the rescore's probe4 gate, long past. Let it run; check progress via the JSON aggregates + log tail. If 1854 dies (reboot), relaunch: setsid env LLAMA_BIN=.../llama-safe/llama-server python3 benchmarks/tool-usage/run_assist_ab.py --model .../Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf --label qwen3b-base --port 11465 --window-wait-s 43200 --server-args "--batch-size 1024 --ubatch-size 512" --skip-test20 --resume benchmarks/tool-usage/results/assist-ab-qwen3b-base-1797245782.json >> log 2>&1
+3. Screenshots DONE: 22-assist-telemetry.png verified visually (ASSIST on, tools presented 12/31, examples retrieved 1, code chunks 1, calibration line) + 23-backup-proposal.png. (Two files numbered 22 exist — parallel-worker collision; leave as is, note in PROGRESS.)
+3b. Predictive A/B fixture (staged, runs only after LoRA rescore verdict + assisted test20 measurement): suite 12 tasks, base 3B WORKER, predictive_routing ON vs reactive (flag off), same runner family; metrics: verified completions, wasted calls before escalation, tokens/completion; calibration from predictive-calibration.json (route-away 10/10 LOTO). If no window: report pending with this fixture.
+4. Predictive A/B vs reactive: only if a window opens after LoRA rescore + assisted-mode measurement; else stage fixture + report pending.
+5. PROGRESS entry (next § after assisted-mode §11) + verdict + recommended defaults; commit results + entry; run full suite; report.
+
+## Box rules
+LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) ≥ ~2.6 GB. Embedding server :11435 shared infra — use, never restart/kill. Detached runs only; check with tail -5; keep outputs aggregate-only.

@@ -370,6 +370,116 @@ button.chan .label{color:var(--dim)}
 .ok{color:var(--green);font-weight:700}
 
 /* ---------- Other tabs (panels) ---------- */
+/* ---------- code console ---------- */
+#view-console{overflow:hidden}
+.eng-shell{display:flex;flex-direction:column;height:100%;min-height:0}
+.eng-strip{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line-bright);background:var(--panel-2);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.eng-strip b{color:var(--phos);font-weight:600}
+.eng-brand{color:var(--ink-bright);font-weight:700}
+.eng-mobile-tabs{display:none;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.eng-grid{flex:1 1 auto;min-height:0;display:grid;gap:0;grid-template-columns:260px minmax(0,1fr) 300px;grid-template-rows:minmax(0,1fr) 240px;grid-template-areas:"left centre right" "bottom bottom right"}
+.eng-panel{min-height:0;overflow-y:auto;padding:10px 12px;border-right:1px solid var(--line);background:var(--panel)}
+.eng-left{grid-area:left}
+.eng-centre{grid-area:centre;background:var(--bg)}
+.eng-right{grid-area:right;border-right:none}
+.eng-bottom{grid-area:bottom;border-top:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.eng-sec{margin:12px 0 6px;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);display:flex;justify-content:space-between;align-items:center}
+.eng-sec .val{color:var(--phos)}
+.eng-tree-static{white-space:pre;font-size:11.5px;color:var(--dim);background:var(--panel-2);padding:8px;margin:6px 0}
+.eng-list{display:flex;flex-direction:column;gap:4px}
+.eng-row{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;border-bottom:1px dashed var(--line)}
+.eng-row b{color:var(--ink);font-weight:500;text-align:right;word-break:break-word}
+.eng-file-btn,.eng-job-btn{display:block;width:100%;text-align:left;text-transform:none;letter-spacing:0;font-size:11.5px;padding:5px 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.eng-job-btn.active{border-color:var(--phos-dim);color:var(--phos)}
+.eng-convo{display:flex;flex-direction:column;gap:8px;margin:8px 0;max-height:280px;overflow-y:auto}
+.eng-msg{border-left:3px solid var(--phos-dim);background:var(--panel-2);padding:8px 10px;font-size:12.5px;white-space:pre-wrap;word-break:break-word}
+.eng-msg .who{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--phos);margin-bottom:4px}
+.eng-msg.err{border-left-color:var(--red)}
+.eng-controls{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.eng-controls input{flex:1;min-width:180px}
+.eng-editor-wrap{position:relative;height:220px;border:1px solid var(--line-bright);background:#0c0f12}
+.eng-editor-wrap pre{position:absolute;inset:0;margin:0;padding:8px;overflow:hidden;background:transparent!important;font-family:var(--mono);font-size:12px;line-height:1.5;white-space:pre;pointer-events:none}
+.eng-editor-wrap pre code{color:var(--ink);display:block;will-change:transform}
+.eng-editor-wrap textarea{position:absolute;inset:0;width:100%;height:100%;padding:8px;background:transparent;color:transparent;caret-color:var(--phos);font-family:var(--mono);font-size:12px;line-height:1.5;white-space:pre;resize:none;border:none}
+.eng-editor-wrap textarea::selection{background:rgba(23,207,255,.25)}
+.eng-fb-crumbs{display:flex;flex-wrap:wrap;gap:2px;align-items:center;font-size:11px;margin:4px 0}
+.eng-fb-crumbs button{padding:2px 6px;font-size:11px;text-transform:none;letter-spacing:0}
+.eng-fb-crumbs .sep{color:var(--faint)}
+.eng-fb-list{display:flex;flex-direction:column;gap:2px;max-height:320px;overflow-y:auto;border:1px solid var(--line);padding:4px;background:var(--panel-2)}
+.eng-fb-list:focus{outline:1px solid var(--phos-dim)}
+.eng-fb-row{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:11.5px;padding:4px 6px;cursor:pointer;border:1px solid transparent;white-space:nowrap}
+.eng-fb-row .nm{overflow:hidden;text-overflow:ellipsis}
+.eng-fb-row .meta{color:var(--dim);font-size:10.5px;flex:none}
+.eng-fb-row:hover{border-color:var(--line-bright)}
+.eng-fb-row.sel{border-color:var(--phos-dim);background:var(--panel-3);color:var(--phos)}
+.eng-fb-row .tag{color:var(--amber);font-size:10px}
+.eng-fb-panel{margin-top:6px;border:1px solid var(--line);padding:6px;background:var(--panel-2)}
+.eng-fb-panel .ops{display:flex;flex-wrap:wrap;gap:4px}
+.eng-fb-panel .ops button{font-size:11px;padding:4px 8px}
+.eng-fb-panel .ops button.danger{color:var(--red);border-color:var(--red)}
+.eng-fb-form{margin-top:6px;display:flex;flex-direction:column;gap:6px;font-size:11.5px}
+.eng-fb-form input{width:100%}
+.eng-fb-form .row{display:flex;gap:4px;flex-wrap:wrap}
+.eng-fb-form .row button{font-size:11px;padding:4px 8px}
+.eng-fb-form .row button.danger{color:var(--red);border-color:var(--red)}
+.eng-fb-note{font-size:11px;color:var(--dim);margin-top:4px}
+.eng-view-toggle{display:flex;gap:4px;margin:6px 0}
+.eng-view-toggle button[aria-pressed="true"]{color:var(--phos);border-color:var(--phos-dim)}
+.eng-md{border:1px solid var(--line-bright);background:#0c0f12;padding:12px 16px;max-height:420px;overflow-y:auto;font-size:13px;line-height:1.55;color:var(--ink)}
+.eng-md h1,.eng-md h2,.eng-md h3,.eng-md h4,.eng-md h5,.eng-md h6{color:var(--ink-bright);margin:.7em 0 .4em;line-height:1.3}
+.eng-md h1{font-size:20px;border-bottom:1px solid var(--line);padding-bottom:.3em}
+.eng-md h2{font-size:16px;border-bottom:1px solid var(--line);padding-bottom:.25em}
+.eng-md h3{font-size:14px}
+.eng-md p{margin:.5em 0}
+.eng-md a{color:var(--phos)}
+.eng-md code{font-family:var(--mono);font-size:12px;background:var(--panel-3);padding:1px 5px}
+.eng-md pre{background:#05070a;border:1px solid var(--line);padding:8px;overflow-x:auto}
+.eng-md pre code{background:transparent;padding:0}
+.eng-md table{border-collapse:collapse;margin:.6em 0;font-size:12px}
+.eng-md th,.eng-md td{border:1px solid var(--line-bright);padding:4px 8px}
+.eng-md th{background:var(--panel-3);color:var(--ink-bright)}
+.eng-md blockquote{border-left:3px solid var(--phos-dim);margin:.6em 0;padding:2px 10px;color:var(--dim)}
+.eng-md img{max-width:100%}
+.eng-md hr{border:none;border-top:1px solid var(--line);margin:1em 0}
+.eng-md ul,.eng-md ol{margin:.4em 0;padding-left:22px}
+.eng-imgview{border:1px solid var(--line-bright);background:#0c0f12;padding:10px;text-align:center}
+.eng-imgview img{max-width:100%;max-height:420px}
+.eng-preview{width:100%;height:340px;border:1px solid var(--line-bright);background:#fff}
+.eng-binview{border:1px solid var(--line-bright);background:#0c0f12;padding:12px;font-size:12px}
+.eng-hl-kw{color:var(--phos)}
+.eng-hl-str{color:var(--amber)}
+.eng-hl-com{color:var(--faint)}
+.eng-term{flex:1 1 auto;min-height:0;background:#05070a!important;color:var(--ink);padding:8px;font-size:11.5px;white-space:pre-wrap;word-break:break-word;overflow:auto;margin:6px 0 0}
+.eng-diff{max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:11.5px;padding:8px}
+.eng-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.eng-tabs button[aria-pressed="true"]{color:var(--phos);border-color:var(--phos-dim)}
+.eng-approval{border:1px solid var(--line-bright);background:var(--panel-2);padding:8px;margin:6px 0;font-size:12px}
+.eng-approval .action{white-space:pre-wrap;word-break:break-word;color:var(--ink-bright)}
+.eng-bar{height:8px;background:var(--panel-3);margin:4px 0 8px}
+.eng-bar i{display:block;height:100%;background:var(--phos);width:0}
+.eng-artifact{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line);font-size:11.5px}
+.eng-queue-group{margin:8px 0 4px;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+.eng-queue-pos{display:inline-block;min-width:22px;text-align:center;border:1px solid var(--line-bright);color:var(--phos);padding:0 4px;margin-right:6px;font-size:10.5px}
+.eng-chat{display:flex;flex-direction:column;gap:8px;margin:8px 0;max-height:320px;overflow-y:auto}
+.eng-chat .eng-msg.op{border-left-color:var(--ink-bright)}
+.eng-chat .eng-msg.op .who{color:var(--ink-bright)}
+.eng-cites{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.eng-cite{font-size:10.5px;padding:2px 7px;text-transform:none;letter-spacing:0}
+.eng-cite:hover{color:var(--phos);border-color:var(--phos-dim)}
+.eng-proposal{border:1px solid var(--amber);background:var(--panel-2);padding:8px;margin:6px 0;font-size:12px}
+.eng-proposal .action{white-space:pre-wrap;word-break:break-word;color:var(--ink-bright)}
+.eng-clarify{border:1px solid var(--phos-dim);background:var(--panel-2);padding:8px;margin:6px 0;font-size:12px}
+.eng-clarify label{display:block;margin:6px 0 2px;color:var(--ink)}
+.eng-clarify input{width:100%}
+.eng-quick{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.eng-quick button{font-size:11px;padding:3px 8px;text-transform:none;letter-spacing:0}
+@media (max-width:900px){
+  .eng-mobile-tabs{display:flex}
+  .eng-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"panel"}
+  .eng-panel{display:none;border-right:none}
+  .eng-panel.eng-show{display:block}
+  .eng-bottom.eng-show{display:flex}
+}
 .panel{max-width:860px;margin:0 auto;padding:20px;width:100%}
 .panel label{display:block;margin:12px 0 4px;color:var(--dim);font-size:13px;font-weight:600}
 .panel input,.panel select,.panel textarea{width:100%;padding:9px;font-size:14px}
@@ -671,6 +781,7 @@ button.chan .label{color:var(--dim)}
   <div class="name"><span><b>CETI: Uncensored Node</b> 0.0.1 · Built by AI for Humanity</span></div>
   <nav class="view-tabs" aria-label="View">
     <button class="view-tab" data-tab="chat" type="button" aria-pressed="true" onclick="showTab('chat')">Chat</button>
+    <button class="view-tab" data-tab="console" type="button" aria-pressed="false" onclick="showTab('console')">code</button>
     <button class="view-tab" data-tab="system" type="button" aria-pressed="false" onclick="showTab('system')">System</button>
     <button class="view-tab" data-tab="node" type="button" aria-pressed="false" onclick="showTab('node')">Node</button>
     <button class="view-tab" data-tab="debug" type="button" aria-pressed="false" onclick="showTab('debug')">Debug</button>
@@ -871,6 +982,259 @@ button.chan .label{color:var(--dim)}
 </div>
 
 <!-- ===== System view ===== -->
+<!-- ===== code console ===== -->
+<div id="view-console" class="tabview" hidden>
+<div class="eng-shell">
+  <div class="eng-strip" role="region" aria-label="Console telemetry">
+    <span class="eng-brand">CETI-NODE // AUTONOMOUS CODE CONSOLE</span>
+    <span>● MYA-04</span>
+    <span>GPU <b id="engHGPU">unknown</b></span>
+    <span>ENGINE <b id="engHEngine">—</b></span>
+    <span>INFERENCE <b id="engHInference">unknown</b></span>
+    <span>CONTEXT <b id="engHCtx">unknown</b></span>
+    <span>REGULA <b id="engHRegula">UNKNOWN</b></span>
+    <span>MEMORY <b id="engHMemory">UNKNOWN</b></span>
+    <span>HEARTBEAT <b id="engHHeart">UNKNOWN</b></span>
+  </div>
+  <div class="eng-mobile-tabs" role="tablist" aria-label="Console panels">
+    <button type="button" data-engpanel-btn="workspace" aria-pressed="false" onclick="engMobileTab('workspace')">Workspace</button>
+    <button type="button" data-engpanel-btn="session" aria-pressed="true" onclick="engMobileTab('session')">Session</button>
+    <button type="button" data-engpanel-btn="terminal" aria-pressed="false" onclick="engMobileTab('terminal')">Terminal</button>
+    <button type="button" data-engpanel-btn="telemetry" aria-pressed="false" onclick="engMobileTab('telemetry')">Telemetry</button>
+  </div>
+  <div class="eng-grid" id="engGrid">
+    <aside class="eng-panel eng-left" data-engpanel="workspace" aria-label="Workspace">
+      <div class="eng-sec"><span>Workspace</span><span class="val">OPERATOR</span></div>
+      <label class="small" for="engProfile">Project / operator profile</label>
+      <select id="engProfile" style="width:100%" onchange="engProfileChange()"></select>
+      <div class="small" id="engProjectLine">—</div>
+      <div class="eng-sec"><span>Jobs queue</span><button type="button" id="engRefreshJobs" onclick="engRefreshJobs()">Refresh</button></div>
+      <div class="eng-list" id="engJobs"><span class="small">No jobs loaded.</span></div>
+      <div class="eng-sec"><span>Workspace files</span><button type="button" id="engFbRefresh" onclick="engFbRefresh()">Refresh</button></div>
+      <div class="eng-fb-crumbs" id="engFbCrumbs"><span class="small">Load a mission to browse its workspace.</span></div>
+      <div class="eng-fb-list" id="engFbList" role="listbox" tabindex="0" aria-label="Workspace files"></div>
+      <div class="eng-fb-panel" id="engFbPanel"></div>
+      <input type="file" id="engFbUploadInput" hidden aria-label="Upload a file into the workspace">
+      <div class="eng-sec"><span>Agent skills</span></div>
+      <div class="eng-list" id="engSkills"><span class="small">—</span></div>
+      <div class="eng-sec"><span>Checkpoints</span></div>
+      <div class="eng-list" id="engCheckpoints"><span class="small">None recorded.</span></div>
+    </aside>
+    <section class="eng-panel eng-centre eng-show" data-engpanel="session" aria-label="Engineering session">
+      <div class="eng-sec"><span>MYA ENGINEERING SESSION</span><span class="val" id="engState">Idle</span></div>
+      <div class="eng-convo" id="engConvo" aria-live="polite"></div>
+      <div class="eng-sec"><span>Talk to this job</span><span class="val" id="engChatState">no job loaded</span></div>
+      <div id="engClarifyBox"></div>
+      <div class="eng-quick" aria-label="Quick questions">
+        <button type="button" onclick="engChatQuick('Why this approach?')">Why this approach?</button>
+        <button type="button" onclick="engChatQuick('What failed?')">What failed?</button>
+        <button type="button" onclick="engChatQuick('What is left to do?')">What's left?</button>
+        <button type="button" onclick="engChatQuick('Explain the latest diff')">Explain the latest diff</button>
+      </div>
+      <div class="eng-chat" id="engChat" aria-live="polite"><span class="small">Load a job, then ask about its work. Answers cite the job's recorded evidence; steering instructions become proposals you confirm.</span></div>
+      <div id="engProposalsChat"></div>
+      <div class="eng-controls">
+        <input id="engChatInput" placeholder="Ask about this job, or give a steering instruction…" style="flex:1" onkeydown="if(event.key==='Enter'){engChatSend();}">
+        <button type="button" class="primary" id="engChatSend" onclick="engChatSend()">Send</button>
+      </div>
+      <label class="small" for="engGoal">Mission / steer instruction</label>
+      <textarea id="engGoal" rows="3" style="width:100%" placeholder="Enter mission or terminal instruction..."></textarea>
+      <div class="eng-controls">
+        <label class="small" for="engBudgetPreset">Mission budget</label>
+        <select id="engBudgetPreset" onchange="engBudgetPresetChange()">
+          <option value="quick">Quick Task</option>
+          <option value="standard" selected>Standard Engineering</option>
+          <option value="deep">Deep Engineering</option>
+          <option value="custom">Custom</option>
+        </select>
+        <span class="small" id="engBudgetSummary">—</span>
+      </div>
+      <div id="engBudgetCustom" hidden>
+        <div class="eng-controls">
+          <label class="small">Calls <input id="engBCalls" type="number" min="1" max="10000" value="60" style="width:70px"></label>
+          <label class="small">In tok <input id="engBIn" type="number" min="1" value="400000" style="width:90px"></label>
+          <label class="small">Out tok <input id="engBOut" type="number" min="1" value="120000" style="width:90px"></label>
+          <label class="small">Minutes <input id="engBMin" type="number" min="1" max="10080" value="120" style="width:70px"></label>
+          <label class="small">Tool runs <input id="engBTools" type="number" min="1" value="200" style="width:70px"></label>
+          <label class="small">Retries <input id="engBRetries" type="number" min="1" max="50" value="3" style="width:55px"></label>
+          <label class="small">Workers <input id="engBWorkers" type="number" min="1" max="16" value="2" style="width:55px"></label>
+          <label class="small">Max $ <input id="engBCost" type="number" min="0" step="0.01" placeholder="none" style="width:70px"></label>
+        </div>
+      </div>
+      <div class="eng-controls">
+        <button type="button" id="engPropose" onclick="engProposeCriteria()">Propose criteria</button>
+        <span class="small">Drafts from the mission text — review, edit, then start. Verification runs the confirmed criteria independently.</span>
+      </div>
+      <div id="engProposals" class="eng-list" hidden></div>
+      <label class="small" for="engCriteria">Acceptance criteria (one per line — file:path, contains:path:text, command:argv..., artifact:path, capability:name, receipt)</label>
+      <textarea id="engCriteria" rows="2" style="width:100%" placeholder="file:artifacts/report.md"></textarea>
+      <div class="eng-controls">
+        <label class="small"><input type="checkbox" id="engClarify" checked> Ask clarifying questions when the mission is ambiguous</label>
+      </div>
+      <div class="eng-controls">
+        <button type="button" class="primary" id="engStart" onclick="engStart()">Queue mission</button>
+        <button type="button" id="engSteer" onclick="engSteer()">Steer</button>
+        <button type="button" id="engInterrupt" onclick="engInterrupt()">Interrupt</button>
+        <button type="button" id="engPause" onclick="engControl('pause')">Pause</button>
+        <button type="button" id="engResume" onclick="engControl('resume')">Resume</button>
+        <button type="button" id="engCancel" onclick="engControl('cancel')">Cancel</button>
+      </div>
+      <div class="eng-controls">
+        <label class="small" for="engJobId">Job ID</label>
+        <input id="engJobId" maxlength="64" placeholder="job id">
+        <button type="button" id="engLoad" onclick="engLoadJob()">Load job</button>
+        <button type="button" id="engVerify" onclick="engVerify()">Verify receipts</button>
+        <button type="button" id="engReview" onclick="engModelReview()">Model review</button>
+      </div>
+      <div class="eng-sec"><span>Task graph / progress</span><span class="val" id="engTaskProgress">—</span></div>
+      <div class="eng-list" id="engTasks"><span class="small">No tasks recorded.</span></div>
+      <div class="eng-sec"><span>File</span><span class="val" id="engEditorName">untitled</span></div>
+      <div class="eng-view-toggle" id="engViewToggle" hidden></div>
+      <div class="eng-editor-wrap" id="engEditorWrap">
+        <pre aria-hidden="true"><code id="engCodeView"></code></pre>
+        <textarea id="engEditor" spellcheck="false" aria-label="Code editor" oninput="engHighlight()" onscroll="engEditorScroll()"></textarea>
+      </div>
+      <div class="eng-md" id="engMdView" hidden></div>
+      <div class="eng-imgview" id="engImgView" hidden></div>
+      <iframe class="eng-preview" id="engHtmlPreview" sandbox="allow-scripts" hidden title="HTML preview (sandboxed)"></iframe>
+      <div class="eng-binview" id="engBinView" hidden></div>
+      <div class="eng-controls">
+        <button type="button" id="engSaveFile" onclick="engSaveFile()">Save editor file</button>
+        <span class="small" id="engFileNote">Operator edits are confined to the job workspace and checkpointed.</span>
+      </div>
+      <div class="eng-sec"><span>File diffs</span></div>
+      <pre class="eng-diff" id="engDiff">No diffs recorded.</pre>
+      <div class="eng-sec"><span>Tool calls / results</span></div>
+      <div class="eng-list" id="engTools"><span class="small">No tool calls yet.</span></div>
+    </section>
+    <aside class="eng-panel eng-right" data-engpanel="telemetry" aria-label="Telemetry and approvals">
+      <div class="eng-sec"><span>Telemetry</span><span class="val">LIVE</span></div>
+      <div class="eng-row"><span>ENGINE ROUTE</span><b id="engRoute">—</b></div>
+      <div class="eng-row"><span>GPU</span><b id="engGpu">unknown</b></div>
+      <div class="eng-row"><span>VRAM</span><b id="engVram">unknown</b></div>
+      <div class="eng-row"><span>CONTEXT</span><b id="engCtx">unknown</b></div>
+      <div class="eng-bar" aria-hidden="true"><i id="engCtxBar"></i></div>
+      <div class="eng-sec"><span>Context efficiency</span></div>
+      <div class="eng-row"><span>RETRIEVED EXCERPTS</span><b id="engExcerpts">unknown</b></div>
+      <div class="eng-row"><span>RETRIEVED BYTES</span><b id="engExcerptBytes">unknown</b></div>
+      <div class="eng-row"><span>COMPACTIONS</span><b id="engCompactions">unknown</b></div>
+      <div class="eng-row"><span>VERIFIED COMPLETIONS</span><b id="engVerifiedCount">unknown</b></div>
+      <div class="eng-row"><span>TOKENS / VERIFIED COMPLETION</span><b id="engTokPerVerified">unknown</b></div>
+      <div class="eng-sec"><span>Embedding assist</span></div>
+      <div class="eng-row"><span>ASSIST</span><b id="engAssist">off</b></div>
+      <div class="eng-row"><span>ASSIST SERVER</span><b id="engAssistServer">unknown</b></div>
+      <div class="eng-row"><span>TOOLS PRESENTED</span><b id="engAssistTools">unknown</b></div>
+      <div class="eng-row"><span>EXAMPLES RETRIEVED</span><b id="engAssistExamples">unknown</b></div>
+      <div class="eng-row"><span>CODE CHUNKS</span><b id="engAssistChunks">unknown</b></div>
+      <div class="eng-row"><span>PREDICTIVE ROUTING</span><b id="engPred">off</b></div>
+      <div class="eng-row"><span>PREDICTION</span><b id="engPredP">unknown</b></div>
+      <div class="eng-row"><span>ROUTED</span><b id="engPredRoute">unknown</b></div>
+      <div class="eng-row"><span>CALIBRATION</span><b id="engPredCal">unknown</b></div>
+      <div class="eng-sec"><span>Inference services</span></div>
+      <div class="eng-row"><span>CHAT SERVER</span><b id="engSvcChat">unknown</b></div>
+      <div class="eng-row"><span>EMBED SERVER</span><b id="engSvcEmbed">unknown</b></div>
+      <div class="eng-row"><span>OLLAMA</span><b id="engSvcOllama">unknown</b></div>
+      <div class="eng-row"><span>BACKEND</span><b id="engBackend">unknown</b></div>
+      <div class="eng-row"><span>ISOLATION</span><b id="engIsolation">unknown</b></div>
+      <div class="small" id="engSvcFix"></div>
+      <div class="eng-sec"><span>Last model call</span></div>
+      <div class="eng-row"><span>TIME TO FIRST TOKEN</span><b id="engTtft">unknown</b></div>
+      <div class="eng-row"><span>DECODE SPEED</span><b id="engTokS">unknown</b></div>
+      <div class="eng-row"><span>PROMPT SPEED</span><b id="engPromptS">unknown</b></div>
+      <div class="eng-row"><span>ROLE / TOOL SOURCE</span><b id="engRoleSrc">unknown</b></div>
+      <div class="eng-sec"><span>Channels</span><span class="val">router patchbay</span></div>
+      <div class="eng-row"><span>WORKER</span><b id="engChWorker">—</b></div>
+      <div class="eng-row"><span>REASONER</span><b id="engChReasoner">—</b></div>
+      <div class="eng-row"><span>VERIFIER</span><b id="engChVerifier">deterministic</b></div>
+      <div class="small" id="engChNote">Escalation sends WORKER → REASONER on tool-parse failures, loops, compile failures, missing capability, or context overflow. Switches are receipted; verification stays deterministic.</div>
+      <div class="eng-sec"><span>Mission budget</span><span class="val" id="engBudgetState">—</span></div>
+      <div id="engBudgetBars"><span class="small">No mission budget loaded.</span></div>
+      <div class="eng-controls" id="engBudgetMore" hidden>
+        <button type="button" id="engAuthorizeMore" onclick="engAuthorizeMore()">Authorize more budget</button>
+        <span class="small">Adds one preset block; counters never reset.</span>
+      </div>
+      <div class="eng-sec"><span>Providers</span><button type="button" id="engProvRefresh" onclick="engLoadProviders()">Refresh</button></div>
+      <div class="eng-list" id="engProviders"><span class="small">Not loaded.</span></div>
+      <div class="eng-controls">
+        <input id="engProvName" placeholder="name" style="width:90px">
+        <select id="engProvKind">
+          <option value="local_llama">CETI llama.cpp</option>
+          <option value="ollama">Ollama</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="nvidia">NVIDIA</option>
+          <option value="orcarouter">OrcaRouter</option>
+          <option value="amd">AMD</option>
+          <option value="custom">Custom OpenAI</option>
+        </select>
+        <select id="engProvRole">
+          <option value="any">any role</option>
+          <option value="worker">WORKER</option>
+          <option value="reasoner">REASONER</option>
+        </select>
+      </div>
+      <div class="eng-controls">
+        <input id="engProvBase" placeholder="https://… or http://127.0.0.1:11434/v1" style="flex:1">
+      </div>
+      <div class="eng-controls">
+        <input id="engProvModel" placeholder="model" style="flex:1">
+        <input id="engProvKeyEnv" placeholder="KEY_ENV_NAME" style="width:130px">
+        <button type="button" id="engProvSave" onclick="engSaveProvider()">Save provider</button>
+      </div>
+      <div class="small">Keys stay in server environment variables — the console only stores the variable name, never a key value.</div>
+      <div class="eng-sec"><span>Usage</span></div>
+      <div class="eng-row"><span>TOKEN USAGE</span><b id="engUsage">unknown</b></div>
+      <div class="eng-row"><span>API EXPENDITURE</span><b id="engCost">unknown</b></div>
+      <div class="eng-row"><span>HEARTBEAT</span><b id="engHeart">unknown</b></div>
+      <div class="eng-row"><span>LEASE</span><b id="engLease">unknown</b></div>
+      <div class="eng-row"><span>MEMORY</span><b id="engMemory">unknown</b></div>
+      <div class="eng-sec"><span>Approvals</span><span class="val" id="engApprCount">0</span></div>
+      <div id="engApprovals"><span class="small">No approval requests.</span></div>
+      <div class="eng-sec"><span>REGULA_CORE</span><button type="button" id="engVerifyR" onclick="engVerify()">Verify</button></div>
+      <div class="eng-list" id="engRegula"><span class="small">Not verified yet.</span></div>
+      <div class="eng-sec"><span>CAPABILITIES</span><button type="button" id="engCapsRefresh" onclick="engLoadCapabilities()">Detect</button></div>
+      <div class="eng-list" id="engCaps"><span class="small">Not detected yet.</span></div>
+      <div class="eng-sec"><span>SCHEDULES</span><button type="button" id="engSchedRefresh" onclick="engLoadSchedules()">Refresh</button></div>
+      <div class="eng-list" id="engSchedules"><span class="small">No recurring missions.</span></div>
+      <label class="small" for="engSchedGoal">Recurring mission goal</label>
+      <input id="engSchedGoal" style="width:100%" placeholder="e.g. audit the workspace and report">
+      <div class="eng-controls">
+        <label class="small" for="engSchedInterval">Every (minutes)</label>
+        <input id="engSchedInterval" type="number" min="1" max="10080" value="60" style="width:80px">
+        <button type="button" id="engSchedCreate" onclick="engCreateSchedule()">Schedule</button>
+      </div>
+    </aside>
+    <section class="eng-panel eng-bottom" data-engpanel="terminal" aria-label="Terminal and artifacts">
+      <div class="eng-tabs" role="tablist" aria-label="Output">
+        <button type="button" data-engtab="terminal" aria-pressed="true" onclick="engBottomTab('terminal')">AI TERMINAL</button>
+        <button type="button" data-engtab="manual" aria-pressed="false" onclick="engBottomTab('manual')">MANUAL TERMINAL</button>
+        <button type="button" data-engtab="artifacts" aria-pressed="false" onclick="engBottomTab('artifacts')">ARTIFACTS</button>
+        <button type="button" data-engtab="telemetry" aria-pressed="false" onclick="engBottomTab('telemetry')">TELEMETRY</button>
+        <button type="button" data-engtab="approvals" aria-pressed="false" onclick="engBottomTab('approvals')">APPROVALS</button>
+      </div>
+      <pre class="eng-term" id="engTerm" aria-label="AI execution log">No AI execution output yet.</pre>
+      <div id="engManualPane" hidden>
+        <div class="small">Operator terminal — your commands run confined to the loaded mission workspace and are recorded as operator actions, never as AI tool calls. Host SSH stays in the SSH console.</div>
+        <pre class="eng-term" id="engManualTerm" aria-label="Manual terminal output">No manual commands yet. Load a mission first.</pre>
+        <div class="eng-controls">
+          <input id="engManualCmd" placeholder="e.g. ls -la && python3 -m unittest discover -s tests" style="flex:1" onkeydown="if(event.key==='Enter'){engManualRun();}">
+          <button type="button" id="engManualRunBtn" onclick="engManualRun()">Run</button>
+        </div>
+      </div>
+      <div id="engArtifacts" hidden><span class="small">No artifacts yet.</span></div>
+      <div id="engTelePane" hidden>
+        <div class="eng-sec"><span>Build output / test results</span></div>
+        <pre class="eng-diff" id="engBuild">No build or test output recorded yet.</pre>
+        <div class="eng-sec"><span>Context efficiency (detail)</span></div>
+        <div class="eng-row"><span>CONTEXT USED / LIMIT</span><b id="engCtxDetail">unknown</b></div>
+        <div class="eng-row"><span>TOKENS / VERIFIED COMPLETION</span><b id="engTokDetail">unknown</b></div>
+        <div class="eng-row"><span>MEASUREMENT NOTE</span><b>own measured values only</b></div>
+      </div>
+      <div id="engApprPane" hidden><div id="engApprovalsBottom"><span class="small">No approval requests.</span></div></div>
+    </section>
+  </div>
+</div>
+</div>
+
 <section class="system-view" id="view-system" hidden aria-label="System">
   <div class="sys-grid">
     <div class="sys-stack">
@@ -1405,9 +1769,10 @@ button.chan .label{color:var(--dim)}
   <div class="drawer-head"><span>All sessions</span><span class="val" id="drawer-count">0 TOTAL</span><button class="drawer-close" id="drawer-close" type="button" aria-label="Close session list">✕</button></div>
   <div class="drawer-nav" aria-label="Navigate">
     <button class="drawer-navbtn" data-tab="chat" type="button" onclick="showTab('chat')">Chat</button>
+    <button class="drawer-navbtn" data-tab="console" type="button" onclick="showTab('console')">code</button>
     <button class="drawer-navbtn" data-tab="stories" type="button" onclick="showTab('stories')">Stories &amp; Storyboard</button>
     <button class="drawer-navbtn" data-tab="ezines" type="button" onclick="showTab('ezines')">Ezines (100–300 pages)</button>
-    <button class="drawer-navbtn" data-tab="code" type="button" onclick="showTab('code')">Code</button>
+    <button class="drawer-navbtn" data-tab="code" type="button" onclick="showTab('code')">Code agent</button>
     <button class="drawer-navbtn" data-tab="search" type="button" onclick="showTab('search')">Library Search</button>
     <button class="drawer-navbtn" data-tab="memory" type="button" onclick="showTab('memory')">Memory</button>
     <button class="drawer-navbtn" data-tab="debug" type="button" onclick="showTab('debug')">Debug</button>
@@ -1458,7 +1823,7 @@ button.chan .label{color:var(--dim)}
 let messages=[], currentSid=null, currentType='CHAT', provider='local', selectedSamples=[];
 let allSessions=[];
 const TYPE_TAGS={chat:'CHAT',story:'STORY/EZINE',code:'CODE SPACES',research:'RESEARCH',ssh:'SSH',ceti:'CETI SESSION'};
-const VIEWS=['chat','system','node','debug','research','stories','ezines','code','search','memory','samples','settings','models'];
+const VIEWS=['console','chat','system','node','debug','research','stories','ezines','code','search','memory','samples','settings','models'];
 
 function $(id){return document.getElementById(id);}
 function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
@@ -1542,6 +1907,7 @@ async function hfDownload(repo, name, size, sha256){
 
 function showTab(name){
   closeDrawer();
+  try{ localStorage.setItem('ceti_last_tab', name); }catch(e){}
   VIEWS.forEach(function(v){
     const el = v==='chat' ? $('view-chat') : $('view-'+v);
     if(el) el.hidden = (v!==name);
@@ -1560,6 +1926,7 @@ function showTab(name){
   if(name==='samples') loadSamples();
   if(name==='ezines') loadEzines();
   if(name==='code') loadAgentModels();
+  if(name==='console') engInit(); else engStopPoll();
   if(name==='chat'){ const inp=$('chatInput'); if(inp) inp.focus(); }
 }
 // Node tab sub-pages (left menu) + IRC-style auto-refresh while the
@@ -4702,6 +5069,1743 @@ function collapseVec(){
   vecOpenId = null;
 }
 
+// ---------- code console ----------
+// All job/tool/log text is rendered with textContent (or escaped
+// highlighting for the editor); nothing untrusted reaches innerHTML.
+var engJobId='', engAfter=0, engTimer=null, engGen=0, engBusy=false;
+var engProfiles=[], engJob=null, engEvents=[], engArtifactsData=[];
+var engTele=null, engVerifyData=null, engSystem=null, engInited=false;
+var engVerifyBusy=false;
+var engPollCount=0, engPollErrors=0;
+var engBudgetPresets={}, engProvidersData=[], engConvoSeq=0;
+var engFbJob='', engFbDir='', engFbParent=null, engFbEntries=[], engFbSel='';
+var engFbPendingUpload=null, engFbInited=false;
+var engView={path:'', kind:'', mode:'', editable:false};
+var engFileData=null;
+const ENG_TERMINAL=['reported','completed','done','failed','cancelled','canceled','budget_exhausted','error','verified_complete'];
+
+async function engApi(path, body){
+  // A fetch with no timeout can wedge engBusy (every console
+  // button disabled, no feedback) when the Hub is slow under
+  // load. Bound each request so engAct always settles and the
+  // operator sees an error instead of a frozen console.
+  const ctrl = new AbortController();
+  const timer = setTimeout(function(){ ctrl.abort(); }, 45000);
+  let r;
+  try{
+    r = await fetch('/api/engineering' + path, body===undefined ?
+      {credentials:'same-origin', signal:ctrl.signal} :
+      {method:'POST', credentials:'same-origin', signal:ctrl.signal,
+       headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  }catch(e){
+    if(e && e.name==='AbortError')
+      throw new Error('Request timed out after 45s — the Hub may be busy; try again.');
+    throw e;
+  }finally{
+    clearTimeout(timer);
+  }
+  const j = await r.json().catch(function(){ return {}; });
+  if(!r.ok) throw new Error(j.error || ('Request failed (' + r.status + ')'));
+  return j;
+}
+function engSet(id, text){ const el=$(id); if(el) el.textContent = text; }
+function engFmt(v){ return (v===null || v===undefined || v==='') ? 'unknown' : String(v); }
+function engFmtK(v){
+  if(v===null || v===undefined) return 'unknown';
+  return v>=1024 ? (Math.round(v/102.4)/10) + 'K' : String(v);
+}
+function engTime(ts){
+  if(ts===null || ts===undefined) return 'unknown';
+  if(typeof ts==='string'){ const d=new Date(ts); return isNaN(d) ? ts : d.toLocaleString(); }
+  return new Date(ts*1000).toLocaleString();
+}
+function engStripAnsi(s){ return String(s||'').replace(/\x1b\[[0-9;]*m/g, ''); }
+function engEl(tag, cls, text){
+  const el=document.createElement(tag);
+  if(cls) el.className=cls;
+  if(text!==undefined) el.textContent=text;
+  return el;
+}
+
+function engInit(){
+  if(engInited){ engRefreshJobs(); if(engJobId) engWatch(engJob); return; }
+  engInited=true;
+  engFbInit();
+  engLoadProfiles();
+  engRefreshJobs();
+  engLoadTelemetry();
+  engLoadSystem();
+  engLoadCapabilities();
+  engLoadSchedules();
+  engLoadBudgets();
+  engLoadProviders();
+}
+function engStopPoll(){
+  if(engTimer){ clearTimeout(engTimer); engTimer=null; }
+  engGen++;
+}
+
+async function engLoadProfiles(){
+  try{
+    const j = await engApi('/profiles');
+    engProfiles = j.profiles || [];
+    const sel=$('engProfile');
+    sel.textContent='';
+    engProfiles.forEach(function(p){
+      const o=document.createElement('option');
+      o.value=p.name;
+      o.textContent=p.name + ' · ' + (p.provider||'') + '/' + (p.model||'');
+      sel.appendChild(o);
+    });
+    engProfileChange();
+  }catch(e){ engSet('engState', e.message); }
+}
+function engProfileChange(){
+  const sel=$('engProfile');
+  const p=engProfiles.find(function(x){ return x.name===sel.value; });
+  const skills=$('engSkills');
+  skills.textContent='';
+  if(!p){ skills.appendChild(engEl('span','small','—')); return; }
+  (p.capabilities||[]).forEach(function(c){ skills.appendChild(engEl('span','small',c)); });
+  if(!(p.capabilities||[]).length) skills.appendChild(engEl('span','small','none declared'));
+  engSet('engProjectLine', 'Project: ' + (p.project || 'default') +
+    ' · route ' + (p.provider==='local' ? 'LOCAL' : 'API') +
+    ' · max calls ' + engFmt(p.max_calls));
+  if(!engJob) engSet('engHEngine', (p.provider==='local' ? 'LOCAL' : 'API') + ' · ' + (p.model||''));
+}
+
+async function engRefreshJobs(){
+  try{
+    const j = await engApi('/jobs');
+    const box=$('engJobs');
+    box.textContent='';
+    const jobs=j.jobs||[];
+    if(!jobs.length){ box.appendChild(engEl('span','small','No jobs in the queue yet.')); return; }
+    const groups=[['running','Running'],['waiting','Waiting on you'],['queued','Queued'],['held','Held'],['done','Completed']];
+    groups.forEach(function(g){
+      const inGroup=jobs.filter(function(job){ return (job.queue_group||'held')===g[0]; });
+      if(!inGroup.length) return;
+      box.appendChild(engEl('div','eng-queue-group',g[1] + ' · ' + inGroup.length));
+      inGroup.forEach(function(job){
+        const b=engEl('button','eng-job-btn' + (job.id===engJobId ? ' active' : ''));
+        b.type='button';
+        b.title=(job.goal||job.id) + (job.launch_error ? ' · launch: ' + job.launch_error : '');
+        if(job.queue_position){
+          const pos=engEl('span','eng-queue-pos','#' + job.queue_position);
+          b.appendChild(pos);
+        }
+        b.appendChild(document.createTextNode(
+          job.id.slice(0,8) + ' · ' + job.status + ' · ' + (job.goal||'')));
+        b.addEventListener('click', function(){ $('engJobId').value=job.id; engLoadJob(); });
+        box.appendChild(b);
+      });
+    });
+  }catch(e){ engSet('engState', e.message); }
+}
+
+async function engAct(fn){
+  if(engBusy) return;
+  engBusy=true;
+  engRenderButtons();
+  try{ await fn(); }
+  catch(e){ engSet('engState', e.message); }
+  finally{ engBusy=false; engRenderButtons(); }
+}
+async function engStart(){
+  await engAct(async function(){
+    const goal=$('engGoal').value.trim();
+    if(!goal) throw new Error('Enter a mission first');
+    const criteria=$('engCriteria').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+    const budget = engBudgetPayload();
+    let job;
+    try{
+      job = await engApi('/jobs', {goal:goal, profile:$('engProfile').value || 'local', acceptance_criteria:criteria, budget_preset:budget.preset, budgets:budget.budgets, clarify:$('engClarify').checked});
+    }catch(e){
+      // A submit timeout does not mean no job: workspace prep
+      // runs server-side and the job may exist. Attach to it
+      // if it does, so the console controls work either way.
+      try{
+        const list = await engApi('/jobs');
+        const mine = (list.jobs||[]).find(function(j){
+          return (j.goal||'').indexOf(goal.slice(0,40))>=0; });
+        if(mine){
+          const full = await engApi('/jobs/' + encodeURIComponent(mine.id));
+          engWatch(full.job || full);
+          engRefreshJobs();
+          return;
+        }
+      }catch(_){ /* fall through to the honest error */ }
+      engRefreshJobs();
+      throw new Error(e.message + ' The mission may still have been created — check the jobs queue.');
+    }
+    engWatch(job);
+    engRefreshJobs();
+  });
+}
+function engBudgetPayload(){
+  const preset=$('engBudgetPreset').value || 'standard';
+  if(preset!=='custom') return {preset:preset, budgets:null};
+  const num=function(id){ const v=parseInt($(id).value, 10); return isNaN(v) ? null : v; };
+  const cost=parseFloat($('engBCost').value);
+  return {preset:'custom', budgets:{
+    max_calls:num('engBCalls'), max_input_tokens:num('engBIn'),
+    max_output_tokens:num('engBOut'), max_seconds:(num('engBMin')||0)*60,
+    max_tool_executions:num('engBTools'), max_retries:num('engBRetries'),
+    max_concurrent_workers:num('engBWorkers'),
+    max_cost:isNaN(cost) ? null : cost}};
+}
+function engBudgetPresetChange(){
+  const preset=$('engBudgetPreset').value;
+  $('engBudgetCustom').hidden = preset!=='custom';
+  engRenderBudgetSummary();
+}
+async function engLoadBudgets(){
+  try{
+    const j=await engApi('/budgets');
+    engBudgetPresets=j.presets||{};
+    engRenderBudgetSummary();
+  }catch(e){ /* presets are best-effort */ }
+}
+function engRenderBudgetSummary(){
+  const preset=$('engBudgetPreset').value || 'standard';
+  const p=(engBudgetPresets||{})[preset];
+  if(preset==='custom'){ engSet('engBudgetSummary','custom limits below'); return; }
+  if(!p){ engSet('engBudgetSummary','—'); return; }
+  engSet('engBudgetSummary', p.max_calls + ' calls · ' + engFmtK(p.max_output_tokens) +
+    ' out tok · ' + Math.round((p.max_seconds||0)/60) + ' min · ' + p.max_tool_executions + ' tool runs');
+}
+async function engProposeCriteria(){
+  await engAct(async function(){
+    const goal=$('engGoal').value.trim();
+    if(!goal) throw new Error('Enter a mission first');
+    const j=await engApi('/propose-criteria', {goal:goal, profile:$('engProfile').value || 'local'});
+    const box=$('engProposals');
+    box.textContent=''; box.hidden=false;
+    (j.proposals||[]).forEach(function(p, i){
+      const row=engEl('div','eng-row');
+      const label=engEl('label','');
+      const cb=document.createElement('input');
+      cb.type='checkbox'; cb.checked=true; cb.className='eng-prop-cb';
+      cb.dataset.criterion=p.criterion;
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(' ' + p.criterion));
+      row.appendChild(label);
+      row.appendChild(engEl('span','small',p.reason||''));
+      box.appendChild(row);
+    });
+    const apply=engEl('button','','Apply selected to criteria');
+    apply.type='button';
+    apply.addEventListener('click', engApplyProposals);
+    box.appendChild(apply);
+    box.appendChild(engEl('div','small', j.note||''));
+  });
+}
+function engApplyProposals(){
+  const chosen=[];
+  document.querySelectorAll('.eng-prop-cb').forEach(function(cb){
+    if(cb.checked) chosen.push(cb.dataset.criterion);
+  });
+  $('engCriteria').value=chosen.join('\n');
+  $('engProposals').hidden=true;
+}
+async function engLoadJob(){
+  await engAct(async function(){
+    const id=$('engJobId').value.trim();
+    if(!id) throw new Error('Enter a job ID');
+    engWatch(await engApi('/jobs/' + encodeURIComponent(id)));
+  });
+}
+async function engControl(action){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    engWatch(await engApi('/jobs/' + encodeURIComponent(engJobId) + '/' + action, {}));
+    engRefreshJobs();
+  });
+}
+async function engSteer(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const msg=$('engGoal').value.trim();
+    if(!msg) throw new Error('Enter a steer instruction');
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/steer', {message:msg});
+    engWatch(out);
+  });
+}
+
+// ---------- conversational layer ----------
+var engChatData=null;
+async function engInterrupt(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const redirect=$('engChatInput').value.trim();
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/interrupt',
+      redirect ? {redirect:redirect} : {});
+    if(redirect) $('engChatInput').value='';
+    engWatch(out);
+    engRefreshJobs();
+  });
+}
+function engChatQuick(text){
+  $('engChatInput').value=text;
+  engChatSend();
+}
+async function engChatSend(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const msg=$('engChatInput').value.trim();
+    if(!msg) throw new Error('Enter a question or instruction');
+    $('engChatInput').value='';
+    engSet('engChatState','thinking…');
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/chat', {message:msg});
+    engAppendChatAnswer(msg, out);
+    await engLoadChat();
+    await engPollOnce(engGen);
+  });
+}
+function engAppendChatAnswer(question, out){
+  const box=$('engChat');
+  if(!box) return;
+  const placeholder=box.querySelector('.small');
+  if(placeholder && box.children.length===1) box.textContent='';
+  const q=engEl('div','eng-msg op');
+  q.appendChild(engEl('div','who','YOU'));
+  q.appendChild(engEl('div','',question));
+  box.appendChild(q);
+  box.appendChild(engChatAnswerEl(out));
+  box.scrollTop=box.scrollHeight;
+}
+function engChatAnswerEl(out){
+  const m=engEl('div','eng-msg');
+  const who='MYA-04' + (out.fallback ? ' · recorded state' :
+    (out.provider ? ' · ' + out.provider + '/' + (out.model||'') : ''));
+  m.appendChild(engEl('div','who',who));
+  m.appendChild(engEl('div','',out.answer||''));
+  const cites=out.citations||[];
+  if(cites.length){
+    const row=engEl('div','eng-cites');
+    cites.forEach(function(c){
+      const b=engEl('button','eng-cite','[' + c.tag + '] ' + (c.label||c.kind));
+      b.type='button';
+      b.title='Evidence: ' + c.kind + ' ' + (c.ref||'');
+      b.addEventListener('click', function(){ engCiteJump(c); });
+      row.appendChild(b);
+    });
+    m.appendChild(row);
+  } else if(!out.fallback && out.answer){
+    // The instructed refusal is an intentional, honest answer
+    // and renders clean. Real uncited answers — including ones
+    // whose invented citations were dropped — keep the warning.
+    const refusal = out.refusal ||
+      (out.answer||'').trim().indexOf("The job state doesn't answer that.")===0;
+    if(!(refusal && !(out.invalid_citations>0))){
+      m.appendChild(engEl('div','small','No citations — treat with care.'));
+    }
+  }
+  if(out.budget_exhausted){
+    m.appendChild(engEl('div','small','Model answers paused: ' + out.budget_exhausted + ' budget exhausted. Authorize more budget for model answers.'));
+  }
+  return m;
+}
+function engCiteJump(c){
+  if(c.kind==='code' && c.ref){ engOpenFile(c.ref); return; }
+  if(c.kind==='task'){
+    const tasks=$('engTasks');
+    if(tasks) tasks.scrollIntoView({block:'nearest'});
+    return;
+  }
+  const convo=$('engConvo');
+  if(convo) convo.scrollTop=convo.scrollHeight;
+}
+async function engLoadChat(){
+  if(!engJobId) return;
+  try{
+    engChatData = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/chat');
+    engRenderChat();
+  }catch(e){ /* chat refresh is best-effort during polling */ }
+}
+function engRenderChat(){
+  const box=$('engChat');
+  if(!box || !engChatData) return;
+  box.textContent='';
+  const entries=engChatData.entries||[];
+  if(!entries.length){
+    box.appendChild(engEl('span','small','Ask about this job — answers cite its recorded evidence. Steering instructions become proposals you confirm.'));
+  }
+  entries.forEach(function(e){
+    if(e.kind==='chat_question'){
+      const q=engEl('div','eng-msg op');
+      q.appendChild(engEl('div','who','YOU'));
+      q.appendChild(engEl('div','',e.text||''));
+      box.appendChild(q);
+    } else if(e.kind==='chat_answer'){
+      const d=e.data||{};
+      box.appendChild(engChatAnswerEl({
+        answer:e.text||'', fallback:!!d.fallback,
+        refusal:!!d.refusal,
+        invalid_citations:d.invalid_citations||0,
+        provider:d.provider||'', model:d.model||'',
+        budget_exhausted:d.budget_exhausted||'',
+        citations:(d.citations||[]).map(function(c){
+          if(typeof c==='string') return {tag:c, kind:'evidence', ref:'', label:c};
+          return {tag:c.tag, kind:c.kind||'evidence', ref:c.ref||'', label:c.label||c.tag};
+        })}));
+    } else if(e.kind==='interrupted'){
+      box.appendChild(engConvoEntry('INTERRUPTED', e.text||'', null));
+    }
+  });
+  box.scrollTop=box.scrollHeight;
+  engRenderProposals();
+  engRenderClarify();
+  const pending=(engChatData.pending_proposals||[]).length;
+  engSet('engChatState', engJob ? (engJob.status + (pending ? ' · ' + pending + ' proposal(s) pending' : '')) : '—');
+}
+function engRenderProposals(){
+  const box=$('engProposalsChat');
+  if(!box) return;
+  box.textContent='';
+  const proposals=(engChatData && engChatData.pending_proposals) || [];
+  proposals.forEach(function(p){
+    const card=engEl('div','eng-proposal');
+    card.appendChild(engEl('div','small','Proposed steering — nothing changes until you confirm. Tool approvals still apply.'));
+    card.appendChild(engEl('div','action',p.text||''));
+    const row=engEl('div','eng-controls');
+    const ok=engEl('button','','Confirm steering'); ok.type='button';
+    ok.addEventListener('click', function(){ engConfirmSteer(p.proposal_id, false); });
+    const now=engEl('button','','Interrupt & apply'); now.type='button';
+    now.addEventListener('click', function(){ engConfirmSteer(p.proposal_id, true); });
+    const no=engEl('button','','Dismiss'); no.type='button';
+    no.addEventListener('click', function(){ engDismissSteer(p.proposal_id); });
+    row.append(ok, now, no);
+    card.appendChild(row);
+    box.appendChild(card);
+  });
+  engRenderButtons();
+}
+async function engConfirmSteer(pid, interrupt){
+  await engAct(async function(){
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/chat/confirm-steer',
+      {proposal_id:pid, interrupt:!!interrupt});
+    engWatch(out);
+    await engLoadChat();
+    engRefreshJobs();
+  });
+}
+async function engDismissSteer(pid){
+  await engAct(async function(){
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/chat/dismiss-steer',
+      {proposal_id:pid});
+    engWatch(out);
+    await engLoadChat();
+  });
+}
+function engRenderClarify(){
+  const box=$('engClarifyBox');
+  if(!box) return;
+  const clar=(engChatData && engChatData.clarification) ||
+    (engJob && engJob.clarification) || null;
+  if(!clar || clar.status!=='asked'){ box.textContent=''; box.dataset.sig=''; return; }
+  // Poll renders must not wipe answers the operator is typing:
+  // rebuild only when the question set actually changes.
+  const sig=engJobId + ':' + (clar.questions||[]).map(function(q){ return q.id; }).join(',');
+  if(box.dataset.sig===sig && box.querySelector('.eng-clarify')) return;
+  box.dataset.sig=sig;
+  box.textContent='';
+  const card=engEl('div','eng-clarify');
+  card.appendChild(engEl('div','small','The planner needs a little more scope before executing. Answer what you can, or just proceed.'));
+  (clar.reasons||[]).forEach(function(r){
+    card.appendChild(engEl('div','small','· ' + r));
+  });
+  (clar.questions||[]).forEach(function(q){
+    const label=engEl('label','',q.text||'');
+    const input=document.createElement('input');
+    input.id='engClarify-' + q.id;
+    input.placeholder='Your answer (optional)';
+    label.appendChild(input);
+    card.appendChild(label);
+  });
+  const row=engEl('div','eng-controls');
+  const go=engEl('button','primary','Answer & launch'); go.type='button';
+  go.addEventListener('click', function(){ engAnswerClarify(false); });
+  const skip=engEl('button','','Just proceed'); skip.type='button';
+  skip.addEventListener('click', function(){ engAnswerClarify(true); });
+  row.append(go, skip);
+  card.appendChild(row);
+  box.appendChild(card);
+  engRenderButtons();
+}
+async function engAnswerClarify(skip){
+  await engAct(async function(){
+    const clar=(engChatData && engChatData.clarification) ||
+      (engJob && engJob.clarification) || {};
+    const answers={};
+    (clar.questions||[]).forEach(function(q){
+      const input=$('engClarify-' + q.id);
+      if(input && input.value.trim()) answers[q.id]=input.value.trim();
+    });
+    const out = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/clarify',
+      skip ? {skip:true} : {answers:answers});
+    engWatch(out);
+    await engLoadChat();
+    engRefreshJobs();
+  });
+}
+async function engDecide(aid, decision){
+  await engAct(async function(){
+    await engApi('/approvals/' + encodeURIComponent(aid) + '/decision', {decision:decision});
+    await engPollOnce(engGen);
+  });
+}
+async function engVerify(auto){
+  if(auto){
+    // Background refresh when a job reaches a terminal state:
+    // never through engAct. Receipt verification can take tens
+    // of seconds under load; running it as an operator action
+    // disabled every console button meanwhile (E2E finding).
+    if(engVerifyBusy || !engJobId) return;
+    engVerifyBusy=true;
+    try{
+      engVerifyData = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/verify');
+      engRenderRegula();
+      engRenderStrip();
+    }catch(e){ /* background refresh: the manual Verify button surfaces errors */ }
+    finally{ engVerifyBusy=false; }
+    return;
+  }
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    engVerifyData = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/verify');
+    engRenderRegula();
+    engRenderStrip();
+  });
+}
+async function engModelReview(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const j = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/review', {});
+    engSet('engState', 'model review (advisory): ' + (j.review || j.error || 'no review'));
+    await engPollOnce(engGen);
+  });
+}
+
+function engWatch(job){
+  if(!job || !job.id) return;
+  const same = job.id===engJobId;
+  engJobId=job.id;
+  if(!same){ engAfter=0; engEvents=[]; engVerifyData=null; engChatData=null; }
+  const ticket=++engGen;
+  engPollErrors=0;
+  engRenderJob(job);
+  engLoadCapabilities();
+  engLoadChat();
+  // Fetch events once even for finished jobs so TERMINAL shows
+  // the execution log; the poll loop continues only while active.
+  engPollOnce(ticket);
+}
+function engActive(job){
+  return !!(job && (job.worker_active || ['queued','running','waiting_approval','cancelling'].includes(job.status)));
+}
+function engPollLoop(ticket){
+  if(engTimer) clearTimeout(engTimer);
+  if(!engActive(engJob)) return;
+  engTimer=setTimeout(function(){ engPollOnce(ticket); }, 1500);
+}
+async function engPollOnce(ticket){
+  if(ticket!==engGen || !engJobId) return;
+  try{
+    const job = await engApi('/jobs/' + encodeURIComponent(engJobId));
+    if(ticket!==engGen) return;
+    const page = await engApi('/jobs/' + encodeURIComponent(engJobId) + '/events?after=' + engAfter);
+    if(ticket!==engGen) return;
+    (page.events||[]).forEach(function(e){ engEvents.push(e); });
+    if(engEvents.length>400) engEvents=engEvents.slice(-400);
+    engAfter = page.next_seq || engAfter;
+    engRenderJob(job);
+    if((page.events||[]).length) engLoadChat();
+    engPollErrors=0;
+    engPollCount++;
+    engLoadTelemetry();
+    engLoadApprovals();
+    engLoadArtifacts();
+    if(engPollCount%5===0) engLoadSystem();
+    if(engActive(job)){ engPollLoop(ticket); }
+    else { engRefreshJobs(); engVerify(true); engLoadCapabilities(); }
+  }catch(e){
+    if(ticket!==engGen) return;
+    engSet('engState', e.message);
+    engPollErrors++;
+    if(engPollErrors<3 && engActive(engJob)){
+      engTimer=setTimeout(function(){ engPollOnce(ticket); }, 3000);
+    }
+  }
+}
+
+function engRenderButtons(){
+  const j=engJob;
+  const terminal = j && ENG_TERMINAL.indexOf(j.status)>=0;
+  $('engStart').disabled = engBusy;
+  $('engSteer').disabled = engBusy || !j || terminal;
+  $('engInterrupt').disabled = engBusy || !j || terminal ||
+    !(j.worker_active || ['queued','running','waiting_approval','paused','interrupted'].includes(j.status));
+  $('engPause').disabled = engBusy || !j || terminal || !(j.worker_active || j.status==='queued' || j.status==='running');
+  $('engResume').disabled = engBusy || !j || j.worker_active ||
+    !['queued','interrupted','paused','worker_exited','waiting_approval','budget_exhausted'].includes(j.status);
+  $('engCancel').disabled = engBusy || !j || terminal;
+  $('engVerify').disabled = engBusy || !j;
+  $('engVerifyR').disabled = engBusy || !j;
+  $('engChatSend').disabled = engBusy || !j;
+  // Dynamic action buttons (steering proposals, clarification,
+  // approvals) route through engAct, which no-ops while another
+  // action is in flight. Disable them visibly while busy so a
+  // click is never silently swallowed (E2E finding: a Confirm
+  // click landing during the chat-send action did nothing).
+  document.querySelectorAll(
+    '.eng-proposal button, #engClarifyBox button, .eng-approval button, #engFbPanel button'
+  ).forEach(function(b){ b.disabled = engBusy; });
+}
+
+function engRenderJob(job){
+  engJob=job;
+  $('engJobId').value=job.id;
+  let state=job.status + (job.worker_active ? ' · worker active' : '');
+  if(job.queue_position) state += ' · queue #' + job.queue_position;
+  if(job.launch_error) state += ' · launch: ' + job.launch_error;
+  engSet('engState', state);
+  engRenderClarify();
+  engSet('engChatState', job.status +
+    ((job.pending_proposals||[]).length ? ' · ' + job.pending_proposals.length + ' proposal(s) pending' : ''));
+  const convo=$('engConvo');
+  convo.textContent='';
+  if(job.goal){
+    const m=engEl('div','eng-msg');
+    m.appendChild(engEl('div','who','MISSION'));
+    m.appendChild(engEl('div','',job.goal));
+    convo.appendChild(m);
+  }
+  engRenderConversation(convo);
+  if(job.report){
+    const m=engEl('div','eng-msg');
+    m.appendChild(engEl('div','who','MYA-04 REPORT'));
+    m.appendChild(engEl('div','',job.report));
+    convo.appendChild(m);
+  }
+  if(job.error){
+    const m=engEl('div','eng-msg err');
+    m.appendChild(engEl('div','who','ERROR'));
+    m.appendChild(engEl('div','',job.error));
+    convo.appendChild(m);
+  }
+  if(job.claim) engSet('engState', state + ' · claim ' + job.claim);
+  // Tasks
+  const tasks=$('engTasks');
+  tasks.textContent='';
+  const list=job.tasks||[];
+  if(!list.length) tasks.appendChild(engEl('span','small','No tasks recorded.'));
+  let done=0;
+  list.forEach(function(t){
+    if(['done','completed','verified','verified_complete'].includes(t.status)) done++;
+    const row=engEl('div','eng-row');
+    const badge=t.kind ? ' [' + t.kind + (t.capability ? ':' + t.capability : '') + ']' : '';
+    row.appendChild(engEl('span','',(t.title||'') + badge));
+    row.appendChild(engEl('b','',t.status||'pending'));
+    tasks.appendChild(row);
+  });
+  engSet('engTaskProgress', list.length ? (done + '/' + list.length + ' done') : '—');
+  // Checkpoints
+  const cps=$('engCheckpoints');
+  cps.textContent='';
+  const cpList=job.checkpoints||[];
+  if(!cpList.length) cps.appendChild(engEl('span','small','None recorded.'));
+  cpList.forEach(function(c){
+    const row=engEl('div','eng-row');
+    row.appendChild(engEl('span','',c.label || c.id || 'checkpoint'));
+    row.appendChild(engEl('b','',engTime(c.created_at)));
+    cps.appendChild(row);
+  });
+  // Workspace file browser: bind to this job once. Polling
+  // must not rebuild the browser — selection and inline forms
+  // live there; it refreshes on job change and after file ops.
+  if(engFbJob!==engJobId){ engFbJob=engJobId; engFbSel=''; engFbLoad(''); }
+  engRenderEvents(job);
+  engRenderTelemetry();
+  engRenderRegula();
+  engRenderStrip();
+  engRenderButtons();
+}
+
+function engConvoEntry(who, text, detail){
+  const m=engEl('div','eng-msg');
+  m.appendChild(engEl('div','who',who));
+  if(text) m.appendChild(engEl('div','',text));
+  if(detail){
+    const d=document.createElement('details');
+    const s=engEl('summary','','details');
+    d.appendChild(s);
+    d.appendChild(engEl('pre','eng-diff', detail));
+    m.appendChild(d);
+  }
+  return m;
+}
+function engRenderConversation(convo){
+  // Continuous engineering conversation: plan, assistant turns,
+  // structured tool events, model switches, steering, verdicts —
+  // rendered live from the event stream as the mission runs.
+  engEvents.forEach(function(e){
+    const kind=e.kind||'';
+    const data=e.data||{};
+    const result=engStripAnsi(e.result||'');
+    if(kind==='planned'){
+      convo.appendChild(engConvoEntry('MYA-04 · PLAN', result.slice(0,600), result.length>600 ? result : null));
+    } else if(kind==='assistant_turn' || kind==='assistant_delta'){
+      convo.appendChild(engConvoEntry('MYA-04', result.slice(0,1200), result.length>1200 ? result : null));
+    } else if(kind==='tool_output' || e.tool){
+      const label=(e.tool||kind) + (data.exit_code!==undefined ? ' · exit ' + data.exit_code : '') +
+        (data.tool_call_source ? ' · ' + data.tool_call_source : '');
+      convo.appendChild(engConvoEntry('TOOL · ' + label, result.slice(0,300), result.length>300 ? result : null));
+    } else if(kind==='model_switch'){
+      convo.appendChild(engConvoEntry('MODEL SWITCH',
+        (data.from||'?') + ' → ' + (data.to||'?') + (data.reason ? ' · ' + data.reason : ''), null));
+    } else if(kind==='steering_applied'){
+      convo.appendChild(engConvoEntry('OPERATOR STEER', result.slice(0,400), null));
+    } else if(kind==='chat_question'){
+      convo.appendChild(engConvoEntry('OPERATOR CHAT', result.slice(0,400), null));
+    } else if(kind==='chat_answer'){
+      convo.appendChild(engConvoEntry('MYA-04 · CHAT ANSWER' + (data.fallback ? ' (recorded state)' : ''), result.slice(0,600), result.length>600 ? result : null));
+    } else if(kind==='steering_proposed'){
+      convo.appendChild(engConvoEntry('STEERING PROPOSED', result.slice(0,300) + ' — awaiting operator confirmation.', null));
+    } else if(kind==='steering_confirmed'){
+      convo.appendChild(engConvoEntry('STEERING CONFIRMED', result.slice(0,300), null));
+    } else if(kind==='interrupted' || kind==='interrupt_requested' || kind==='turn_interrupted'){
+      convo.appendChild(engConvoEntry('INTERRUPT', result.slice(0,300), null));
+    } else if(kind==='clarification_asked'){
+      convo.appendChild(engConvoEntry('CLARIFICATION', result.slice(0,400), null));
+    } else if(kind==='clarification_answered' || kind==='clarification_skipped'){
+      convo.appendChild(engConvoEntry('CLARIFICATION', result.slice(0,300), null));
+    } else if(kind==='manual_terminal'){
+      convo.appendChild(engConvoEntry('OPERATOR TERMINAL', (data.command||result).slice(0,300), null));
+    } else if(kind==='loop_detected' || kind==='loop_correction'){
+      convo.appendChild(engConvoEntry('LOOP GUARD', result.slice(0,300), null));
+    } else if(kind==='provider_error'){
+      convo.appendChild(engConvoEntry('PROVIDER ERROR', result.slice(0,300), null));
+    } else if(kind==='budget_exhausted'){
+      convo.appendChild(engConvoEntry('BUDGET', 'Exhausted: ' + (data.dimension||result||'unknown') + ' — authorize more budget to continue.', null));
+    } else if(kind==='budget_authorized'){
+      convo.appendChild(engConvoEntry('BUDGET', 'Operator authorized more budget: ' + result.slice(0,200), null));
+    } else if(kind==='tool_parse_failed'){
+      convo.appendChild(engConvoEntry('TOOL PARSE', result.slice(0,200) + ' — correction sent; escalation counts parse failures.', null));
+    } else if(kind==='escalation' || kind==='context_overflow'){
+      convo.appendChild(engConvoEntry('ESCALATION', result.slice(0,300), null));
+    } else if(kind==='model_review'){
+      convo.appendChild(engConvoEntry('MODEL REVIEW (advisory only)', result.slice(0,600), result.length>600 ? result : null));
+    } else if(kind==='delegation_denied'){
+      convo.appendChild(engConvoEntry('DELEGATION DENIED', result.slice(0,300), null));
+    } else if(kind==='deterministic_step' || kind==='host_detected' ||
+              kind==='tablet_detected' || kind==='adb_audit'){
+      convo.appendChild(engConvoEntry('DETERMINISTIC · ' + kind, result.slice(0,300), result.length>300 ? result : null));
+    }
+  });
+  convo.scrollTop=convo.scrollHeight;
+}
+function engRenderEvents(job){
+  const termLines=[];
+  engEvents.forEach(function(e){
+    if(e.kind==='manual_terminal') return;  // manual pane owns these
+    termLines.push('[' + engTime(e.time) + '] ' + (e.tool||e.kind||'event') +
+      (e.result ? ' — ' + engStripAnsi(e.result) : ''));
+  });
+  if(job && job.log_tail) termLines.push(engStripAnsi(job.log_tail));
+  engSet('engTerm', termLines.length ? termLines.join('\n') : 'No execution output yet.');
+  const tools=$('engTools');
+  tools.textContent='';
+  if(!engEvents.length) tools.appendChild(engEl('span','small','No tool calls yet.'));
+  engEvents.slice(-50).forEach(function(e){
+    const row=engEl('div','eng-row');
+    row.appendChild(engEl('span','',(e.tool||e.kind||'event') + ' · ' + engTime(e.time)));
+    row.appendChild(engEl('b','',engStripAnsi(e.result||'').slice(0,500)));
+    tools.appendChild(row);
+  });
+  const diffs=engEvents.filter(function(e){
+    const r=e.result||'';
+    return (e.kind||'').indexOf('diff')>=0 || r.indexOf('diff --git')===0 || r.indexOf('\n@@')>=0;
+  }).map(function(e){ return engStripAnsi(e.result||''); });
+  if(diffs.length) engSet('engDiff', diffs.join('\n'));
+  const builds=engEvents.filter(function(e){
+    const k=((e.kind||'') + ' ' + (e.tool||'')).toLowerCase();
+    return k.indexOf('build')>=0 || k.indexOf('test')>=0 || k.indexOf('check')>=0;
+  }).map(function(e){ return '[' + engTime(e.time) + '] ' + (e.tool||e.kind) + ' — ' + engStripAnsi(e.result||''); });
+  if(builds.length) engSet('engBuild', builds.join('\n'));
+}
+
+async function engLoadApprovals(){
+  if(!engJobId) return;
+  try{
+    const j=await engApi('/approvals?job=' + encodeURIComponent(engJobId));
+    engRenderApprovals(j.approvals||[]);
+  }catch(e){ /* approvals refresh is best-effort during polling */ }
+}
+function engRenderApprovals(list){
+  const pending=list.filter(function(a){ return a.status==='pending'; }).length;
+  engSet('engApprCount', String(pending));
+  [$('engApprovals'), $('engApprovalsBottom')].forEach(function(box){
+    if(!box) return;
+    box.textContent='';
+    if(!list.length){ box.appendChild(engEl('span','small','No approval requests.')); return; }
+    list.forEach(function(a){
+      const card=engEl('div','eng-approval');
+      card.appendChild(engEl('div','action',a.action || '(no action text)'));
+      if(a.detail) card.appendChild(engEl('div','small',a.detail));
+      if(a.evidence){
+        const ev=a.evidence;
+        card.appendChild(engEl('div','small',
+          'Backup: ' + engFmt(ev.backup_model) + ' (' + engFmt(ev.backup_provider) + ')' +
+          ' · estimated cost ' + (ev.estimated_cost===null || ev.estimated_cost===undefined ? 'unknown' : ev.estimated_cost)));
+        card.appendChild(engEl('div','small',
+          'Predicted success — worker ' + engFmt(ev.worker_model) + ': ' + engFmt(ev.worker_p) +
+          ' · reasoner ' + engFmt(ev.reasoner_model) + ': ' + engFmt(ev.reasoner_p) +
+          ' · threshold ' + engFmt(ev.threshold)));
+        if(ev.evidence) card.appendChild(engEl('div','small','Evidence: ' + ev.evidence));
+        (ev.neighbors||[]).forEach(function(n){
+          card.appendChild(engEl('div','small',
+            '· ' + (n.success ? 'succeeded' : 'failed') + ' on ' + engFmt(n.model) +
+            ' (sim ' + engFmt(n.sim) + '): ' + engFmt(n.title)));
+        });
+        card.appendChild(engEl('div','small',
+          'Approving routes this task to the backup model. The verifier still decides completion.'));
+      }
+      card.appendChild(engEl('div','small',
+        'job ' + String(a.job_id||'').slice(0,8) + ' · ' + engTime(a.created_at) + ' · ' + a.status));
+      if(a.status==='pending'){
+        const row=engEl('div','eng-controls');
+        const ok=engEl('button','','Approve'); ok.type='button';
+        ok.setAttribute('aria-label','Approve: ' + (a.action||a.id));
+        ok.addEventListener('click', function(){ engDecide(a.id,'approve'); });
+        const no=engEl('button','','Deny'); no.type='button';
+        no.setAttribute('aria-label','Deny: ' + (a.action||a.id));
+        no.addEventListener('click', function(){ engDecide(a.id,'deny'); });
+        row.append(ok,no);
+        card.appendChild(row);
+      }
+      box.appendChild(card);
+    });
+  });
+  engRenderButtons();
+}
+
+async function engLoadCapabilities(){
+  const box=$('engCaps');
+  if(!box) return;
+  try{
+    const j=await engApi('/capabilities' + (engJobId ? '?job=' + encodeURIComponent(engJobId) : ''));
+    box.textContent='';
+    if(!j.available){ box.appendChild(engEl('span','small',j.error||'Capabilities unavailable.')); return; }
+    (j.capabilities||[]).forEach(function(c){
+      const row=engEl('div','eng-row');
+      const label=c.name + (c.present ? ' ✓ ' + (c.version||'') + ' (' + (c.source||'') + ')' : ' ✗ missing');
+      row.appendChild(engEl('span','',label));
+      if(c.present){
+        row.appendChild(engEl('b','','ready'));
+      }else if(c.workspace_installable){
+        const b=engEl('button','','Install'); b.type='button';
+        b.setAttribute('aria-label','Install ' + c.name + ' into the job workspace');
+        b.addEventListener('click', function(){ engInstallCapability(c.name,'workspace'); });
+        row.appendChild(b);
+      }else if(c.host_recipe){
+        const b=engEl('button','','Host install'); b.type='button';
+        b.setAttribute('aria-label','Request host install of ' + c.name + ' (approval required)');
+        b.addEventListener('click', function(){ engInstallCapability(c.name,'host'); });
+        row.appendChild(b);
+      }else{
+        row.appendChild(engEl('b','','manual'));
+      }
+      box.appendChild(row);
+    });
+  }catch(e){
+    box.textContent='';
+    box.appendChild(engEl('span','small','Capability detection failed: ' + e.message));
+  }
+}
+async function engInstallCapability(name, scope){
+  const box=$('engCaps');
+  try{
+    const body={capability:name, scope:scope};
+    if(engJobId) body.job_id=engJobId;
+    const j=await engApi('/capabilities/install', body);
+    if(j.job_id && !engJobId){
+      engRefreshJobs();
+      engWatch(await engApi('/jobs/' + encodeURIComponent(j.job_id)));
+    }
+    if(j.status==='needs_approval') engLoadApprovals();
+    await engLoadCapabilities();
+  }catch(e){
+    if(box){ box.textContent=''; box.appendChild(engEl('span','small','Install failed: ' + e.message)); }
+  }
+}
+async function engLoadSchedules(){
+  const box=$('engSchedules');
+  if(!box) return;
+  try{
+    const j=await engApi('/schedules');
+    box.textContent='';
+    if(!j.available){ box.appendChild(engEl('span','small','Schedules unavailable.')); return; }
+    const list=j.schedules||[];
+    if(!list.length){ box.appendChild(engEl('span','small','No recurring missions.')); return; }
+    list.forEach(function(s){
+      const row=engEl('div','eng-row');
+      row.appendChild(engEl('span','',s.goal + ' · every ' + Math.round((s.interval_s||0)/60) + 'm · next ' + engTime(s.next_run_at)));
+      const wrap=engEl('span','');
+      const tgl=engEl('button','',s.enabled ? 'Disable' : 'Enable'); tgl.type='button';
+      tgl.addEventListener('click', function(){ engScheduleAction(s.id, s.enabled ? 'disable' : 'enable'); });
+      const del=engEl('button','','Delete'); del.type='button';
+      del.addEventListener('click', function(){ engScheduleAction(s.id,'delete'); });
+      wrap.append(tgl,del);
+      row.appendChild(wrap);
+      box.appendChild(row);
+    });
+  }catch(e){
+    box.textContent='';
+    box.appendChild(engEl('span','small','Schedules failed: ' + e.message));
+  }
+}
+async function engCreateSchedule(){
+  const goal=$('engSchedGoal').value.trim();
+  if(!goal) return;
+  const minutes=Math.max(1, Math.min(parseInt($('engSchedInterval').value||'60',10)||60, 10080));
+  try{
+    await engApi('/schedules', {goal:goal, interval_s:minutes*60});
+    $('engSchedGoal').value='';
+    await engLoadSchedules();
+  }catch(e){ /* surfaced on next refresh */ }
+}
+async function engScheduleAction(id, action){
+  try{
+    await engApi('/schedules/' + encodeURIComponent(id) + '/' + action, {});
+    await engLoadSchedules();
+  }catch(e){ /* surfaced on next refresh */ }
+}
+
+async function engLoadArtifacts(){
+  if(!engJobId) return;
+  try{
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/artifacts');
+    engArtifactsData=j.artifacts||[];
+    engRenderArtifacts();
+  }catch(e){ /* best-effort during polling */ }
+}
+function engRenderArtifacts(){
+  const box=$('engArtifacts');
+  box.textContent='';
+  if(!engArtifactsData.length){ box.appendChild(engEl('span','small','No artifacts yet.')); return; }
+  engArtifactsData.forEach(function(a){
+    const row=engEl('div','eng-artifact');
+    const left=engEl('span','',(a.path||a.name||a.id) + ' · ' + fmtBytes(a.size));
+    const actions=engEl('span','');
+    const view=engEl('button','','View'); view.type='button';
+    view.addEventListener('click', function(){ engOpenArtifact(a); });
+    const dl=document.createElement('a');
+    dl.href='/api/engineering/jobs/' + encodeURIComponent(engJobId) + '/artifacts/' + encodeURIComponent(a.id);
+    dl.setAttribute('download','');
+    dl.textContent='Download';
+    actions.append(view, document.createTextNode(' '), dl);
+    row.append(left, actions);
+    box.appendChild(row);
+  });
+}
+async function engOpenArtifact(a){
+  try{
+    if(a.size!==null && a.size!==undefined && a.size>262144){
+      engSet('engEditorName', a.name + ' (too large to preview — download instead)');
+      return;
+    }
+    const r=await fetch('/api/engineering/jobs/' + encodeURIComponent(engJobId) +
+      '/artifacts/' + encodeURIComponent(a.id), {credentials:'same-origin'});
+    if(!r.ok) throw new Error('Artifact fetch failed (' + r.status + ')');
+    const text=await r.text();
+    engView={path:'', kind:'artifact', mode:'edit', editable:false};
+    engFileData=null;
+    engShowPane('engEditorWrap');
+    $('engEditor').value=text;
+    engSet('engEditorName', a.name||a.id);
+    $('engSaveFile').disabled=true;
+    engSet('engFileNote', 'Artifact preview — read-only here; use Download in the Artifacts pane.');
+    engHighlight();
+    if(/\.(diff|patch)$/i.test(a.name||'')) engSet('engDiff', engStripAnsi(text));
+  }catch(e){ engSet('engState', e.message); }
+}
+function engShowPane(id){
+  ['engEditorWrap','engMdView','engImgView','engHtmlPreview','engBinView'].forEach(function(p){
+    $(p).hidden = p!==id;
+  });
+  if(id!=='engHtmlPreview') $('engHtmlPreview').removeAttribute('src');
+}
+function engClearView(){
+  engView={path:'', kind:'', mode:'', editable:false};
+  engFileData=null;
+  engShowPane('engEditorWrap');
+  $('engEditor').value='';
+  engSet('engEditorName', 'untitled');
+  $('engSaveFile').disabled=true;
+  $('engViewToggle').hidden=true;
+  engSet('engFileNote', 'Operator edits are confined to the job workspace and checkpointed.');
+  engHighlight();
+}
+function engFbRawUrl(path, download){
+  return '/api/engineering/jobs/' + encodeURIComponent(engJobId) +
+    '/files/raw?path=' + encodeURIComponent(path) + (download ? '&download=1' : '');
+}
+function engViewToggleBuild(modes, current, onPick){
+  const box=$('engViewToggle');
+  box.textContent='';
+  box.hidden=false;
+  modes.forEach(function(m){
+    const b=engEl('button','',m[1]);
+    b.type='button';
+    b.setAttribute('aria-pressed', m[0]===current ? 'true' : 'false');
+    b.addEventListener('click', function(){ onPick(m[0]); });
+    box.appendChild(b);
+  });
+}
+function engShowEditor(){
+  engShowPane('engEditorWrap');
+  $('engEditor').value=engFileData.content||'';
+  engHighlight();
+}
+function engShowFile(j){
+  engFileData=j;
+  engView={path:j.path, kind:j.kind, mode:'', editable:!!j.editable};
+  engSet('engEditorName', j.path);
+  $('engSaveFile').disabled=!j.editable;
+  const toggle=$('engViewToggle');
+  toggle.textContent=''; toggle.hidden=true;
+  if(j.kind==='image'){
+    engShowPane('engImgView');
+    const pane=$('engImgView');
+    pane.textContent='';
+    const img=document.createElement('img');
+    img.alt=j.path;
+    img.src=engFbRawUrl(j.path, false);
+    const meta=engEl('div','small', j.path + ' · ' + fmtBytes(j.size) + ' · ' + (j.content_type||'image'));
+    img.addEventListener('load', function(){
+      meta.textContent=j.path + ' · ' + fmtBytes(j.size) + ' · ' + (j.content_type||'image') +
+        ' · ' + img.naturalWidth + '×' + img.naturalHeight;
+    });
+    const dl=engEl('button','','Download'); dl.type='button';
+    dl.addEventListener('click', function(){ engFbDownload(j.path); });
+    pane.append(img, meta, dl);
+    engSet('engFileNote', 'Image view — served confined from the workspace.');
+    return;
+  }
+  if(j.kind==='binary'){
+    engShowPane('engBinView');
+    const pane=$('engBinView');
+    pane.textContent='';
+    pane.appendChild(engEl('div','', 'Binary file (' + fmtBytes(j.size) + ') — not shown in the editor.'));
+    const dl=engEl('button','','Download'); dl.type='button';
+    dl.addEventListener('click', function(){ engFbDownload(j.path); });
+    pane.appendChild(dl);
+    engSet('engFileNote', 'Binary files are download-only in the console.');
+    return;
+  }
+  if(j.kind==='markdown'){
+    const show=function(mode){
+      engView.mode=mode;
+      engViewToggleBuild([['rendered','Rendered'],['edit','Edit']], mode, show);
+      if(mode==='rendered'){
+        engShowPane('engMdView');
+        const engMdView=$('engMdView');
+        // Server-rendered, allowlist-sanitized HTML (raw HTML in
+        // the source renders inert). This is the one console
+        // surface fed by innerHTML.
+        engMdView.innerHTML = j.markdown_html || '';
+        engSet('engFileNote', 'Rendered markdown — Edit switches to the editor.');
+      }else{
+        engShowEditor();
+        engSet('engFileNote', j.truncated ? 'Truncated view — saving disabled to protect the rest of the file.' : 'Editing markdown source.');
+      }
+    };
+    show('rendered');
+    return;
+  }
+  if(j.kind==='html'){
+    const show=function(mode){
+      engView.mode=mode;
+      engViewToggleBuild([['edit','Edit'],['preview','Preview']], mode, show);
+      if(mode==='preview'){
+        engShowPane('engHtmlPreview');
+        $('engHtmlPreview').src=engFbRawUrl(j.path, false) + '&t=' + Date.now();
+        engSet('engFileNote', 'Sandboxed preview — scripts run in an opaque origin, never the console origin.');
+      }else{
+        engShowEditor();
+        engSet('engFileNote', j.truncated ? 'Truncated view — saving disabled to protect the rest of the file.' : 'Editing HTML — Preview renders it sandboxed.');
+      }
+    };
+    show('edit');
+    return;
+  }
+  engView.mode='edit';
+  engShowEditor();
+  engSet('engFileNote', j.truncated
+    ? 'Truncated view — first 256 KiB of ' + fmtBytes(j.size) + '. Saving disabled to protect the rest of the file.'
+    : 'Operator edits are confined to the job workspace and checkpointed.');
+}
+async function engOpenFile(path){
+  if(!engJobId){ engSet('engEditorName', path + ' (load a mission first)'); return; }
+  try{
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file?path=' + encodeURIComponent(path));
+    engShowFile(j);
+  }catch(e){ engSet('engEditorName', path + ' (' + e.message + ')'); }
+}
+async function engSaveFile(){
+  await engAct(async function() {
+    if(!engJobId) throw new Error('Load a job first');
+    if(!engView.path || !engView.editable) throw new Error('This view is not editable');
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file', {path:engView.path, content:$('engEditor').value});
+    await engLoadArtifacts();
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/file?path=' + encodeURIComponent(out.path));
+    engShowFile(j);
+    engSet('engEditorName', out.path + ' · saved ' + fmtBytes(out.size));
+    engFbRefresh();
+  });
+}
+
+// ---------- workspace file browser ----------
+// Highlight-and-panel: click selects an entry, the options
+// panel below the list carries every action. No per-row
+// buttons. All operations go through the confined bridge
+// routes; the browser never widens AI tool permissions.
+function engFbNote(msg){ const n=$('engFbNote'); if(n) n.textContent=msg||''; }
+function engFbSelEntry(){
+  return engFbEntries.find(function(e){ return e.path===engFbSel; }) || null;
+}
+function engFbParentOf(path){
+  const i=path.lastIndexOf('/');
+  return i<0 ? '' : path.slice(0, i);
+}
+function engFbJoin(dir, name){ return dir ? dir + '/' + name : name; }
+async function engFbLoad(dir){
+  if(!engJobId) return;
+  try{
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/files?path=' + encodeURIComponent(dir||''));
+    engFbDir=j.path||''; engFbParent=j.parent; engFbEntries=j.entries||[];
+    if(!engFbEntries.some(function(e){ return e.path===engFbSel; }))
+      engFbSel=engFbEntries.length ? engFbEntries[0].path : '';
+    engFbRenderCrumbs(); engFbRenderList(); engFbRenderPanel();
+    if(j.truncated) engFbNote('Listing truncated at 1000 entries.');
+  }catch(e){ engFbNote(e.message); }
+}
+function engFbRefresh(){ engFbLoad(engFbDir); }
+function engFbRenderCrumbs(){
+  const box=$('engFbCrumbs');
+  box.textContent='';
+  const root=engEl('button','','workspace'); root.type='button';
+  root.addEventListener('click', function(){ engFbLoad(''); });
+  box.appendChild(root);
+  if(!engFbDir) return;
+  let acc='';
+  engFbDir.split('/').forEach(function(seg){
+    acc=acc ? acc + '/' + seg : seg;
+    const target=acc;
+    box.appendChild(engEl('span','sep','/'));
+    const b=engEl('button','',seg); b.type='button';
+    b.addEventListener('click', function(){ engFbLoad(target); });
+    box.appendChild(b);
+  });
+}
+function engFbRenderList(){
+  const list=$('engFbList');
+  list.textContent='';
+  if(!engFbEntries.length){
+    list.appendChild(engEl('span','small','Empty folder.'));
+    return;
+  }
+  engFbEntries.forEach(function(e){
+    const row=engEl('div','eng-fb-row' + (e.path===engFbSel ? ' sel' : ''));
+    row.setAttribute('role','option');
+    row.setAttribute('aria-selected', e.path===engFbSel ? 'true' : 'false');
+    const label=e.kind==='dir' ? e.name + '/' : e.name;
+    const nm=engEl('span','nm',label);
+    row.appendChild(nm);
+    if(e.kind==='symlink') row.appendChild(engEl('span','tag','symlink'));
+    else if(e.kind==='file') row.appendChild(engEl('span','meta',fmtBytes(e.size)));
+    else if(e.kind==='other') row.appendChild(engEl('span','tag','special'));
+    row.addEventListener('click', function(){
+      engFbSel=e.path; engFbRenderList(); engFbRenderPanel();
+    });
+    row.addEventListener('dblclick', function(){ engFbSel=e.path; engFbOpenSel(); });
+    list.appendChild(row);
+  });
+}
+function engFbBtn(id, label, fn, danger){
+  const b=engEl('button', danger ? 'danger' : '', label);
+  b.type='button'; b.id=id;
+  b.addEventListener('click', fn);
+  return b;
+}
+function engFbRenderPanel(){
+  const panel=$('engFbPanel');
+  panel.textContent='';
+  const e=engFbSelEntry();
+  const ops=engEl('div','ops');
+  const open=engFbBtn('engFbOpen', e && e.kind==='dir' ? 'Open folder' : 'Open', engFbOpenSel);
+  open.disabled=!e || e.kind==='symlink' || e.kind==='other';
+  const rename=engFbBtn('engFbRename', 'Rename', function(){ engFbForm('rename'); });
+  rename.disabled=!e;
+  const del=engFbBtn('engFbDelete', 'Delete', function(){ engFbForm('delete'); }, true);
+  del.disabled=!e;
+  const nf=engFbBtn('engFbNewFile', 'New file', function(){ engFbForm('newfile'); });
+  const nd=engFbBtn('engFbNewFolder', 'New folder', function(){ engFbForm('newfolder'); });
+  const up=engFbBtn('engFbUpload', 'Upload', function(){ $('engFbUploadInput').click(); });
+  const dl=engFbBtn('engFbDownload', 'Download', function(){ if(e) engFbDownload(e.path); });
+  dl.disabled=!e || e.kind!=='file';
+  ops.append(open, rename, del, nf, nd, up, dl);
+  panel.appendChild(ops);
+  const form=engEl('div','eng-fb-form'); form.id='engFbForm';
+  panel.appendChild(form);
+  const note=engEl('div','eng-fb-note'); note.id='engFbNote';
+  if(e && e.kind==='symlink')
+    note.textContent='Symlink — opening is refused by confinement; rename/delete act on the link itself.';
+  panel.appendChild(note);
+}
+function engFbForm(kind){
+  const form=$('engFbForm');
+  if(!form) return;
+  form.textContent='';
+  const e=engFbSelEntry();
+  const row=engEl('div','row');
+  const cancel=engFbBtn('engFbCancel', 'Cancel', function(){ form.textContent=''; });
+  if(kind==='rename' && e){
+    const input=document.createElement('input');
+    input.id='engFbRenameInput'; input.value=e.path;
+    input.setAttribute('aria-label','New path');
+    form.appendChild(engEl('span','','Rename / move to (workspace path):'));
+    form.appendChild(input);
+    row.append(engFbBtn('engFbRenameGo', 'Rename', engFbDoRename), cancel);
+  }else if(kind==='delete' && e){
+    form.appendChild(engEl('span','',
+      'Delete permanently: ' + e.path + '?' +
+      (e.kind==='dir' ? ' Folders delete recursively.' : '')));
+    row.append(engFbBtn('engFbDeleteGo', 'Delete', engFbDoDelete, true), cancel);
+  }else if(kind==='newfile' || kind==='newfolder'){
+    const input=document.createElement('input');
+    input.id='engFbCreateInput';
+    input.placeholder=kind==='newfile' ? 'file name (e.g. notes.md)' : 'folder name';
+    input.setAttribute('aria-label', kind==='newfile' ? 'New file name' : 'New folder name');
+    form.appendChild(engEl('span','',
+      (kind==='newfile' ? 'New file in ' : 'New folder in ') +
+      (engFbDir ? engFbDir + '/' : 'workspace root') + ':'));
+    form.appendChild(input);
+    row.append(engFbBtn('engFbCreateGo', 'Create', function(){ engFbDoCreate(kind); }), cancel);
+  }else if(kind==='overwrite' && engFbPendingUpload){
+    form.appendChild(engEl('span','',
+      'Already exists: ' + engFbPendingUpload.name + '. Overwrite it?'));
+    row.append(engFbBtn('engFbOverwriteGo', 'Overwrite', function(){
+      const p=engFbPendingUpload; engFbPendingUpload=null;
+      engFbDoUpload(p.file, true);
+    }), cancel);
+  }
+  form.appendChild(row);
+}
+function engFbOpenSel(){
+  const e=engFbSelEntry();
+  if(!e) return;
+  if(e.kind==='dir') engFbLoad(e.path);
+  else if(e.kind==='file') engOpenFile(e.path);
+}
+function engFbDownload(path){
+  const a=document.createElement('a');
+  a.href=engFbRawUrl(path, true);
+  a.setAttribute('download','');
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+async function engFbDoRename(){
+  const e=engFbSelEntry();
+  const v=($('engFbRenameInput').value||'').trim();
+  if(!e || !v) return;
+  await engAct(async function(){
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/files/rename',
+      {path:e.path, new_path:v});
+    if(engView.path===e.path) engView.path=out.path;
+    engFbSel=out.path;
+    await engFbLoad(engFbParentOf(out.path));
+    engFbNote('Renamed to ' + out.path);
+  });
+}
+async function engFbDoDelete(){
+  const e=engFbSelEntry();
+  if(!e) return;
+  await engAct(async function(){
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/files/delete',
+      {path:e.path});
+    if(engView.path===e.path || engView.path.indexOf(e.path + '/')===0) engClearView();
+    engFbSel='';
+    await engFbLoad(engFbDir);
+    engFbNote('Deleted ' + out.path + ' (' + out.files + ' file(s), ' + fmtBytes(out.bytes) + ')');
+  });
+}
+async function engFbDoCreate(kind){
+  const name=($('engFbCreateInput').value||'').trim();
+  if(!name) return;
+  await engAct(async function(){
+    const out=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/files/create',
+      {path:engFbJoin(engFbDir, name), kind:kind==='newfile' ? 'file' : 'dir', content:''});
+    engFbSel=out.path;
+    if(out.kind==='dir'){ await engFbLoad(out.path); }
+    else { await engFbLoad(engFbDir); engOpenFile(out.path); }
+  });
+}
+async function engFbDoUpload(file, overwrite){
+  await engAct(async function(){
+    const url='/api/engineering/jobs/' + encodeURIComponent(engJobId) +
+      '/files/upload?dir=' + encodeURIComponent(engFbDir) +
+      '&name=' + encodeURIComponent(file.name) + (overwrite ? '&overwrite=1' : '');
+    const r=await fetch(url, {method:'POST', credentials:'same-origin',
+      headers:{'Content-Type':'application/octet-stream'}, body:file});
+    const j=await r.json().catch(function(){ return {}; });
+    if(r.status===409){ engFbPendingUpload={file:file, name:file.name}; engFbForm('overwrite'); return; }
+    if(!r.ok) throw new Error(j.error || ('Upload failed (' + r.status + ')'));
+    engFbSel=j.path;
+    await engFbLoad(engFbDir);
+    engFbNote('Uploaded ' + j.path + ' (' + fmtBytes(j.size) + ')');
+  });
+}
+function engFbResolveRel(baseDir, rel){
+  const parts=(baseDir ? baseDir.split('/') : []).concat(rel.split('/'));
+  const out=[];
+  parts.forEach(function(p){
+    if(p==='' || p==='.') return;
+    if(p==='..') out.pop();
+    else out.push(p);
+  });
+  return out.join('/');
+}
+function engFbInit(){
+  if(engFbInited) return;
+  engFbInited=true;
+  $('engFbUploadInput').addEventListener('change', function(ev){
+    const f=ev.target.files && ev.target.files[0];
+    ev.target.value='';
+    if(f) engFbDoUpload(f, false);
+  });
+  $('engFbList').addEventListener('keydown', function(ev){
+    if(!engFbEntries.length) return;
+    const idx=engFbEntries.findIndex(function(e){ return e.path===engFbSel; });
+    if(ev.key==='ArrowDown' || ev.key==='ArrowUp'){
+      ev.preventDefault();
+      const next=ev.key==='ArrowDown'
+        ? Math.min(engFbEntries.length-1, idx+1)
+        : Math.max(0, idx-1);
+      engFbSel=engFbEntries[next].path;
+      engFbRenderList(); engFbRenderPanel();
+    }else if(ev.key==='Enter'){
+      ev.preventDefault(); engFbOpenSel();
+    }else if(ev.key==='Backspace' && engFbParent!==null){
+      ev.preventDefault(); engFbLoad(engFbParent);
+    }
+  });
+  $('engMdView').addEventListener('click', function(ev){
+    const a=ev.target.closest ? ev.target.closest('[data-fb-open]') : null;
+    if(!a) return;
+    ev.preventDefault();
+    const target=engFbResolveRel(engFbParentOf(engView.path), a.getAttribute('data-fb-open'));
+    if(!target) return;
+    engFbSel=target;
+    engFbLoad(engFbParentOf(target));
+    engOpenFile(target);
+  });
+}
+
+async function engLoadTelemetry(){
+  try{
+    engTele = await engApi('/telemetry' + (engJobId ? '?job=' + encodeURIComponent(engJobId) : ''));
+    engRenderTelemetry();
+    engRenderStrip();
+  }catch(e){ /* telemetry is best-effort */ }
+}
+async function engLoadSystem(){
+  try{
+    const r=await fetch('/api/system', {credentials:'same-origin'});
+    if(!r.ok) return;
+    engSystem=await r.json();
+    engRenderTelemetry();
+    engRenderStrip();
+  }catch(e){ /* system panel data is best-effort */ }
+}
+function engRenderTelemetry(){
+  const t=engTele||{};
+  const gpu=t.gpu||{};
+  const sysGpu=(engSystem && engSystem.gpu) || null;
+  if(gpu.available){
+    engSet('engGpu', (gpu.name||'GPU') + ' · ' + engFmt(gpu.util_pct) + '%');
+    engSet('engVram', engFmt(gpu.vram_used_mb) + ' / ' + engFmt(gpu.vram_total_mb) + ' MB');
+  } else if(sysGpu && sysGpu.present){
+    engSet('engGpu', (sysGpu.name||'GPU') + ' · ' + engFmt(sysGpu.util_pct) + '%');
+    engSet('engVram', engFmt(sysGpu.used_mb) + ' / ' + engFmt(sysGpu.total_mb) + ' MB');
+  } else {
+    engSet('engGpu','unknown'); engSet('engVram','unknown');
+  }
+  const eng=t.engine||{};
+  engSet('engRoute', eng.route ? (eng.route + ' · ' + engFmt(eng.provider) + '/' + engFmt(eng.model)) : '—');
+  const ctx=t.context||{};
+  engSet('engCtx', engFmtK(ctx.used) + ' / ' + engFmtK(ctx.limit) +
+    (ctx.util_pct!==null && ctx.util_pct!==undefined ? ' (' + ctx.util_pct + '%)' : ''));
+  $('engCtxBar').style.width = (ctx.util_pct!==null && ctx.util_pct!==undefined)
+    ? Math.min(100, ctx.util_pct) + '%' : '0';
+  engSet('engExcerpts', engFmt(ctx.retrieved_excerpts));
+  engSet('engExcerptBytes', ctx.retrieved_bytes===null || ctx.retrieved_bytes===undefined
+    ? 'unknown' : fmtBytes(ctx.retrieved_bytes));
+  engSet('engCompactions', engFmt(ctx.compactions));
+  engSet('engVerifiedCount', engFmt(ctx.verified_completions));
+  engSet('engTokPerVerified', engFmt(ctx.tokens_per_verified_completion));
+  const ea=t.embedding_assist||{};
+  engSet('engAssist', ea.enabled ? 'on' : 'off');
+  engSet('engAssistServer', engFmt(ea.server));
+  engSet('engAssistTools', (ea.tools_presented===null || ea.tools_presented===undefined)
+    ? 'unknown' : (ea.tools_presented + ' / ' + engFmt(ea.tools_total)));
+  engSet('engAssistExamples', (ea.examples_retrieved===null || ea.examples_retrieved===undefined)
+    ? 'unknown' : (ea.examples_retrieved + (ea.caution ? ' + caution' : '')));
+  engSet('engAssistChunks', engFmt(ea.code_chunks));
+  const pr=t.predictive_routing||{};
+  engSet('engPred', pr.enabled ? 'on' : 'off');
+  engSet('engPredP', (pr.worker_p===null || pr.worker_p===undefined)
+    ? 'unknown' : (engFmt(pr.worker_model) + ' p=' + pr.worker_p +
+      ' · ' + engFmt(pr.neighbor_count) + ' neighbors' +
+      (pr.confident ? '' : ' · low confidence')));
+  engSet('engPredRoute', pr.decision
+    ? (pr.decision + ' → ' + engFmt(pr.routed_role) +
+       (pr.routed_provider ? ' via ' + pr.routed_provider : ''))
+    : 'unknown');
+  const cal=pr.calibration||{};
+  engSet('engPredCal', (cal.resolved===null || cal.resolved===undefined)
+    ? 'unknown' : (cal.resolved + ' resolved · hit ' +
+      (cal.hit_rate===null || cal.hit_rate===undefined ? 'unknown' : cal.hit_rate) +
+      ' · outcomes ' + engFmt(pr.outcomes_indexed)));
+  engSet('engCtxDetail', engFmtK(ctx.used) + ' / ' + engFmtK(ctx.limit));
+  engSet('engTokDetail', engFmt(ctx.tokens_per_verified_completion) +
+    ' (verified completions: ' + engFmt(ctx.verified_completions) + ')');
+  const u=t.usage||{};
+  engSet('engUsage', u.total_tokens===null || u.total_tokens===undefined ? 'unknown' :
+    (u.total_tokens + ' tokens · calls ' + engFmt(u.calls) + '/' + engFmt(u.max_calls)));
+  const cost=t.cost||{};
+  engSet('engCost', cost.priced ? (engFmt(cost.amount) + ' ' + engFmt(cost.currency)) : 'unknown');
+  const hb=t.heartbeat||{};
+  engSet('engHeart', hb.at ? (engTime(hb.at) + (hb.age_s!==null && hb.age_s!==undefined ? ' · ' + hb.age_s + 's ago' : '')) : 'unknown');
+  engSet('engLease', hb.lease_expires_at ? ('expires ' + engTime(hb.lease_expires_at)) : 'unknown');
+  const mem=t.memory||{};
+  if(mem.available){
+    engSet('engMemory', mem.used_mb + ' / ' + mem.total_mb + ' MB');
+  } else if(engSystem && engSystem.ram){
+    engSet('engMemory', engSystem.ram.used_mb + ' / ' + engSystem.ram.total_mb + ' MB');
+  } else engSet('engMemory','unknown');
+  engRenderInference();
+  engRenderBudget();
+}
+function engSvcText(svc){
+  if(!svc) return 'unknown';
+  if(svc.healthy) return 'UP' + (svc.model ? ' · ' + svc.model : '') +
+    (svc.n_ctx ? ' · ctx ' + svc.n_ctx : '');
+  return (svc.state||'down').toUpperCase();
+}
+function engRenderInference(){
+  const t=engTele||{};
+  const inf=t.inference||{};
+  if(!inf.available){
+    engSet('engSvcChat','unknown'); engSet('engSvcEmbed','unknown');
+    engSet('engSvcOllama','unknown'); engSet('engBackend','unknown');
+    engSet('engHInference','unknown');
+    engSet('engSvcFix', inf.error ? ('inference probe: ' + inf.error) : '');
+    return;
+  }
+  const svc=inf.services||{};
+  const chat=svc.chat||{}, embed=svc.embed||{}, ollama=svc.ollama||{};
+  engSet('engSvcChat', engSvcText(chat));
+  engSet('engSvcEmbed', engSvcText(embed));
+  engSet('engSvcOllama', ollama.healthy ? ('UP · ' + ((ollama.models||[]).length) + ' models') : engSvcText(ollama));
+  const be=inf.backends||{};
+  const nv=be.nvidia||{};
+  engSet('engBackend', nv.present ? ('CUDA · ' + engFmt(nv.name)) :
+    ('CPU' + (be.vulkan && be.vulkan.present ? ' + Vulkan' : '') +
+     ' · ' + engFmt((be.cpu||{}).cores) + ' cores'));
+  if(nv.present){
+    engSet('engGpu', engFmt(nv.name) + ' · ' + engFmt(nv.util_pct) + '%');
+    engSet('engVram', engFmt(nv.vram_used_mb) + ' / ' + engFmt(nv.vram_total_mb) + ' MB');
+  } else if(nv.reason){
+    engSet('engGpu','unavailable'); engSet('engVram','unavailable');
+  }
+  const fixes=[];
+  [chat, embed, ollama].forEach(function(s){ if(s && s.fix && !s.healthy) fixes.push(s.fix); });
+  engSet('engSvcFix', fixes.join(' · '));
+  engSet('engHInference', (chat.healthy ? 'CHAT UP' : 'CHAT DOWN') +
+    ' · ' + (embed.healthy ? 'EMBED UP' : 'EMBED DOWN'));
+  const lc=t.last_call||{};
+  const r1=function(v){ return Math.round(v*10)/10; };
+  engSet('engTtft', lc.ttft_s!==null && lc.ttft_s!==undefined ? (r1(lc.ttft_s) + ' s') : 'unknown');
+  engSet('engTokS', lc.tokens_per_sec ? (r1(lc.tokens_per_sec) + ' tok/s') : 'unknown');
+  engSet('engPromptS', lc.prompt_per_second ? (r1(lc.prompt_per_second) + ' tok/s') : 'unknown');
+  engSet('engRoleSrc', (lc.role||'—') + ' / ' + (lc.tool_call_source||'—') +
+    (lc.switched_from ? ' · switched from ' + lc.switched_from : ''));
+  const iso=t.isolation||{};
+  engSet('engIsolation', iso.label || 'unknown');
+  engRenderChannels(lc);
+}
+function engRenderChannels(lc){
+  const provs=(window.engProviderList||[]);
+  const pick=function(role){
+    const hit=provs.find(function(p){ return p.enabled && (p.role_hint||'')===role; });
+    return hit ? (hit.name + ' · ' + (hit.model||'')) : '—';
+  };
+  const anyLocal=provs.find(function(p){ return p.enabled && !p.external; });
+  engSet('engChWorker', pick('worker')!=='—' ? pick('worker') :
+    (anyLocal ? (anyLocal.name + ' · ' + (anyLocal.model||'')) : '—'));
+  engSet('engChReasoner', pick('reasoner'));
+  const role=(lc||{}).role||'';
+  engSet('engChVerifier', role==='verifier' ? 'deterministic + model review (advisory)' : 'deterministic');
+  const mark=function(id, active){
+    const el=$(id); if(el) el.style.color = active ? 'var(--acc, #17cfff)' : '';
+  };
+  mark('engChWorker', role==='worker');
+  mark('engChReasoner', role==='reasoner');
+  mark('engChVerifier', role==='verifier');
+}
+function engBudgetBar(label, used, limit, fmt){
+  const row=engEl('div','eng-row');
+  row.appendChild(engEl('span','',label));
+  if(limit===null || limit===undefined){
+    row.appendChild(engEl('b','', (used===null||used===undefined?'unknown':fmt(used)) + ' / unpriced'));
+    return row;
+  }
+  const pct=limit>0 ? Math.min(100, Math.round(100*(used||0)/limit)) : 0;
+  row.appendChild(engEl('b','', fmt(used||0) + ' / ' + fmt(limit) + ' (' + pct + '%)'));
+  return row;
+}
+function engRenderBudget(){
+  const t=engTele||{};
+  const b=t.budget||{};
+  const box=$('engBudgetBars');
+  if(!box) return;
+  box.textContent='';
+  const limits=b.limits||{}, used=b.used||{};
+  if(!Object.keys(limits).length){
+    box.appendChild(engEl('span','small', b.available===false ? (b.reason||'Budget accounting unavailable.') : 'No mission budget loaded.'));
+    $('engBudgetMore').hidden=true;
+    engSet('engBudgetState','—');
+    return;
+  }
+  const fInt=function(v){ return String(Math.round(v)); };
+  const lim=function(dim, key){ return limits[dim]!==undefined ? limits[dim] : limits[key]; };
+  box.appendChild(engBudgetBar('INFERENCE CALLS', used.calls, lim('calls','max_calls'), fInt));
+  box.appendChild(engBudgetBar('INPUT TOKENS', used.input_tokens, lim('input_tokens','max_input_tokens'), engFmtK));
+  box.appendChild(engBudgetBar('OUTPUT TOKENS', used.output_tokens, lim('output_tokens','max_output_tokens'), engFmtK));
+  box.appendChild(engBudgetBar('RUNTIME', used.elapsed_seconds!==undefined ? used.elapsed_seconds : used.seconds, lim('seconds','max_seconds'), function(v){ return Math.round(v/60) + 'm'; }));
+  box.appendChild(engBudgetBar('TOOL RUNS', used.tool_executions, lim('tool_executions','max_tool_executions'), fInt));
+  box.appendChild(engBudgetBar('API SPEND $', used.cost, lim('cost','max_cost'), function(v){ return Number(v).toFixed(2); }));
+  const exhausted=b.exhausted_dimension;
+  engSet('engBudgetState', exhausted ? ('EXHAUSTED: ' + exhausted) : 'within budget');
+  $('engBudgetMore').hidden = !(exhausted && engJobId);
+}
+async function engAuthorizeMore(){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a job first');
+    const preset=$('engBudgetPreset').value || 'standard';
+    const p=(engBudgetPresets||{})[preset==='custom' ? 'standard' : preset] || {};
+    const extra={};
+    ['max_calls','max_input_tokens','max_output_tokens','max_seconds','max_tool_executions'].forEach(function(k){
+      if(p[k]) extra[k]=p[k];
+    });
+    await engApi('/jobs/' + encodeURIComponent(engJobId) + '/authorize-more', {extra:extra});
+    await engPollOnce(engGen);
+    await engLoadTelemetry();
+  });
+}
+async function engLoadProviders(){
+  try{
+    const j=await engApi('/providers');
+    engProvidersData=j.providers||[];
+    window.engProviderList=engProvidersData;
+    engRenderProviders(j);
+    engRenderChannels((engTele||{}).last_call||{});
+  }catch(e){
+    const box=$('engProviders'); box.textContent='';
+    box.appendChild(engEl('span','small','Providers unavailable: ' + e.message));
+  }
+}
+function engRenderProviders(payload){
+  const box=$('engProviders');
+  box.textContent='';
+  if(payload && payload.available===false){
+    box.appendChild(engEl('span','small','Provider manager unavailable: ' + (payload.error||'unknown')));
+    return;
+  }
+  if(!engProvidersData.length){
+    box.appendChild(engEl('span','small','No providers yet. Add one below.'));
+    return;
+  }
+  engProvidersData.forEach(function(p){
+    const caps=p.capabilities||{};
+    const row=engEl('div','eng-row');
+    const main=engEl('span','', p.name + ' · ' + (p.kind||'') + ' · ' + (p.model||'') +
+      ' · ' + (p.role_hint||'any') + ' · pri ' + engFmt(p.priority) +
+      (p.external ? ' · external' : ' · local') +
+      (p.key_configured ? ' · key set' : (p.key_env ? ' · key missing' : '')));
+    row.appendChild(main);
+    const badge=engEl('b','', caps.tool_calling ? ('tools: ' + caps.tool_calling) : 'tools: unverified');
+    row.appendChild(badge);
+    box.appendChild(row);
+    const ctl=engEl('div','eng-controls');
+    const test=engEl('button','','Test'); test.type='button';
+    test.addEventListener('click', function(){ engTestProvider(p.name); });
+    const up=engEl('button','','Priority −'); up.type='button';
+    up.addEventListener('click', function(){ engProviderPriority(p.name, Math.max(0,(p.priority||0)-10)); });
+    const down=engEl('button','','Priority +'); down.type='button';
+    down.addEventListener('click', function(){ engProviderPriority(p.name, (p.priority||0)+10); });
+    const del=engEl('button','','Delete'); del.type='button';
+    del.addEventListener('click', function(){ engDeleteProvider(p.name); });
+    const sw=engEl('button','','Use for mission'); sw.type='button';
+    sw.addEventListener('click', function(){ engSwitchModel(p.name); });
+    ctl.appendChild(test); ctl.appendChild(up); ctl.appendChild(down); ctl.appendChild(sw); ctl.appendChild(del);
+    box.appendChild(ctl);
+    if(caps.error) box.appendChild(engEl('div','small','last test: ' + caps.error));
+  });
+}
+async function engTestProvider(name){
+  await engAct(async function(){
+    const j=await engApi('/providers/' + encodeURIComponent(name) + '/test', {});
+    const r=j.result||{};
+    engSet('engState', 'provider ' + name + ': ' + (r.error ? (r.error_kind + ' — ' + r.error) :
+      ('ok · tools ' + engFmt(r.tool_calling) + ' · ctx ' + engFmt(r.context_limit))));
+    await engLoadProviders();
+  });
+}
+async function engProviderPriority(name, priority){
+  await engAct(async function(){
+    await engApi('/providers/' + encodeURIComponent(name) + '/priority', {priority:priority});
+    await engLoadProviders();
+  });
+}
+async function engDeleteProvider(name){
+  await engAct(async function(){
+    await engApi('/providers/' + encodeURIComponent(name) + '/delete', {});
+    await engLoadProviders();
+  });
+}
+async function engSwitchModel(name){
+  await engAct(async function(){
+    if(!engJobId) throw new Error('Load a mission first');
+    await engApi('/jobs/' + encodeURIComponent(engJobId) + '/switch-model', {provider:name});
+    engSet('engState', 'model switch queued: ' + name + ' (applies at next call; task state preserved)');
+  });
+}
+async function engSaveProvider(){
+  await engAct(async function(){
+    const name=$('engProvName').value.trim();
+    const base=$('engProvBase').value.trim();
+    const model=$('engProvModel').value.trim();
+    if(!name || !base || !model) throw new Error('Provider name, base URL and model are required');
+    await engApi('/providers', {name:name, kind:$('engProvKind').value,
+      role_hint:$('engProvRole').value, base:base, model:model,
+      key_env:$('engProvKeyEnv').value.trim(), enabled:true});
+    engSet('engState','provider saved: ' + name);
+    await engLoadProviders();
+  });
+}
+async function engManualRun(){
+  const cmd=$('engManualCmd').value.trim();
+  if(!cmd) return;
+  if(!engJobId){ engSet('engManualTerm','Load a mission first — the manual terminal runs in its workspace.'); return; }
+  const term=$('engManualTerm');
+  term.textContent += '\n$ ' + cmd + '\n';
+  try{
+    const j=await engApi('/jobs/' + encodeURIComponent(engJobId) + '/terminal', {command:cmd});
+    term.textContent += (j.output||'') + '\n[exit ' + engFmt(j.exit_code) + ' · ' + engFmt(j.isolation) + ' · operator]\n';
+  }catch(e){
+    term.textContent += 'error: ' + e.message + '\n';
+  }
+  term.scrollTop=term.scrollHeight;
+  $('engManualCmd').value='';
+}
+function engRenderStrip(){
+  const t=engTele||{};
+  const gpu=t.gpu||{};
+  const sysGpu=(engSystem && engSystem.gpu) || null;
+  engSet('engHGPU', gpu.available ? (gpu.name||'GPU') :
+    (sysGpu && sysGpu.present ? (sysGpu.name||'GPU') : 'unknown'));
+  const eng=t.engine||{};
+  if(eng.route) engSet('engHEngine', eng.route + ' · ' + engFmt(eng.model));
+  const ctx=t.context||{};
+  engSet('engHCtx', engFmtK(ctx.used) + ' / ' + engFmtK(ctx.limit));
+  const hb=t.heartbeat||{};
+  engSet('engHHeart', hb.active ? 'ACTIVE' : (hb.at ? 'STALE' : 'UNKNOWN'));
+  if(engSystem && typeof engSystem.vector_memories==='number'){
+    engSet('engHMemory','PERSISTENT');
+  } else engSet('engHMemory','UNKNOWN');
+  let regula='UNKNOWN';
+  if(engVerifyData){
+    regula = engVerifyData.status==='verified' ? 'VERIFIED' :
+      (engVerifyData.status==='failed' ? 'FAILED' : 'UNKNOWN');
+  } else if(engSystem && engSystem.ledger){
+    regula = (engSystem.ledger.ok && engSystem.ledger.height>0) ? 'VERIFIED' : 'UNKNOWN';
+  }
+  engSet('engHRegula', regula);
+}
+function engRenderRegula(){
+  const box=$('engRegula');
+  box.textContent='';
+  if(!engVerifyData){
+    const r=(engJob && engJob.receipts) || null;
+    box.appendChild(engEl('span','small', r ?
+      ('Receipts recorded: ' + engFmt(r.count) + ' — run Verify for a verdict.') :
+      'Not verified yet.'));
+    return;
+  }
+  const v=engVerifyData;
+  const rows=[
+    ['STATUS', v.status==='verified' ? 'VERIFIED' : (v.status==='failed' ? 'FAILED' : 'UNKNOWN')],
+    ['REGULA LEDGER', (v.regula && v.regula.ok!==null && v.regula.ok!==undefined)
+      ? ((v.regula.ok ? 'ok' : 'failed') + ' · height ' + engFmt(v.regula.height)) : 'unknown'],
+    ['JOB RECEIPTS', v.receipts ? (engFmt(v.receipts.count) + ' · ' +
+      (v.receipts.ok===null || v.receipts.ok===undefined ? 'unverified' : (v.receipts.ok ? 'ok' : 'failed'))) : 'none recorded'],
+  ];
+  if(v.regula && v.regula.error) rows.push(['LEDGER ERROR', v.regula.error]);
+  if(v.receipts && v.receipts.error) rows.push(['RECEIPT ERROR', v.receipts.error]);
+  rows.forEach(function(pair){
+    const row=engEl('div','eng-row');
+    row.appendChild(engEl('span','',pair[0]));
+    row.appendChild(engEl('b','',pair[1]));
+    box.appendChild(row);
+  });
+}
+
+function engHighlight(){
+  const code=$('engEditor').value;
+  let esc=escHtml(code);
+  esc=esc.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g, '<span class="eng-hl-str">$1</span>');
+  esc=esc.replace(/\b(function|return|if|else|for|while|class|def|import|from|const|let|var|new|await|async|True|False|None)\b/g, '<span class="eng-hl-kw">$1</span>');
+  esc=esc.replace(/(\/\/[^\n]*|#[^\n]*)/g, '<span class="eng-hl-com">$1</span>');
+  $('engCodeView').innerHTML = esc + '\n';
+  engEditorScroll();
+}
+function engEditorScroll(){
+  const ed=$('engEditor');
+  $('engCodeView').style.transform='translate(' + (-ed.scrollLeft) + 'px,' + (-ed.scrollTop) + 'px)';
+}
+function engBottomTab(name){
+  document.querySelectorAll('[data-engtab]').forEach(function(b){
+    b.setAttribute('aria-pressed', String(b.dataset.engtab===name));
+  });
+  $('engTerm').hidden = name!=='terminal';
+  $('engManualPane').hidden = name!=='manual';
+  $('engArtifacts').hidden = name!=='artifacts';
+  $('engTelePane').hidden = name!=='telemetry';
+  $('engApprPane').hidden = name!=='approvals';
+}
+function engMobileTab(name){
+  document.querySelectorAll('[data-engpanel-btn]').forEach(function(b){
+    b.setAttribute('aria-pressed', String(b.dataset.engpanelBtn===name));
+  });
+  document.querySelectorAll('[data-engpanel]').forEach(function(p){
+    p.classList.toggle('eng-show', p.dataset.engpanel===name);
+  });
+}
+
 // ---------- Init ----------
 // Output-budget meter: 28 segments, Draft 4 style.
 (function(){
@@ -4718,7 +6822,11 @@ $('tempInput').addEventListener('change', function(){ $('teleTemp').textContent 
 if($('nodeLobbyText')) $('nodeLobbyText').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); sendLobby(); } });
 if($('nodeChatText')) $('nodeChatText').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); sendNodeChat(); } });
 showWelcome(); loadStatus(); loadSessions({openChat:true}); loadStories();
-showTab('chat'); // Refresh always lands on Chat, the default page. Node is one click away.
+// New sessions land on Chat; a returning operator
+// gets the last view they selected (ceti_last_tab).
+var _initialTab='chat';
+try{ var _savedTab=localStorage.getItem('ceti_last_tab'); if(_savedTab && VIEWS.indexOf(_savedTab)>=0) _initialTab=_savedTab; }catch(e){}
+showTab(_initialTab);
 // Brain pane: AIML + memory + research + BIOS, left of Chat. Read-only;
 // the pane never writes to the brain, it only shows what is on disk.
 // Live clock + page uptime (real, local only)

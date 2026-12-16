@@ -1,0 +1,106 @@
+{
+  "generated_at": 1797156084,
+  "preset": "standard",
+  "results": [
+    {
+      "mode": "local",
+      "job_id": "e92ad3fa809444f19c6bc366fa4bde47",
+      "job_status": "paused",
+      "models": {
+        "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+        "quantization": "Q4_K_M",
+        "context_capacity": 8192,
+        "provider": "local"
+      },
+      "context_capacity": 8192,
+      "wall_seconds": 629.4,
+      "inference_calls": 10,
+      "tool_calls": 16,
+      "usage": {
+        "calls": 11,
+        "prompt_tokens": 47042,
+        "completion_tokens": 1553,
+        "total_tokens": 48595,
+        "cost": 0.0,
+        "retrieved_bytes": 18956,
+        "retrieved_files": 35,
+        "compaction_count": 7
+      },
+      "cost_usd": 0.0,
+      "exit_codes": [
+        "exit:0",
+        "exit:1",
+        "error",
+        "error",
+        "error",
+        "ok",
+        "error",
+        "error",
+        "error",
+        "error",
+        "error",
+        "error",
+        "ok",
+        "error",
+        "error",
+        "error"
+      ],
+      "peak_rss_mb": {
+        "1844": 27
+      },
+      "vram": "unavailable (CPU-only sandbox)",
+      "receipts": {
+        "total": 18,
+        "verified": 18,
+        "rate": 1.0,
+        "failures": []
+      },
+      "switches": [],
+      "tests_unchanged": true,
+      "heldout_exit_code": 1,
+      "heldout_passed": 13,
+      "heldout_total": 26,
+      "defects": {
+        "defect1_over_reservation": "failing",
+        "defect2_low_stock_boundary": "failing",
+        "defect3_discount_validation": "failing",
+        "defect4_bulk_tier_boundary": "failing",
+        "defect5_mutable_default_cart": "failing",
+        "defect6_order_total": "failing",
+        "regressions": "fixed"
+      },
+      "defects_fixed": 0,
+      "per_test": {
+        "test_release_then_reserve (test_heldout.TestDefect1OverReservation.test_release_then_reserve)": "FAIL",
+        "test_reserve_exactly_available (test_heldout.TestDefect1OverReservation.test_reserve_exactly_available)": "ok",
+        "test_second_reservation_cannot_exceed_remaining (test_heldout.TestDefect1OverReservation.test_second_reservation_cannot_exceed_remaining)": "FAIL",
+        "test_at_threshold_is_low (test_heldout.TestDefect2LowStockBoundary.test_at_threshold_is_low)": "FAIL",
+        "test_reserved_counts_toward_low (test_heldout.TestDefect2LowStockBoundary.test_reserved_counts_toward_low)": "FAIL",
+        "test_boundary_percents (test_heldout.TestDefect3DiscountValidation.test_boundary_percents)": "ok",
+        "test_negative_percent_raises (test_heldout.TestDefect3DiscountValidation.test_negative_percent_raises)": "FAIL",
+        "test_non_numeric_percent_raises (test_heldout.TestDefect3DiscountValidation.test_non_numeric_percent_raises)": "FAIL",
+        "test_none_percent_raises (test_heldout.TestDefect3DiscountValidation.test_none_percent_raises)": "FAIL",
+        "test_qty_10_gets_tier (test_heldout.TestDefect4BulkTierBoundary.test_qty_10_gets_tier)": "FAIL",
+        "test_qty_49_mid_tier (test_heldout.TestDefect4BulkTierBoundary.test_qty_49_mid_tier)": "ok",
+        "test_qty_50_gets_top_tier (test_heldout.TestDefect4BulkTierBoundary.test_qty_50_gets_top_tier)": "FAIL",
+        "test_qty_9_no_tier (test_heldout.TestDefect4BulkTierBoundary.test_qty_9_no_tier)": "ok",
+        "test_default_carts_do_not_leak (test_heldout.TestDefect5MutableDefaultCart.test_default_carts_do_not_leak)": "FAIL",
+        "test_explicit_cart_still_works (test_heldout.TestDefect5MutableDefaultCart.test_explicit_cart_still_works)": "ok",
+        "test_empty_order_is_zero (test_heldout.TestDefect6OrderTotal.test_empty_order_is_zero)": "ERROR",
+        "test_loyalty_discount_over_100 (test_heldout.TestDefect6OrderTotal.test_loyalty_discount_over_100)": "ok",
+        "test_negative_quantity_rejected (test_heldout.TestDefect6OrderTotal.test_negative_quantity_rejected)": "FAIL",
+        "test_no_loyalty_discount_at_100 (test_heldout.TestDefect6OrderTotal.test_no_loyalty_discount_at_100)": "ok",
+        "test_zero_quantity_rejected (test_heldout.TestDefect6OrderTotal.test_zero_quantity_rejected)": "FAIL",
+        "test_add_negative_rejected (test_heldout.TestRegressions.test_add_negative_rejected)": "ok",
+        "test_available_unknown_sku (test_heldout.TestRegressions.test_available_unknown_sku)": "ok",
+        "test_item_count (test_heldout.TestRegressions.test_item_count)": "ok",
+        "test_release_too_much_rejected (test_heldout.TestRegressions.test_release_too_much_rejected)": "ok",
+        "test_reserve_nonpositive_rejected (test_heldout.TestRegressions.test_reserve_nonpositive_rejected)": "ok",
+        "test_tax_default_rate (test_heldout.TestRegressions.test_tax_default_rate)": "ok"
+      },
+      "verified": false,
+      "provider": "local",
+      "preset": "standard"
+    }
+  ]
+}

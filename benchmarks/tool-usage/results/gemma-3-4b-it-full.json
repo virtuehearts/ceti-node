@@ -1,0 +1,154 @@
+{
+  "label": "gemma-3-4b-it",
+  "merged_from": [
+    "gemma-3-4b-it-1797183805.json",
+    "gemma-3-4b-it-1797201662.json"
+  ],
+  "model": {
+    "path": "/home/hatch/workspace/models/gguf/gemma-3-4b-it-Q4_K_M.gguf",
+    "name": "gemma-3-4b-it-Q4_K_M.gguf",
+    "sha256": "04a43a22e8d2003deda5acc262f68ec1005fa76c735a9962a8c77042a74a7d19",
+    "bytes": 2489894016,
+    "quant": "Q4_K_M"
+  },
+  "server": {
+    "ctx": 8192,
+    "port": 11460,
+    "extra_args": "--chat-template-file benchmarks/tool-usage/gemma3-tool-template.jinja",
+    "binary": "/home/hatch/.llama-app/llama",
+    "model_id": "/home/hatch/workspace/models/gguf/gemma-3-4b-it-Q4_K_M.gguf",
+    "probe": {
+      "ok": true,
+      "structured_tool_calls": 1,
+      "content_parsed_calls": 0,
+      "content_parse_failures": 0,
+      "content_sample": "",
+      "elapsed_seconds": 20.3,
+      "tokens_in": 179,
+      "tokens_out": 31
+    }
+  },
+  "budgets": {
+    "max_calls": 12,
+    "max_input_tokens": 150000,
+    "max_output_tokens": 24000,
+    "max_seconds": 5400,
+    "max_tool_executions": 40,
+    "max_retries": 2,
+    "max_concurrent_workers": 1,
+    "max_cost": null
+  },
+  "tasks": [
+    {
+      "id": "t01",
+      "name": "list-files",
+      "level": 1,
+      "pass": false,
+      "job_id": "45881b8a6ad246928e065ccb98b9c6ac",
+      "job_status": "waiting_approval",
+      "error": null,
+      "tool_sequence": [
+        "install_capability",
+        "install_capability",
+        "install_capability",
+        "install_capability",
+        "install_capability",
+        "install_capability",
+        "install_capability"
+      ],
+      "tool_calls": 7,
+      "failed_tool_calls": 5,
+      "failed_tools": [
+        "install_capability",
+        "install_capability",
+        "install_capability",
+        "install_capability",
+        "install_capability"
+      ],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "install_capability",
+      "first_tool_correct": false,
+      "key_tools_present": false,
+      "inference_calls": 2,
+      "tokens_in": 7532,
+      "tokens_out": 718,
+      "wall_seconds": 1247.1,
+      "receipts": {
+        "total": 11,
+        "verified": 11,
+        "rate": 1.0,
+        "failures": []
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "files.txt lines=[] want=['alpha.txt', 'beta.py', 'gamma.md']"
+    },
+    {
+      "id": "t02",
+      "name": "read-value",
+      "level": 1,
+      "pass": false,
+      "job_id": "3525b8f4cdaf43769cc856b0b28a8a55",
+      "job_status": "budget_exhausted",
+      "error": null,
+      "tool_sequence": [],
+      "tool_calls": 0,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": null,
+      "first_tool_correct": false,
+      "key_tools_present": false,
+      "inference_calls": 7,
+      "tokens_in": 9713,
+      "tokens_out": 426,
+      "wall_seconds": 1688.0,
+      "receipts": {
+        "total": 1,
+        "verified": 1,
+        "rate": 1.0,
+        "failures": []
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "answer.txt='' want '8471'"
+    }
+  ],
+  "summary": {
+    "tasks_total": 2,
+    "tasks_passed": 0,
+    "pass_rate": 0.0,
+    "by_level": {
+      "1": {
+        "passed": 0,
+        "total": 2
+      }
+    },
+    "first_tool_correct_rate": 0.0,
+    "key_tools_rate": 0.0,
+    "tool_calls_total": 7,
+    "failed_tool_call_rate": 0.714,
+    "tool_parse_failures_total": 0,
+    "parse_failure_rate_per_call": 0.0,
+    "tasks_with_loops": 0,
+    "mean_tokens_in": 8622,
+    "mean_tokens_out": 572,
+    "mean_wall_seconds": 1467.5,
+    "difficulty_cliff": "t01 (list-files, level 1)"
+  },
+  "missing_tasks": [
+    "t04",
+    "t05",
+    "t03",
+    "t06",
+    "t07",
+    "t12",
+    "t11",
+    "t08",
+    "t09",
+    "t10"
+  ],
+  "suspect_tasks": {}
+}

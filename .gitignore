@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/
+*.egg-info/
+# TTS bundle placeholders must ship (test_no_model_cache_or_output_shipped
+# asserts these dirs exist and are empty; git does not track empty dirs).
+!tts/data/
+tts/data/*
+!tts/data/hf-cache/
+!tts/data/output/
+tts/data/hf-cache/*
+!tts/data/hf-cache/.gitkeep
+tts/data/output/*
+!tts/data/output/.gitkeep
+# Live-benchmark run workspaces + logs are evidence scratch, not source.
+benchmarks/live-coding/results/runs/
+benchmarks/live-coding/results/crash-[0-9]*/
+benchmarks/live-coding/results/*.log
+# Tool-usage suite run workspaces + logs likewise (results JSON stays).
+benchmarks/tool-usage/results/runs/
+benchmarks/tool-usage/results/*.log
+
+# Tablet audit dry-run output is generated evidence scratch.
+audit-output/

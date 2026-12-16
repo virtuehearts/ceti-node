@@ -1,0 +1,63 @@
+{{ bos_token }}
+{#- Tool-capable Gemma 3 chat template (CETI tool-usage suite).
+
+    The stock Gemma 3 template embedded in the GGUF has no tool
+    support and its raise_exception() alternation check makes
+    llama.cpp's automatic tool-parser generation fail (HTTP 400
+    "Unable to generate parser for this template"), so no
+    tool-bearing request can run. Gemma's native Python-style
+    tool_code calls are also unparseable by llama.cpp's parser
+    generator (its modes are JSON-based; a Python-style call
+    yields HTTP 500 "does not match the expected peg-native
+    format"). This template keeps Gemma's turn tokens and uses
+    the JSON <tool_call> shape llama.cpp parses reliably:
+    tool definitions in the first user turn, assistant calls as
+    <tool_call> JSON blocks, tool results as user turns. -#}
+{%- set sys = "" -%}
+{%- if messages and messages[0]['role'] == 'system' -%}
+    {%- if messages[0]['content'] is string -%}
+        {%- set sys = messages[0]['content'] -%}
+    {%- else -%}
+        {%- set sys = messages[0]['content'][0]['text'] -%}
+    {%- endif -%}
+    {%- set msgs = messages[1:] -%}
+{%- else -%}
+    {%- set msgs = messages -%}
+{%- endif -%}
+{%- if tools -%}
+    {%- set tool_lines = [] -%}
+    {%- for t in tools -%}
+        {%- set _ = tool_lines.append("- " + t.function.name + ": " + t.function.description + " Parameters (JSON schema): " + (t.function.parameters | tojson)) -%}
+    {%- endfor -%}
+    {%- set tool_block = "You have access to the following tools. To call a tool, emit a <tool_call> block containing one JSON object with \"name\" and \"arguments\", for example:\n\n<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"notes.txt\"}}\n</tool_call>\n\nAvailable tools:\n" + (tool_lines | join("\n")) + "\n\nTool results are returned to you as user messages beginning with \"Tool result:\". Call tools only when needed; when no tool is needed, answer directly." -%}
+    {%- if sys -%}
+        {%- set sys = sys + "\n\n" + tool_block -%}
+    {%- else -%}
+        {%- set sys = tool_block -%}
+    {%- endif -%}
+{%- endif -%}
+{%- for message in msgs -%}
+    {%- if message['role'] == 'user' -%}
+        {{ '<start_of_turn>user\n' + ((sys + '\n\n') if loop.first and sys else '') + (message['content'] | trim) + '<end_of_turn>\n' }}
+    {%- elif message['role'] == 'assistant' -%}
+        {{ '<start_of_turn>model\n' }}
+        {%- if message['content'] is string and message['content'] -%}
+            {{ message['content'] | trim }}
+        {%- endif -%}
+        {%- if message['tool_calls'] -%}
+            {%- for call in message['tool_calls'] -%}
+                {%- set args = call.function.arguments -%}
+                {%- if args is string -%}
+                    {%- set args = args | fromjson -%}
+                {%- endif -%}
+                {{ '\n<tool_call>\n{"name": "' + call.function.name + '", "arguments": ' + (args | tojson) + '}\n</tool_call>' }}
+            {%- endfor -%}
+        {%- endif -%}
+        {{ '<end_of_turn>\n' }}
+    {%- elif message['role'] == 'tool' -%}
+        {{ '<start_of_turn>user\nTool result:\n' + (message['content'] | trim) + '<end_of_turn>\n' }}
+    {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+    {{ '<start_of_turn>model\n' }}
+{%- endif -%}

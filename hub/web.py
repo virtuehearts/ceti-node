@@ -93,10 +93,43 @@ Endpoints (JSON unless noted):
   POST /api/ssh/disconnect   -> {session_id} close a PTY session
   GET  /api/ssh/status?session_id -> session liveness + size + idle seconds
   GET  /assets/<name>        -> vendored xterm.js assets only (strict allowlist)
+  GET  /api/engineering/profiles -> operator-configured code console profiles (no secrets)
+  GET  /api/engineering/jobs -> code console missions, newest first
+  POST /api/engineering/jobs -> {goal, profile, acceptance_criteria?, project?, budget_preset?, budgets?, clarify?} start a mission (unknown fields rejected 400)
+  GET  /api/engineering/jobs/<id> -> mission status, tasks, events, lease, receipts
+  GET  /api/engineering/jobs/<id>/events?after=N -> bounded event page after seq N
+  POST /api/engineering/jobs/<id>/resume|pause|cancel|steer -> mission control (steer takes {message})
+  POST /api/engineering/jobs/<id>/interrupt -> {redirect?} mid-step interrupt (state/budgets/receipts intact)
+  GET  /api/engineering/jobs/<id>/chat -> job chat transcript, pending steering proposals, clarification state
+  POST /api/engineering/jobs/<id>/chat -> {message} grounded Q&A with citations; steering intents become proposals
+  POST /api/engineering/jobs/<id>/chat/confirm-steer -> {proposal_id, interrupt?} apply confirmed chat steering
+  POST /api/engineering/jobs/<id>/chat/dismiss-steer -> {proposal_id} dismiss a steering proposal
+  POST /api/engineering/jobs/<id>/clarify -> {answers:{qid:text}} or {skip:true} answer planner questions, then launch
+  GET  /api/engineering/approvals?job=<id> -> approval requests (exact actions)
+  POST /api/engineering/approvals/<id>/decision -> {decision: approve|deny, note?}
+  GET  /api/engineering/jobs/<id>/artifacts -> downloadable artifacts for a mission
+  GET  /api/engineering/jobs/<id>/file?path= -> one workspace file view (kind-aware: text/markdown/html/image/binary)
+  POST /api/engineering/jobs/<id>/file -> {path, content} operator edit, checkpointed
+  GET  /api/engineering/jobs/<id>/files?path= -> workspace folder listing (file browser)
+  GET  /api/engineering/jobs/<id>/files/raw?path=&download=1 -> raw file bytes (image view, sandboxed HTML preview, download)
+  POST /api/engineering/jobs/<id>/files/rename -> {path, new_path} operator rename/move (no clobber)
+  POST /api/engineering/jobs/<id>/files/delete -> {path} operator delete (folders recursive)
+  POST /api/engineering/jobs/<id>/files/create -> {path, kind: file|dir, content?} operator create
+  POST /api/engineering/jobs/<id>/files/upload?dir=&name=&overwrite=1 -> raw-body upload, 8 MiB cap
+  GET  /api/engineering/jobs/<id>/artifacts/<artifact_id> -> one artifact, scoped to the job
+  GET  /api/engineering/jobs/<id>/verify -> REGULA receipt verification for a mission
+  GET  /api/engineering/telemetry?job=<id> -> GPU/context/usage/cost/heartbeat (unknown when unmeasured)
+  GET  /api/engineering/capabilities?job=<id> -> tool capability table (present/missing, versions, installs)
+  POST /api/engineering/capabilities/install -> {capability, scope?, job_id?} install a missing capability
+  GET  /api/engineering/schedules -> recurring missions
+  POST /api/engineering/schedules -> {goal, profile?, acceptance_criteria?, interval_s} create a recurring mission
+  POST /api/engineering/schedules/<id>/delete|enable|disable -> schedule control
 """
 import base64
 import json
+import mimetypes
 import os
+import re
 import threading
 import time
 import uuid
@@ -329,6 +362,89 @@ def _ssh_manager():
             mgr = sshterm.SshManager(d, command_builder=_ssh_command_builder)
             _ssh_managers[d] = mgr
         return mgr
+
+
+# ---- CETI code (engineering) ---------------------------------
+# Operator profiles are built from server config/env only. A request
+# body can name a profile but can never supply an endpoint, key, or
+# host permission; keys stay in the server environment and never
+# reach the UI. One bridge per data dir, like the SSH managers.
+_eng_bridges = {}
+_eng_bridges_lock = threading.Lock()
+# Test seam only: tests monkeypatch this to a factory returning a
+# fake bridge. Shipped code leaves it None.
+_engineering_bridge_factory = None
+_ENG_BODY_LIMIT = 65536
+# Job-create allowlist: exactly the fields the console sends.
+# Anything else (typos, agent-supplied endpoints/keys/permissions)
+# is rejected with a 400 naming the field, never silently ignored.
+_ENG_JOB_CREATE_FIELDS = frozenset({
+    "goal", "profile", "acceptance_criteria", "project",
+    "budget_preset", "budgets", "clarify"})
+
+
+def _engineering_profiles():
+    from .console_bridge import Profile
+    profiles = {}
+    eff = effective_chat_model() or {}
+    local_model = eff.get("name") or eff.get("file") or "local"
+    ctx = eff.get("context")
+    profiles["local"] = Profile(
+        base="http://127.0.0.1:%d/v1" % chat_port(),
+        model=local_model, provider="local", priority=10,
+        context_limit=ctx if isinstance(ctx, int) else None,
+        # Agent-initiated host installs stay off unless the
+        # operator opts in (CETI_ALLOW_INSTALL=1); each install
+        # still needs its own approval card.
+        allow_install=os.environ.get("CETI_ALLOW_INSTALL") == "1",
+        capabilities=("code", "tools", "diagnostics"))
+    from .cloud import PROVIDERS
+    for name in ("openrouter", "orcarouter", "nvidia"):
+        env_key = PROVIDERS[name]["env"]
+        model_env = os.environ.get("CETI_%s_MODEL" % name.upper())
+        if not os.environ.get(env_key) and not model_env:
+            continue
+        try:
+            profiles[name] = Profile(
+                base=PROVIDERS[name]["base"],
+                model=model_env or PROVIDERS[name]["suggest"][0],
+                key_env=env_key, provider=name, allow_external=True,
+                priority=20, capabilities=("code", "tools"))
+        except ValueError:
+            continue
+    for name, base_env, model_env, key_env in (
+            ("amd", "CETI_AMD_BASE", "CETI_AMD_MODEL", "CETI_AMD_API_KEY"),
+            ("custom", "CETI_CUSTOM_BASE", "CETI_CUSTOM_MODEL",
+             "CETI_CUSTOM_API_KEY")):
+        base = os.environ.get(base_env)
+        if not base:
+            continue
+        try:
+            profiles[name] = Profile(
+                base=base,
+                model=os.environ.get(model_env) or name,
+                key_env=key_env if os.environ.get(key_env) else "",
+                provider=name, allow_external=True, priority=30,
+                capabilities=("code", "tools"))
+        except ValueError:
+            continue
+    return profiles
+
+
+def _engineering_bridge():
+    if _engineering_bridge_factory is not None:
+        return _engineering_bridge_factory()
+    dd = data_dir()
+    with _eng_bridges_lock:
+        bridge = _eng_bridges.get(dd)
+        if bridge is None:
+            from .console_bridge import ConsoleBridge
+            from .config import REPO_ROOT
+            bridge = ConsoleBridge(
+                os.path.join(dd, "autonomy"), _engineering_profiles(),
+                REPO_ROOT, data_dir=dd, dispatch_tick_s=2.0)
+            _eng_bridges[dd] = bridge
+        return bridge
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -614,6 +730,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/assets/"):
             self._serve_asset(unquote(path[len("/assets/"):]).strip("/"))
             return
+        if path.startswith("/api/engineering/"):
+            self._eng_get(parsed, path)
+            return
         self._send_json({"error": "not found"}, status=404)
 
     def do_DELETE(self):
@@ -634,6 +753,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        if path.startswith("/api/engineering/jobs/") \
+                and path.endswith("/files/upload"):
+            # Raw-body upload: must run before the JSON reader
+            # consumes the request body.
+            self._eng_upload(parsed, path)
+            return
         body = self._read_json()
         if path == "/api/servers/restart":
             self._servers_restart(body)
@@ -849,6 +974,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/ssh/disconnect":
             self._ssh_disconnect(body)
+            return
+        if path.startswith("/api/engineering/"):
+            self._eng_post(parsed, path, body)
             return
         if path.startswith("/api/sessions/") and path.endswith("/share"):
             sid = unquote(path[len("/api/sessions/"):-len("/share")].strip("/"))
@@ -2857,6 +2985,423 @@ class Handler(BaseHTTPRequestHandler):
                              "result": result})
         except Exception as e:
             self._send_json({"error": str(e)}, status=400)
+
+    # ---- CETI code (engineering) -------------------------------
+    # The server binds 127.0.0.1 by default and sits behind Cloudflare
+    # Access externally; engineering POSTs additionally require a
+    # same-origin/loopback Origin or Referer when one is present, so
+    # a cross-site form cannot drive missions. Errors map
+    # ValueError->400, unknown->404, conflict->409, else a generic
+    # 500 that never echoes internals or secrets.
+
+    def _eng_fail(self, e):
+        if isinstance(e, ValueError):
+            status = 400
+        elif isinstance(e, FileNotFoundError):
+            status = 404
+        elif isinstance(e, PermissionError):
+            status = 403
+        elif isinstance(e, RuntimeError):
+            status = 409
+        else:
+            status = 500
+        msg = str(e)[:300] if status != 500 else "internal error"
+        self._send_json({"error": msg}, status=status)
+
+    def _eng_origin_ok(self):
+        host = (self.headers.get("Host") or "").strip().lower()
+        for header in ("Origin", "Referer"):
+            value = self.headers.get(header)
+            if not value:
+                continue
+            parsed = urlparse(value)
+            hostname = (parsed.hostname or "").lower()
+            if hostname in ("127.0.0.1", "localhost", "::1"):
+                return True
+            if host and parsed.netloc.lower() == host:
+                return True
+            return False
+        return True
+
+    @staticmethod
+    def _eng_parts(path):
+        return [unquote(p) for p in path.split("/") if p != ""]
+
+    def _eng_get(self, parsed, path):
+        parts = self._eng_parts(path)
+        bridge = _engineering_bridge()
+        qs = parse_qs(parsed.query)
+        try:
+            if parts == ["api", "engineering", "profiles"]:
+                self._send_json({"profiles": bridge.profiles_public()})
+                return
+            if parts == ["api", "engineering", "jobs"]:
+                raw = (qs.get("limit") or ["50"])[0]
+                try:
+                    limit = int(raw)
+                except ValueError:
+                    raise ValueError("limit must be an integer")
+                self._send_json({"jobs": bridge.list_jobs(limit)})
+                return
+            if parts == ["api", "engineering", "approvals"]:
+                job = (qs.get("job") or [None])[0] or None
+                self._send_json({"approvals": bridge.approvals(job)})
+                return
+            if parts == ["api", "engineering", "telemetry"]:
+                job = (qs.get("job") or [None])[0] or None
+                self._send_json(bridge.telemetry(job))
+                return
+            if parts == ["api", "engineering", "capabilities"]:
+                job = (qs.get("job") or [None])[0] or None
+                self._send_json(bridge.capabilities(job))
+                return
+            if parts == ["api", "engineering", "schedules"]:
+                self._send_json(bridge.list_schedules())
+                return
+            if parts == ["api", "engineering", "providers"]:
+                self._send_json(bridge.providers_public())
+                return
+            if parts == ["api", "engineering", "budgets"]:
+                self._send_json({"presets": bridge.budget_presets()})
+                return
+            if parts == ["api", "engineering", "inference"]:
+                self._send_json(bridge.telemetry(None).get(
+                    "inference") or {"available": False})
+                return
+            if len(parts) >= 4 and parts[2] == "jobs":
+                jid = parts[3]
+                if len(parts) == 4:
+                    self._send_json(bridge.status(jid))
+                    return
+                if len(parts) == 5 and parts[4] == "chat":
+                    self._send_json(bridge.chat_history(jid))
+                    return
+                if len(parts) == 5 and parts[4] == "events":
+                    raw = (qs.get("after") or ["0"])[0]
+                    try:
+                        after = int(raw)
+                    except ValueError:
+                        raise ValueError("after must be an integer")
+                    self._send_json(bridge.events(jid, after))
+                    return
+                if len(parts) == 5 and parts[4] == "artifacts":
+                    self._send_json(
+                        {"artifacts": bridge.artifacts(jid)})
+                    return
+                if len(parts) == 5 and parts[4] == "file":
+                    file_path = (qs.get("path") or [""])[0]
+                    self._send_json(bridge.workspace_file(jid, file_path))
+                    return
+                if len(parts) == 5 and parts[4] == "files":
+                    dir_path = (qs.get("path") or [""])[0]
+                    self._send_json(
+                        bridge.list_workspace_dir(jid, dir_path))
+                    return
+                if len(parts) == 6 and parts[4] == "files" \
+                        and parts[5] == "raw":
+                    self._eng_file_raw(
+                        jid, (qs.get("path") or [""])[0],
+                        download=(qs.get("download") or ["0"])[0]
+                        in ("1", "true"))
+                    return
+                if len(parts) == 5 and parts[4] == "verify":
+                    self._send_json(bridge.verify(jid))
+                    return
+                if len(parts) == 6 and parts[4] == "artifacts":
+                    self._eng_artifact_download(jid, parts[5])
+                    return
+            self._send_json({"error": "not found"}, status=404)
+        except Exception as e:
+            self._eng_fail(e)
+
+    def _eng_post(self, parsed, path, body):
+        if not self._eng_origin_ok():
+            self._send_json({"error": "cross-origin request denied"},
+                            status=403)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            length = 0
+        if length > _ENG_BODY_LIMIT:
+            self._send_json({"error": "request too large"}, status=413)
+            return
+        if not isinstance(body, dict):
+            self._send_json({"error": "JSON object required"}, status=400)
+            return
+        parts = self._eng_parts(path)
+        bridge = _engineering_bridge()
+        try:
+            if parts == ["api", "engineering", "jobs"]:
+                # Strict field checking: an unknown field (a
+                # misspelled `criteria`, an agent-supplied endpoint
+                # or key) is rejected loudly instead of silently
+                # ignored — a silently dropped field can yield a
+                # job that can never verify. Known fields are
+                # exactly what the console itself sends.
+                unknown = sorted(set(body) - _ENG_JOB_CREATE_FIELDS)
+                if unknown:
+                    self._send_json(
+                        {"error": "unknown field: %s (known fields: "
+                                  "%s)" % (
+                                      unknown[0],
+                                      ", ".join(sorted(
+                                          _ENG_JOB_CREATE_FIELDS)))},
+                        status=400)
+                    return
+                status = bridge.start(
+                    body.get("goal"), body.get("profile") or "local",
+                    acceptance_criteria=body.get("acceptance_criteria"),
+                    project=body.get("project"),
+                    budget_preset=body.get("budget_preset"),
+                    budgets=body.get("budgets"),
+                    clarify=body.get("clarify") is not False)
+                self._send_json(status)
+                return
+            if parts == ["api", "engineering", "providers"]:
+                # Provider records carry key_env NAMES only; the
+                # store rejects raw key material.
+                self._send_json(bridge.provider_upsert(body))
+                return
+            if len(parts) == 5 and parts[2] == "providers" \
+                    and parts[4] in ("test", "delete", "priority"):
+                if parts[4] == "test":
+                    self._send_json(bridge.provider_test(parts[3]))
+                elif parts[4] == "delete":
+                    self._send_json(bridge.provider_delete(parts[3]))
+                else:
+                    self._send_json(bridge.provider_priority(
+                        parts[3], body.get("priority")))
+                return
+            if parts == ["api", "engineering", "propose-criteria"]:
+                self._send_json(bridge.propose_criteria(
+                    body.get("goal"), body.get("profile")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "authorize-more":
+                self._send_json(bridge.authorize_more(
+                    parts[3], body.get("extra") or {}))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "terminal":
+                self._send_json(bridge.manual_terminal(
+                    parts[3], body.get("command")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "switch-model":
+                self._send_json(bridge.switch_model(
+                    parts[3], body.get("provider")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "review":
+                self._send_json(bridge.model_review(parts[3]))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] in ("resume", "pause", "cancel"):
+                method = {"resume": bridge.resume,
+                          "pause": bridge.pause,
+                          "cancel": bridge.cancel}[parts[4]]
+                self._send_json(method(parts[3]))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "steer":
+                message = body.get("message") or body.get("text") \
+                    or body.get("steer")
+                self._send_json(bridge.steer(parts[3], message))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "chat":
+                self._send_json(bridge.chat(
+                    parts[3], body.get("message")))
+                return
+            if len(parts) == 6 and parts[2] == "jobs" \
+                    and parts[4] == "chat" \
+                    and parts[5] == "confirm-steer":
+                self._send_json(bridge.confirm_steer(
+                    parts[3], body.get("proposal_id"),
+                    interrupt=bool(body.get("interrupt"))))
+                return
+            if len(parts) == 6 and parts[2] == "jobs" \
+                    and parts[4] == "chat" \
+                    and parts[5] == "dismiss-steer":
+                self._send_json(bridge.dismiss_steer(
+                    parts[3], body.get("proposal_id")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "interrupt":
+                self._send_json(bridge.interrupt(
+                    parts[3], redirect=body.get("redirect")))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "clarify":
+                self._send_json(bridge.answer_clarification(
+                    parts[3], answers=body.get("answers"),
+                    skip=bool(body.get("skip"))))
+                return
+            if len(parts) == 5 and parts[2] == "jobs" \
+                    and parts[4] == "file":
+                self._send_json(bridge.save_workspace_file(
+                    parts[3], body.get("path"), body.get("content")))
+                return
+            if len(parts) == 6 and parts[2] == "jobs" \
+                    and parts[4] == "files" \
+                    and parts[5] in ("rename", "delete", "create"):
+                if parts[5] == "rename":
+                    self._send_json(bridge.rename_workspace_entry(
+                        parts[3], body.get("path"),
+                        body.get("new_path")))
+                elif parts[5] == "delete":
+                    self._send_json(bridge.delete_workspace_entry(
+                        parts[3], body.get("path")))
+                else:
+                    self._send_json(bridge.create_workspace_entry(
+                        parts[3], body.get("path"),
+                        body.get("kind") or "file",
+                        content=body.get("content") or ""))
+                return
+            if len(parts) == 5 and parts[2] == "approvals" \
+                    and parts[4] == "decision":
+                decided = bridge.decide_approval(
+                    parts[3], body.get("decision"),
+                    note=body.get("note"))
+                self._send_json(decided)
+                return
+            if parts == ["api", "engineering", "capabilities", "install"]:
+                self._send_json(bridge.install_capability(
+                    body.get("capability"), body.get("scope") or "workspace",
+                    job_id=body.get("job_id")))
+                return
+            if parts == ["api", "engineering", "schedules"]:
+                self._send_json(bridge.create_schedule(
+                    body.get("goal"), body.get("profile") or "local",
+                    criteria=body.get("acceptance_criteria"),
+                    interval_s=body.get("interval_s") or 3600))
+                return
+            if len(parts) == 5 and parts[2] == "schedules" \
+                    and parts[4] in ("delete", "enable", "disable"):
+                if parts[4] == "delete":
+                    self._send_json(bridge.delete_schedule(parts[3]))
+                else:
+                    self._send_json(bridge.set_schedule_enabled(
+                        parts[3], parts[4] == "enable"))
+                return
+            self._send_json({"error": "not found"}, status=404)
+        except Exception as e:
+            self._eng_fail(e)
+
+    def _eng_file_raw(self, jid, file_path, download=False):
+        """Serve one workspace file's bytes (confined).
+
+        Images render inline in the viewer; HTML is served for
+        the sandboxed preview iframe. Scriptable types (HTML,
+        SVG) carry a CSP sandbox so even direct navigation
+        runs in an opaque origin, never the console's. The
+        preview iframe adds its own sandbox attribute; the
+        combination keeps previewed pages functional (scripts
+        run for HTML) without origin access.
+        """
+        try:
+            path, ctype, size, kind = _engineering_bridge(
+            ).workspace_file_raw(jid, file_path)
+        except Exception as e:
+            self._eng_fail(e)
+            return
+        name = re.sub(r"[^A-Za-z0-9._-]", "_",
+                      os.path.basename(str(path))) or "file"
+        if ctype.startswith("text/") or kind in (
+                "text", "markdown", "html"):
+            ctype = ctype + "; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        if kind == "html":
+            self.send_header("Content-Security-Policy",
+                             "sandbox allow-scripts")
+        elif ctype.startswith("image/svg"):
+            self.send_header("Content-Security-Policy", "sandbox")
+        if download:
+            self.send_header("Content-Disposition",
+                             'attachment; filename="%s"' % name)
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError,
+                ConnectionAbortedError, OSError):
+            pass
+
+    def _eng_upload(self, parsed, path):
+        """Raw-body workspace upload (bypasses the JSON reader).
+
+        Same-origin guarded like every engineering POST; the
+        bridge enforces confinement and the size cap. The body
+        is read at most cap+1 bytes so an oversized upload is
+        rejected without buffering it whole.
+        """
+        if not self._eng_origin_ok():
+            self._send_json({"error": "cross-origin request denied"},
+                            status=403)
+            return
+        parts = self._eng_parts(path)
+        if len(parts) != 6 or parts[2] != "jobs" \
+                or parts[4] != "files" or parts[5] != "upload":
+            self._send_json({"error": "not found"}, status=404)
+            return
+        qs = parse_qs(parsed.query)
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            length = 0
+        cap = 8 * 1024 * 1024
+        if length > cap:
+            self._send_json({"error": "upload too large (max 8 MiB)"},
+                            status=413)
+            return
+        data = self.rfile.read(length) if length else b""
+        try:
+            result = _engineering_bridge().upload_workspace_file(
+                parts[3], (qs.get("dir") or [""])[0],
+                (qs.get("name") or [""])[0], data,
+                overwrite=(qs.get("overwrite") or ["0"])[0]
+                in ("1", "true"))
+            self._send_json(result)
+        except Exception as e:
+            self._eng_fail(e)
+
+    def _eng_artifact_download(self, jid, artifact_id):
+        try:
+            path = _engineering_bridge().artifact_path(jid, artifact_id)
+            size = os.path.getsize(path)
+        except Exception as e:
+            self._eng_fail(e)
+            return
+        name = re.sub(r"[^A-Za-z0-9._-]", "_",
+                      os.path.basename(str(path))) or "artifact"
+        ctype = mimetypes.guess_type(name)[0] \
+            or "application/octet-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Disposition",
+                         'attachment; filename="%s"' % name)
+        self.send_header("Content-Length", str(size))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError,
+                ConnectionAbortedError, OSError):
+            pass
 
     def _search(self, body):
         """Unified vector library search: chat, stories, ezines, code,
