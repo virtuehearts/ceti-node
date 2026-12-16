@@ -16,7 +16,8 @@ Verdict shaping: strong route-away signal, weak precise probability; one model a
 
 ## Running / next
 1. A/B runner pid 1912 is SIGSTOPped (pause watcher; LoRA probe8 chain active on 11462 as of 04:29Z). When LoRA server goes down and stays down, SIGCONT 1912 if nothing else resumes it (its own gate yields between tasks). Then aggregate OFF vs ON from the JSON.
-3. Capture assist-surfacing screenshot if a window allows (scripted provider OK, label it).
+3. Screenshots DONE: 22-assist-telemetry.png verified visually (ASSIST on, tools presented 12/31, examples retrieved 1, code chunks 1, calibration line) + 23-backup-proposal.png. (Two files numbered 22 exist — parallel-worker collision; leave as is, note in PROGRESS.)
+3b. Predictive A/B fixture (staged, runs only after LoRA rescore verdict + assisted test20 measurement): suite 12 tasks, base 3B WORKER, predictive_routing ON vs reactive (flag off), same runner family; metrics: verified completions, wasted calls before escalation, tokens/completion; calibration from predictive-calibration.json (route-away 10/10 LOTO). If no window: report pending with this fixture.
 4. Predictive A/B vs reactive: only if a window opens after LoRA rescore + assisted-mode measurement; else stage fixture + report pending.
 5. PROGRESS entry (next § after assisted-mode §11) + verdict + recommended defaults; commit results + entry; run full suite; report.
 
