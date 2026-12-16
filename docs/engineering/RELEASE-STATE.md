@@ -5,8 +5,8 @@ Updated: 2026-12-16 (release finisher).
 ## Stage status
 
 - **Prep (stages 1–2): complete.** Branch commit `01866cc`; remote branch tree verified `19e302a`; artwork, family footer, README numbers, release-notes draft, and shot list are in place.
-- **Merge preparation: complete locally.** `~/workspace/ceti-node-merge` has `main` fast-forwarded to `01866cc` (tree `19e302a`). Remote main is not yet updated.
-- **Stage 3 — assisted numbers: waiting on landed results.** `sys_measure.py` (label `lora-patched`, conditions `on,off`) is gate-waiting while `patched_chain.py` runs the `jobchat_base_patched` leg. No assisted numbers have been filled or claimed.
+- **Merge preparation: complete locally.** `~/workspace/ceti-node-merge` has `main` fast-forwarded to `01866cc` (tree `19e302a`). Remote main is not yet updated. Remote main also carries one newer commit (`51684ec`, "CETI family links on every page", README-only) on top of `384b3a4`; the final merge must preserve it (local proxy reconstructed as `remote-main`; merge tree reconciles the family footer, keeping the ceti-node page link).
+- **Stage 3 — assisted numbers: waiting on landed results.** `sys_measure.py` (label `lora-patched`, conditions `on,off`) is gate-waiting while `patched_chain.py` runs the `jobchat_base_patched` leg. No assisted numbers have been filled or claimed. Sequencing after sys_measure: assisted tool-usage suite cross-check (queued, `suite-assisted-lora.log`), then the screenshot session, then final numbers fill.
 - **Stage 4 — screenshots 28–35: pending.** Result-bearing shots 30/31/33 wait for the real assisted headline job.
 - **Stage 5 — suite gate: pending.** Full suite and QEMU escapes must pass on the final merged main before tagging.
 - **Stage 6 — push/tag/release/verify/Drive: pending.**
