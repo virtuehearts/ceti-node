@@ -277,3 +277,13 @@ CETI is built by **darknet.ca labs** — the lab behind darknet.ca, running sinc
 ![CETI: Uncensored Node logo](docs/images/logo.svg)
 
 Own the machine, own the data, own the mind. Sovereign AI, from Canada, on your own iron. Welcome to the network.
+## The CETI family
+
+One identity format, one ledger format, every chamber linked:
+
+- [Jero Terminal](https://ceti.darknet.ca/jero-terminal/) — the terminal RPG ([repo](https://github.com/virtuehearts/jero-terminal))
+- [CETI plantlab](https://ceti.darknet.ca/plantlab/) — the greenhouse custodian simulation ([ceti-homelab](https://github.com/virtuehearts/ceti-homelab))
+- [StoryBlocks](https://ceti.darknet.ca/storyblocks/) — stories, sealed ([repo](https://github.com/virtuehearts/StoryBlocks))
+- [CETI home](https://ceti.darknet.ca/) · [ceti-node page](https://ceti.darknet.ca/ceti-node/)
+
+An identity.dat or a signed chain from any chamber verifies in the others.
