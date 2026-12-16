@@ -1691,13 +1691,20 @@ default OFF until measured; flag-off behavior is unchanged
 2. **Repair layer.** Envelope parse → lenient extraction
    (balanced-JSON scan; marker-less/fenced/function shapes;
    unambiguous arg-shape inference) → schema validation →
-   arg repair (name mapping, type coercion, fills only when
+   arg repair (harness-marker stripping inside argument
+   strings, name mapping, type coercion, fills only when
    unambiguous from task context; judgment fields never
    invented) → error-specific re-prompt (exact validation
    error + schema), max 2 repairs per step, then standard
    failure accounting. Narrated intent ("I will now read…")
    re-prompts for the call itself. Every repair, extraction,
-   and re-prompt is journaled (`assisted_repair`).
+   and re-prompt is journaled (`assisted_repair`). Marker
+   stripping was added 2026-12-16 after the patched-LoRA
+   rescore showed a search pattern carrying a leaked
+   `<tool_call>` marker inside a schema-valid string
+   (grammar fixes structure, not string bodies; the strip
+   runs before validation and touches only exact harness
+   markers, never legitimate angle-bracket content).
 3. **Criteria-met early exit + claim check.** After each
    tool group: cheap criteria state → authoritative
    `verify_criteria`. Verified non-text criteria
@@ -1725,13 +1732,15 @@ default OFF until measured; flag-off behavior is unchanged
    and repoints the child at the parent workspace (child
    jobs previously ran in empty workspaces).
 
-**Tests:** 33 new (`tests/test_engineering_assisted.py`):
+**Tests:** 38 (`tests/test_engineering_assisted.py`):
 grammar schema/envelope, Router grammar + 400 fallback +
-external exclusion, every repair class, early exit without
+external exclusion, every repair class (incl. marker
+stripping unit + runtime cases), early exit without
 wandering calls, finish directive + claim grounding, router
 mechanical-vs-judgment, progress guard, delegate workspace
-sharing, flag-off identity. **Full suite: 838 tests OK
-(skipped=1)** (803 baseline + 33 assisted + 2 concurrent).
+sharing, flag-off identity. **Full suite: 847 tests, exit 0**
+(2026-12-16; a repeat run was OOM-killed under LoRA-server
+contention — the assisted file alone re-verified 38 OK).
 
 **Measurement:** `benchmarks/tool-usage/run_assisted_test20.py`
 — system pass = job `verified_complete` AND the test20
@@ -1746,13 +1755,26 @@ failures).
 
 | Metric | Bare model (skill) | System, assist OFF | System, assist ON |
 |---|---|---|---|
-| test20 verified completion | base 1/20 · LoRA 2/20 | _pending_ | _pending_ |
+| test20, base 3B | 1/20 | _pending_ | _pending_ |
+| test20, patched base+LoRA | **9/20** (rescore 2026-12-16; parse fails 0/20) | _pending_ | _pending_ |
 
-_Measurement in flight (base 3B first; patched base+LoRA
-after the rescore verdict). This section will be updated
-with per-task outcomes, per-mechanism saves, tokens/time,
-and the honest list of remaining failures (choice vs
-judgment errors)._
+**Rescore failure classes → mechanisms.** The patched-LoRA
+bare rescore (9/20, up from 2/20 unpatched) eliminated the
+wrapper class; what remains is exactly what assisted mode
+targets: premature_finish ×3 (claim check + verification
+feedback continuation), loop ×3 (criteria-met early exit +
+progress guard), wrong_args ×2 (grammar + marker strip +
+error re-prompt), final_state_fail + answer_fail
+(verification feedback + claim grounding). One runner_error
+(infra) is excluded from mechanism claims.
+
+_Measurement in flight: patched base+LoRA is the headline
+condition (off,on), queued behind the LoRA track's
+patched-base control leg under the runner's gate; the base
+condition follows. This section will be updated with
+per-task outcomes, per-mechanism saves against the classes
+above, tokens/time, and the honest list of remaining
+failures (choice vs judgment errors)._
 
 ## Standing rules
 
