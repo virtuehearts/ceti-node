@@ -250,16 +250,37 @@ class FixtureHTTP:
 
 
 def setup_project(task, project):
-    """Copy fixture + apply setup ops. Returns (goal, http, notes)."""
-    fixture_dir = os.path.join(TEST20, (task.get("fixture") or {})
-                               .get("dir") or "")
-    if os.path.isdir(fixture_dir):
-        shutil.copytree(fixture_dir, project)
-    else:
-        os.makedirs(project, exist_ok=True)
+    """Copy fixture + apply setup ops. Returns (goal, http, notes).
+
+    Idempotent across runner restarts: a marker file records
+    completed setup, so resumes reuse the prepared project
+    (re-copying fixtures or re-committing would corrupt or
+    fail). The HTTP fixture server restarts each attempt and
+    the goal URL is re-substituted.
+    """
+    marker = os.path.join(os.path.dirname(project), ".setup_done")
     goal = task.get("goal") or ""
     http = None
     notes = []
+    if os.path.exists(marker):
+        for op in (task.get("fixture") or {}).get("setup") or []:
+            if op.get("op") == "http_server":
+                http = FixtureHTTP(op.get("routes") or {})
+                base = http.start()
+                if "{{FIXTURE_URL}}" in goal:
+                    goal = goal.replace("{{FIXTURE_URL}}", base)
+                else:
+                    goal = goal + " (status URL: %s/status)" % base
+            elif op.get("op") in ("verify_callback", "delegate_child"):
+                notes.append("%s: runtime wires the real mechanism"
+                             % op.get("op"))
+        return goal, http, notes
+    fixture_dir = os.path.join(TEST20, (task.get("fixture") or {})
+                               .get("dir") or "")
+    if os.path.isdir(fixture_dir):
+        shutil.copytree(fixture_dir, project, dirs_exist_ok=True)
+    else:
+        os.makedirs(project, exist_ok=True)
     for op in (task.get("fixture") or {}).get("setup") or []:
         kind = op.get("op")
         if kind == "git_init_commit":
@@ -290,6 +311,8 @@ def setup_project(task, project):
             notes.append("%s: runtime wires the real mechanism" % kind)
         else:
             notes.append("unknown setup op %r ignored" % kind)
+    with open(marker, "w", encoding="utf-8") as fh:
+        fh.write("done\n")
     return goal, http, notes
 
 
