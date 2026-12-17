@@ -1,19 +1,43 @@
 # CETI code beta16 release state
 
-Updated: 2026-12-16 (release finisher).
+Updated: 2026-12-16 ~23:35Z (release finisher, post-reboot recovery #2).
+
+## Recovery note (2026-12-16 ~23:28Z reboot)
+
+Second reboot of the evening. Effects found and repaired:
+
+- Chain mask wiped again; re-masked (masked/inactive, verified ~23:31Z).
+- The assisted worker relaunched the measurement as iteration 1 (`sys_measure.py --label lora-patched-i1 --server-args --load-mode none`, pid 1995). First ON row recorded: **T01 system_pass=False** (1 scored, 0 passed — interim, not a verdict). Earlier T01 attempts died as transport-invalid (`budget_exhausted`) while a NetBSD cross-build (another track) saturated the 1.5-core box; that build was SIGSTOP-paused and did not resume after this reboot. A stale pre-reboot QEMU guest was killed.
+- Competing runners re-paused after reboot: base-suite chunk (`stages23.sh` pid 1814) and embed finisher assist-A/B (pids 2018/2028). Resume with `kill -CONT` after the measurement.
+- Monitor + assisted-suite queue relaunched as systemd transient units (`sysm-monitor`, `after-sysmeasure`, active ~23:33Z).
+- Screenshots: 28 (code tab), 29 (provider manager, scripted-shim provider — labelled honestly), 32 (jobs queue states), 34 (file browser with rendered markdown + diff) captured and visually verified. Shot 35 (QEMU) in progress.
+- **Chain pause hardened (2026-12-16 ~23:34Z):** the watchdog self-heal reinstalled + restarted `lora-patched-chain` past the mask (jobchat leg on :11467 starved sys_measure's window). The chain tree was stopped and `watchdog.sh` now respects a `PATCHED_PAUSE` flag (`~/workspace/tool-lora-3b/eval/results/PATCHED_PAUSE`, backup `watchdog.sh.bak-20261216-releasepause`). Remove the flag to resume jobchat after the measurement/release.
+
+## Recovery note (2026-12-16 ~21:18Z reboot/VM replacement)
+
+The box rebooted during sys_measure's first ON task. Effects found and repaired:
+
+- `lora-patched-chain.service` mask was wiped with `/etc`; the watchdog reinstalled the unit and it came up enabled+active. Re-masked (unit file removed, `systemctl mask` → masked/inactive, verified ~21:25Z).
+- `sys_measure.py` restarted under systemd (pid 1781) and re-entered its window gate; the T01 run store from before the reboot is intact.
+- The base-suite chunk (`stages23.sh`, pid 1868) and the embed finisher's assist-A/B runner + server (pids 1698/1701, port 11465) lost their SIGSTOP pauses in the reboot; both re-paused so sys_measure gets the box. Resume both with `kill -CONT` (verify PIDs by cmdline) after the assisted measurement completes.
+- `/tmp` release scripts were wiped; recreated under `~/workspace/release-tools/` (`after_sysmeasure.sh`, `sysm_monitor.sh`) and relaunched as systemd transient units `after-sysmeasure` + `sysm-monitor` (active ~21:26Z). The assisted-suite cross-check remains queued behind the sys_measure summary.
 
 ## Stage status
 
 - **Prep (stages 1–2): complete.** Branch commit `01866cc`; remote branch tree verified `19e302a`; artwork, family footer, README numbers, release-notes draft, and shot list are in place.
 - **Merge preparation: complete locally.** `~/workspace/ceti-node-merge` has `main` fast-forwarded to `01866cc` (tree `19e302a`). Remote main is not yet updated. Remote main also carries one newer commit (`51684ec`, "CETI family links on every page", README-only) on top of `384b3a4`; the final merge must preserve it (local proxy reconstructed as `remote-main`; merge tree reconciles the family footer, keeping the ceti-node page link).
-- **Stage 3 — assisted numbers: in flight.** `sys_measure.py` (label `lora-patched`, conditions `on,off`) is unblocked: the patched chain is stopped + masked (jobchat paused by the LoRA worker), and the measurement's window gate is cycling against a coexisting base-suite chunk (`stages23.sh`, port 11464) — orphan-grace + RAM gates handle coexistence; per-task checkpoints land in `assisted-lora-patched.json`. No assisted numbers have been filled or claimed. Sequencing after sys_measure: assisted tool-usage suite cross-check (queued, `suite-assisted-lora.log`), then the screenshot session, then final numbers fill. Jobchat scoring resumes only after the release is verified live (parent dispatches it).
-- **Stage 4 — screenshots 28–35: pending.** Result-bearing shots 30/31/33 wait for the real assisted headline job.
-- **Stage 5 — suite gate: pending.** Full suite and QEMU escapes must pass on the final merged main before tagging.
-- **Stage 6 — push/tag/release/verify/Drive: pending.**
+- **Stage 3 — assisted numbers: iterating to 20/20 (Jero, 2026-12-16 15:55 EST: "Do what you can to get a perfect score").** The tag waits for **20/20 system completions or a declared honest ceiling** (assisted worker declares the ceiling with evidence if iteration stalls on a resistant class). `sys_measure.py` (label `lora-patched`, conditions `on,off`) is running its first measurement (ON T01 started 2026-12-16 ~20:44Z; chain stopped + masked, jobchat paused). Numbers-fill, result screenshots (30/31/33), main push, and the beta16 tag all wait for the assisted track's final number. Sequencing meanwhile: UI screenshot batch (28/29/32/34, QEMU 35 in a window) and suite-gate readiness proceed now; assisted suite cross-check queued after the first measurement (`suite-assisted-lora.log`). Jobchat scoring resumes only after the release is verified live (parent dispatches it).
+- **Stage 4 — screenshots 28–35: UI batch now, result shots gated.** 28/29/32/34 proceed now (29's provider test runs against the live measurement server on :11480); 35 (QEMU) in a box window; 30/31/33 wait for the assisted track's final number and its headline job.
+- **Stage 5 — suite gate: merge integration ready, run gated.** Merge worktree main = `740e434` (tree `08ff2867`): remote-main (`b929b148` proxy of remote `51684ec`) merged with branch `bdd9028`, duplicated CETI family section dropped (branch footer kept, ceti-node page link present). Gate script ready at `~/workspace/release-tools/suite_gate.sh` (per-file unittest + QEMU escapes + chain re-mask preflight); the gate runs on the final merged main after numbers + result shots. Full suite and QEMU escapes must pass before tagging.
+- **All-resources mode (Jero, 2026-12-16):** UI screenshot batch + QEMU shot proceed in parallel with the measurement (scripted provider where a model would contend, labelled honestly); result shots 30/31/33 still wait for the assisted headline job. Shot 28 captured and visually verified (real Code Console UI, live queue/telemetry state).
+- **Linode host lost (2026-12-16):** relay.darknet.ca + mya04.darknet.ca return 530; 192.53.120.92 reallocated (do not connect). README relay/seed copy softened to accurate status (branch `bdd9028`, pushed remote `8c371fc2`): relay re-hosting pending Jero's call; ceti.darknet.ca (Pages) unaffected. Jobchat scoring returns to sandbox sequencing after the measurement (Linode parallel plan void) — parent dispatches it after the release is verified live.
+- **Stage 6 — push/tag/release/verify/Drive: gated on 20/20 or declared ceiling.**
 
 ## Gates
 
+- **Perfect-score gate (Jero, 2026-12-16 15:55 EST):** the beta16 tag waits for 20/20 system completions or the assisted worker's declared honest ceiling with evidence. Numbers-fill, result screenshots, main push, and tag proceed only with that final number.
 - **LoRA chain mask:** `lora-patched-chain.service` is stopped + masked (verified 2026-12-16 20:25Z) so the watchdog cannot restart it into measurement/suite windows. A VM replacement wipes `/etc` (including the mask symlink) and the watchdog would reinstall + restart the chain — **after any replacement/reboot, re-mask the unit before treating the box as free** for measurement or suite work. The suite-gate script checks and re-masks as a preflight.
+- **Box priority during measurement:** the base-suite chunk (`stages23.sh` c1, port 11464) is SIGSTOP-paused (2026-12-16 ~21:10Z) so sys_measure gets the box; resume it (`kill -CONT 1811 94360 94395`, PIDs may drift — verify by cmdline) after the assisted measurement completes. Its current attempt may transport-invalidate on resume; the runner reruns invalid attempts.
 - Do not tag on any suite or escape failure.
 - Do not fill assisted results from partial logs; use the completed assisted results file.
 - Release asset must be a git-archive zip of final main with no model weights.

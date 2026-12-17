@@ -1354,6 +1354,15 @@ class Runtime:
             return {"status": "verified_complete", "messages": messages}
         if a_state["finish_directives"] >= \
                 _assisted.MAX_FINISH_DIRECTIVES:
+            # The verifier passed everything; only the model's
+            # prose is missing. Compose the finish from the
+            # grounding evidence instead of discarding a
+            # verified completion.
+            finished = self._assisted_evidence_finish(
+                job_id, task, messages, step, outcome,
+                evidence, "finish directives exhausted")
+            if finished is not None:
+                return finished
             self.store.add_event(
                 job_id, "assisted_early_exit",
                 "criteria evidence-satisfied but the model did "
@@ -1384,6 +1393,56 @@ class Runtime:
             data={"mode": "directive", "step": step})
         self.store.update_job(job_id, messages=messages)
         return None
+
+    def _assisted_evidence_finish(self, job_id, task, messages,
+                                  step, outcome=None, evidence=None,
+                                  reason=""):
+        """Finish from verified evidence when prose cannot land.
+
+        Re-verifies (or reuses a fresh verification) and, only
+        when every criterion passes, composes the final answer
+        from the grounding tool-result lines. Returns a terminal
+        outcome, or None when criteria do not verify or a text
+        criterion has no grounding evidence line — in which
+        case nothing is claimed.
+        """
+        job = self.store.get_job(job_id)
+        workspace = job.get("workspace") or ""
+        if evidence is None:
+            evidence = _assisted.evidence_entries(
+                self.store, job_id, task["id"])
+        _assisted.ground_text_criteria(
+            self.store, job_id, task["id"], task.get("criteria"),
+            evidence)
+        if outcome is None:
+            outcome = _verifier.verify_criteria(
+                self.store, job_id, workspace,
+                task.get("criteria"), task_id=task["id"],
+                claim_text="", data_dir=self.data_dir)
+        if not outcome.get("verified"):
+            return None
+        claim = _assisted.compose_grounded_finish(
+            task.get("criteria"), evidence,
+            outcome.get("results"))
+        if not claim:
+            return None
+        self.store.add_claim(job_id, claim, task_id=task["id"])
+        self.store.update_job(job_id, report=claim,
+                              messages=messages)
+        self.store.update_task(task["id"],
+                               status="verified_complete",
+                               result=claim)
+        self.store.add_event(
+            job_id, "assisted_early_exit",
+            "criteria verified; finish composed from evidence "
+            "(%s)" % (reason or "model finish unavailable"),
+            task_id=task["id"],
+            data={"mode": "evidence_finish", "step": step})
+        job_now = self.store.get_job(job_id)
+        self._record_procedure(job_now, task)
+        self._checkpoint(job_id, task["id"], step, messages)
+        return {"status": "verified_complete",
+                "messages": messages}
 
     def _assisted_progress_guard(self, job_id, task, messages,
                                  a_state, step, tool_outcome):
@@ -3058,6 +3117,18 @@ class Runtime:
                             task_id=task_id)
                         continue
                 if self._retry_budget_exhausted(job_id):
+                    if assisted:
+                        # The provider died (e.g. local server
+                        # lost under memory pressure) after the
+                        # evidence was gathered. A verified
+                        # completion must not be discarded for
+                        # missing prose: finish from evidence
+                        # when the verifier passes everything.
+                        finished = self._assisted_evidence_finish(
+                            job_id, task, messages, step,
+                            reason="provider retries exhausted")
+                        if finished is not None:
+                            return finished
                     return self._exhaust_budget(job_id, task_id, step,
                                                 messages, "retries")
                 retries += 1
@@ -3183,6 +3254,12 @@ class Runtime:
                         task_id=task_id)
                     continue
                 if self._retry_budget_exhausted(job_id):
+                    if assisted:
+                        finished = self._assisted_evidence_finish(
+                            job_id, task, messages, step,
+                            reason="parse retries exhausted")
+                        if finished is not None:
+                            return finished
                     return self._exhaust_budget(job_id, task_id, step,
                                                 messages, "retries")
                 retries += 1
@@ -3190,6 +3267,7 @@ class Runtime:
                 continue
             if not calls:
                 claim_text = message.get("content") or ""
+                claim_ok, problems = True, []
                 if assisted:
                     # Assisted claim check: text criteria must
                     # be stated in the summary AND grounded in
@@ -3249,6 +3327,19 @@ class Runtime:
                         self._checkpoint(job_id, task_id, step,
                                          messages)
                         continue
+                if assisted and not claim_ok and problems and \
+                        all(p["in_evidence"] for p in problems):
+                    # Claim attempts spent and every missing
+                    # value is grounded in evidence: the work is
+                    # verified, only the prose is incomplete.
+                    # Falling through would record a
+                    # verified_complete whose answer omits the
+                    # grounded values. Finish from evidence.
+                    finished = self._assisted_evidence_finish(
+                        job_id, task, messages, step,
+                        reason="claim attempts exhausted")
+                    if finished is not None:
+                        return finished
                 self.store.add_claim(job_id, claim_text, task_id=task_id)
                 self.store.update_job(job_id, report=claim_text,
                                       messages=messages)

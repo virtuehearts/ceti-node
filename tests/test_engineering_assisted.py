@@ -464,6 +464,70 @@ class AssistedRuntimeTests(unittest.TestCase):
         self.assertTrue(any(e["data"].get("reason")
                             == "degenerate_turn" for e in repairs))
 
+    def test_evidence_finish_when_model_never_states_value(self):
+        # Live T01 shape, second half: criteria verified from
+        # evidence, but every finish turn omits the grounded
+        # value. After directives/claim attempts are spent the
+        # system composes the finish from the evidence line
+        # instead of discarding a verified completion.
+        self._write("data.txt", "the magic word is alpha\n")
+        runtime, provider = self._runtime([
+            {"content": '{"finish": "I read the file."}'},
+        ])
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        self.assertIn("alpha", job["report"])
+        self.assertIn("magic word is alpha", job["report"])
+        finishes = [e for e in self.store.list_events(job_id)
+                    if e["kind"] == "assisted_early_exit"
+                    and e["data"].get("mode") == "evidence_finish"]
+        self.assertTrue(finishes)
+
+    def test_evidence_finish_when_provider_dies_at_finish(self):
+        # Live T01 shape, fatal half: evidence gathered and
+        # criteria verified, then the provider dies (local
+        # server lost) and retries exhaust. The verified
+        # completion finishes from evidence, not budget_exhausted.
+        self._write("data.txt", "the magic word is alpha\n")
+
+        def dying_provider(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 1,
+                                  "completion_tokens": 1,
+                                  "total_tokens": 2},
+                        "provider": "mock", "model": "mock-1",
+                        "routing_reason": "test planner"}
+            raise OSError("connection refused")
+
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=dying_provider)
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        self.assertIn("magic word is alpha", job["report"])
+        kinds = self._event_kinds(job_id)
+        self.assertIn("provider_error", kinds)
+        finishes = [e for e in self.store.list_events(job_id)
+                    if e["kind"] == "assisted_early_exit"
+                    and e["data"].get("mode") == "evidence_finish"]
+        self.assertTrue(finishes)
+
+    def test_evidence_finish_never_fabricates(self):
+        # No grounding evidence line -> no composed finish.
+        claim = assisted.compose_grounded_finish(
+            [{"type": "text_contains", "text": "alpha"}],
+            [("read_file", "nothing relevant here\n", {})],
+            [{"criterion": {"type": "text_contains",
+                            "text": "alpha"},
+              "detail": "matching evidence row x"}])
+        self.assertEqual(claim, "")
+
     def test_deterministic_arithmetic_zero_model_steps(self):
         runtime, provider = self._runtime([
             {"content": "17 + 25 = 42"},

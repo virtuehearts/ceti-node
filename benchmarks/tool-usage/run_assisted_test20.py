@@ -59,7 +59,11 @@ import scorer as test20_scorer  # noqa: E402
 
 BUDGETS = dict(suite.BUDGETS)
 LORA_PORTS = (11462, 11463, 11464)
-MIN_OBTAINABLE_MB = 2900
+# Quiet-window floor (AGENTS.md): the measurement server needs
+# ~2.5 GB resident; opening at 2.9 GB obtainable let concurrent
+# release work (image renders) OOM-kill the server mid-task
+# (exit -9, 2026-12-17). 3.8 GB leaves coexistence headroom.
+MIN_OBTAINABLE_MB = 3800
 MECHANISM_KINDS = ("assisted_grammar", "assisted_repair",
                    "assisted_early_exit", "assisted_progress_guard",
                    "assisted_deterministic_step", "assisted_recovery",
