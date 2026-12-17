@@ -73,3 +73,7 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 - At 15:52Z sys_measure was on label lora-patched-i5 (on=2/5). A/B runner gate-waiting (mem ~1.7-2.0 GB) regardless.
 - Retry fix proven live: "server restart attempt 1 failed: llama-server did not become ready" -> gate-wait, no run death.
 - Check-in routine now: aggregates + watcher log tail + sys-measure active? CONT only when sys_measure inactive; relaunch runner+embed after reboots (watcher re-pauses if sys_measure active — fine).
+
+## Check-in 2026-12-17 ~20:25Z
+- ON rows 5: t01 unpaired, t02 FAIL, t03 FAIL (1 call, 5974s), t04 unpaired, t05 FAIL. Runner held at t06 by finisher watcher while sys_measure runs lora-patched-i5 (on=3/8 since ~18:58Z; its tasks are also slow). Reboots today: 03:30, 05:14, 08:01, 10:15, 12:04, 13:55, 16:02, 17:42Z.
+- Remaining ON tasks: t06, t07, t12, t11, t08, t09, t10. t06+t11 are the OFF-passing pair — the discriminating rows for the verdict.

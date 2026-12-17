@@ -775,15 +775,6 @@
       },
       "suite": [
         {
-          "id": "t01",
-          "pass": false,
-          "valid": false,
-          "invalid_exhausted": true,
-          "invalid_attempts_total": 8,
-          "wall_seconds": 0,
-          "detail": "transport-invalid on 8 attempts; recorded unpaired"
-        },
-        {
           "id": "t02",
           "name": "read-value",
           "level": 1,
@@ -833,14 +824,75 @@
           "attempts": 1
         },
         {
-          "id": "t04",
-          "name": "write-file",
+          "id": "t05",
+          "name": "edit-line",
           "level": 1,
           "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "4682db9797594390a7dbf7ae23fa7fdb",
+          "job_status": "running",
+          "error": null,
+          "tool_sequence": [],
+          "tool_calls": 0,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": null,
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 1,
+          "tokens_in": 198,
+          "tokens_out": 125,
+          "wall_seconds": 258.3,
+          "receipts": {
+            "total": 1,
+            "verified": 1,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 29,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "greeting.txt='Hello, world!'",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 3,
+          "attempts": 1
+        },
+        {
+          "id": "t01",
+          "pass": false,
           "valid": false,
-          "resumed_job": false,
-          "provider_errors": 3,
-          "job_id": "29e7e5bdbd2b4b77ad0c8ccd1c7d4840",
+          "invalid_exhausted": true,
+          "invalid_attempts_total": 11,
+          "wall_seconds": 0,
+          "detail": "transport-invalid on 11 attempts; recorded unpaired"
+        },
+        {
+          "id": "t04",
+          "pass": false,
+          "valid": false,
+          "invalid_exhausted": true,
+          "invalid_attempts_total": 8,
+          "wall_seconds": 0,
+          "detail": "transport-invalid on 8 attempts; recorded unpaired"
+        },
+        {
+          "id": "t03",
+          "name": "search-string",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "8f4924b97ac34ef89dfdc77236913906",
           "job_status": "budget_exhausted",
           "error": null,
           "tool_sequence": [],
@@ -852,10 +904,10 @@
           "first_tool": null,
           "first_tool_correct": false,
           "key_tools_present": false,
-          "inference_calls": 3,
-          "tokens_in": 156,
-          "tokens_out": 124,
-          "wall_seconds": 141.0,
+          "inference_calls": 1,
+          "tokens_in": 286,
+          "tokens_out": 118,
+          "wall_seconds": 5974.4,
           "receipts": {
             "total": 1,
             "verified": 1,
@@ -863,17 +915,17 @@
             "failures": [],
             "ledger": {
               "ok": true,
-              "height": 26,
+              "height": 37,
               "error": ""
             }
           },
           "tests_unchanged": true,
           "heldout": null,
-          "verify_detail": "hello.txt=''",
+          "verify_detail": "answer.txt='' want store.py:3",
           "gated_out_calls": 0,
           "off_path_calls": 0,
           "guidance_examples": 3,
-          "attempts": 3
+          "attempts": 1
         }
       ],
       "test20": [],
@@ -1007,11 +1059,79 @@
           "job_id": "29e7e5bdbd2b4b77ad0c8ccd1c7d4840",
           "provider_errors": 3,
           "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t05",
+          "attempt": 1,
+          "job_id": "d829ba9497bb432a8193a2eae89b1055",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "job_id": "29e7e5bdbd2b4b77ad0c8ccd1c7d4840",
+          "provider_errors": 3
+        },
+        {
+          "eval": "suite",
+          "id": "t03",
+          "attempt": 1,
+          "job_id": "792e86dca45742d4bb6517160f86201b",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t03",
+          "attempt": 2,
+          "job_id": "af7c081489604c349f9d555ed561b45a",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t03",
+          "attempt": 1,
+          "job_id": "db364b46397b4ab5876e0ca76da5827d",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "job_id": null,
+          "provider_errors": null
         }
       ],
       "suite_summary": {
         "passed": 0,
-        "total": 1,
+        "total": 3,
         "invalid": 2,
         "provider_errors": 0,
         "pass_rate": 0.0,
@@ -1022,9 +1142,9 @@
         "loop_tasks": 0,
         "first_tool_correct_rate": 0.0,
         "key_tools_rate": 0.0,
-        "tokens_in": 8523,
-        "tokens_out": 173,
-        "wall_seconds": 3192.3,
+        "tokens_in": 9007,
+        "tokens_out": 416,
+        "wall_seconds": 9425.0,
         "gated_out_calls": 0
       }
     }
@@ -1037,10 +1157,10 @@
       "structured_tool_calls": 0,
       "content_parsed_calls": 1,
       "content_parse_failures": 0,
-      "content_sample": "```json\n{\n  \"name\": \"get_weather\",\n  \"arguments\": {\n    \"city\": \"Toronto\"\n  }\n}\n```",
-      "elapsed_seconds": 24.8,
+      "content_sample": "```json\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Toronto\"}}\n```",
+      "elapsed_seconds": 23.9,
       "tokens_in": 168,
-      "tokens_out": 29
+      "tokens_out": 21
     }
   },
   "run_root": "/home/hatch/workspace/ceti-node-dev/benchmarks/tool-usage/results/runs/assist-ab-qwen3b-base-1797245782",
@@ -1070,7 +1190,11 @@
     "2026-12-17T04:05:03Z",
     "2026-12-17T05:15:10Z",
     "2026-12-17T08:02:25Z",
-    "2026-12-17T10:17:00Z"
+    "2026-12-17T10:17:00Z",
+    "2026-12-17T12:05:13Z",
+    "2026-12-17T13:56:27Z",
+    "2026-12-17T16:03:36Z",
+    "2026-12-17T17:43:36Z"
   ],
-  "server_restarts": 13
+  "server_restarts": 15
 }
