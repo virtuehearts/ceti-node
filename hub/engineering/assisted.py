@@ -1082,10 +1082,23 @@ def classify_objective(text, workspace, criteria=None):
                  r"\btests?\b", lowered) or re.search(
             r"\btests?\s+(are\s+)?failing\b", lowered) or re.search(
             r"\btest suite\b", lowered):
+        steps = []
+        rationale = "running the test suite is mechanical diagnosis"
+        if files and re.search(
+                r"\b(fix|edit|change|update|modify|repair)\b",
+                lowered):
+            # Reading the named files before editing them is
+            # mechanical preparation; the edit itself stays
+            # judgment. Read first: it needs no sandbox and
+            # grounds the model's fix in the actual code.
+            steps.extend(_mk_call("read_file", {"path": path})
+                         for path in files[:2])
+            rationale = ("reading the named files is mechanical "
+                         "preparation; " + rationale)
+        steps.append(_mk_call("run_tests", {}))
         return {"kind": "run_tests",
-                "steps": [_mk_call("run_tests", {})],
-                "rationale": "running the test suite is mechanical "
-                             "diagnosis",
+                "steps": steps,
+                "rationale": rationale,
                 "search_term": None}
 
     # Host diagnostic by keyword.
@@ -1250,6 +1263,26 @@ def followup_steps(classification, step_results, text="",
             if os.path.isfile(os.path.join(workspace, candidate)):
                 return [_mk_call("read_file", {"path": candidate})]
         return []
+    if kind == "run_tests" and workspace:
+        # After a test run (pass, fail, or sandbox error), read
+        # named existing files the objective points at that
+        # have not been read yet: the fix judgment needs the
+        # code in context.
+        read_paths = set()
+        for tool, result_text, _row in step_results or []:
+            if tool in ("read_file", "read_document"):
+                for match in re.finditer(
+                        r'"path":\s*"([^"]+)"', result_text or ""):
+                    read_paths.add(match.group(1))
+        steps = []
+        for path in named_paths(text or "", workspace):
+            if path in read_paths:
+                continue
+            if os.path.isfile(os.path.join(workspace, path)):
+                steps.append(_mk_call("read_file", {"path": path}))
+            if len(steps) >= 2:
+                break
+        return steps
     if kind != "find_file":
         return []
     hit_files = []

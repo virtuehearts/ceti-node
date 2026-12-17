@@ -238,6 +238,33 @@ class RepairUnitTests(unittest.TestCase):
         self.assertFalse(assisted.looks_like_narrated_intent(None))
 
 
+class RouterClassificationTests(unittest.TestCase):
+    def test_fix_tests_objective_reads_named_file_first(self):
+        # Fix-shaped objectives naming an existing file read it
+        # before running tests: reading is mechanical
+        # preparation, the edit stays judgment.
+        with tempfile.TemporaryDirectory() as ws:
+            os.makedirs(os.path.join(ws, "app"))
+            with open(os.path.join(ws, "app", "pricing.py"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("def price(x):\n    return x * 2\n")
+            goal = ("The pricing tests are failing. Fix "
+                    "app/pricing.py so the test suite passes, "
+                    "and verify by running the tests.")
+            classification = assisted.classify_objective(goal, ws)
+            self.assertEqual(classification["kind"], "run_tests")
+            names = [s["function"]["name"]
+                     for s in classification["steps"]]
+            self.assertEqual(names, ["read_file", "run_tests"])
+            followups = assisted.followup_steps(
+                classification,
+                [("run_tests", '{"ok": false}', {})],
+                text=goal, workspace=ws)
+            self.assertEqual(
+                [s["function"]["name"] for s in followups],
+                ["read_file"])
+
+
 class RouterGrammarTests(unittest.TestCase):
     def _router(self, transport, external=False):
         profile = router_mod.ProviderProfile(
