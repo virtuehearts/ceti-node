@@ -489,11 +489,22 @@ def transport_invalid(job, events):
         return False
     if (job or {}).get("exhausted_dimension") == "retries":
         return True
+    transport_markers = ("URLError", "timed out", "Connection",
+                         "503", "Loading model", "unavailable_error")
     for event in events or []:
-        if event.get("kind") != "budget_exhausted":
-            continue
-        data = event.get("data") or {}
-        if isinstance(data, dict) and data.get("dimension") == "retries":
+        kind = event.get("kind")
+        detail = str(event.get("detail") or "")
+        if kind == "budget_exhausted":
+            data = event.get("data") or {}
+            if isinstance(data, dict) and \
+                    data.get("dimension") == "retries":
+                return True
+            if detail.strip() == "retries":
+                return True
+        if kind == "assisted_transport_backoff":
+            return True
+        if kind == "provider_error" and any(
+                marker in detail for marker in transport_markers):
             return True
     return False
 
