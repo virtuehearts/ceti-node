@@ -42,3 +42,9 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 - Relaunched 04:07Z, pid 220554, same resume command. Embed :11435 up (llama-safe, 768 dims verified). LoRA sysm server active on :11480; obtainable RAM ~2.68 GB — runner's own gate will yield as needed.
 - Aggregates unchanged: OFF 12 rows 2 passed; ON 1 row (t01 FAIL, 3 provider_errors). Aggregate script: benchmarks/tool-usage/aggregate_assist_ab.py (works; OFF totals: 41 calls, 27 failed, 34 off-path, first_tool_correct 0/12, tokens_in 124137).
 - Next: 30-min check-ins until ON=12 rows; then verdict + PROGRESS §12; predictive A/B only if window after assisted measurement.
+
+## Check-in 2026-12-17 ~05:20Z
+- Reboot 05:14Z killed runner 220554 mid-ON-t01 (server start flaky under stack contention: repeated "did not become ready" + transport INVALID reruns; runner handles via restart, progress is slow but real). ON rows reset to 0 on the 04:35Z resume (prior t01 row discarded by runner resume logic).
+- Relaunched immediately post-reboot while RAM window open (~6.5 GB obtainable): embed :11435 restarted (open), runner pid 2585, model server starting on :11465.
+- Aggregates: OFF 12 rows 2 passed (unchanged). ON 0 rows.
+- Next: check-ins until ON=12; if server-start flakiness persists across reboots, note it as a box-window limit in the verdict rather than burning more cycles.
