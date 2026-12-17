@@ -287,3 +287,4 @@ One identity format, one ledger format, every chamber linked:
 - [CETI home](https://ceti.darknet.ca/) · [ceti-node page](https://ceti.darknet.ca/ceti-node/)
 
 An identity.dat or a signed chain from any chamber verifies in the others.
+* **HiveMind // SEAR** — portable EMU memory and signed build receipts, Chamber EMU: [repo](https://github.com/virtuehearts/HiveMind) · [Labs](https://labs.darknet.ca/)
