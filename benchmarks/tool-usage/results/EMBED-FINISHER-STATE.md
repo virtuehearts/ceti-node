@@ -67,3 +67,9 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 ## Check-in 2026-12-17 ~11:40Z
 - ON rows: t01 unpaired (invalid-exhausted), t02 valid FAIL (4 calls, 3192s), t04 valid FAIL (3 calls, 141s after 3 transport-invalid attempts). t05 running; server restarts at 14. Embed preflight ok each resume (768 dims, seed bank reused 10 proc/3 fail).
 - Rate ~1 task/40 min incl. invalid churn; 9 tasks remain. Reboots today: 03:30, 05:14, 08:01, 10:15Z. Relaunch pattern proven each time.
+
+## Check-in 2026-12-17 ~16:00Z — pause watcher identified
+- The SIGSTOP source is `~/workspace/release-tools/finisher_watch.sh` (release track): while sys_measure runs it pauses the A/B runner + kills the A/B server for RAM, releasing both when sys_measure ends. This is deliberate cross-track priority (assisted measurement first) — do NOT fight it with CONT while `sys-measure.service` is active. Watcher log: benchmarks/tool-usage/results/finisher-watch.log.
+- At 15:52Z sys_measure was on label lora-patched-i5 (on=2/5). A/B runner gate-waiting (mem ~1.7-2.0 GB) regardless.
+- Retry fix proven live: "server restart attempt 1 failed: llama-server did not become ready" -> gate-wait, no run death.
+- Check-in routine now: aggregates + watcher log tail + sys-measure active? CONT only when sys_measure inactive; relaunch runner+embed after reboots (watcher re-pauses if sys_measure active — fine).
