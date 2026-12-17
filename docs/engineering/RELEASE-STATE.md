@@ -1,6 +1,16 @@
 # CETI code beta16 release state
 
-Updated: 2026-12-17 ~12:10Z (release finisher).
+Updated: 2026-12-17 ~12:20Z (release finisher, resumed).
+
+## Resumption note (2026-12-17 ~12:11Z)
+
+Finisher resumed after the 12:04Z reboot. Verified: chain masked/inactive, `PATCHED_PAUSE` present, `sys-measure` active (i5, server on :11480), transient units `sysm-monitor` + `after-sysmeasure` active (watchdog self-heal worked). Fixes applied:
+
+- `sysm_monitor.sh` + `after_sysmeasure.sh` were still watching the stale i1 results file; both rewritten to resolve the newest `assisted-lora-patched-i*.json`, relaunched.
+- `scripts/capture_release_shots.py` `SYS_JSON` pointed at the stale Dec 16 `assisted-lora-patched.json`; added `latest_sys_json()` (newest iteration file) used by `sys_measure_done()` + `pick_headline()`; verified live (resolves i5, reports still-running). Committed `6fc2d64`, merged to main worktree (`6186e94`).
+- Push path validated: remote main still `51684ec`; remote branch `4a29e739` tree `34befbf5` == local `e574378` tree (mapping added to `release-tools/sha-map.json`, 11 entries); push range `e574378..HEAD` = 21 commits, all boundary parents mapped. No remote-only content vs merge tree.
+- Finisher watcher (`release-tools/finisher_watch.sh`) running: 5-min cycles, reboot recovery (re-mask chain, reinstall sys-measure unit, relaunch transient units, recreate PATCHED_PAUSE), exits on complete summary (newest label, sys_measure idle ×2), ceiling/verdict file, or 60-min stall. Log: `benchmarks/tool-usage/results/finisher-watch.log`.
+- i5 interim at resumption: ON T01 pass, T02 fail (0 tool calls), T03 pass, T04 budget_exhausted (invalid-capped), T05 invalid attempts accumulating; server restarted clean after a warm-up timeout. Interim only — not a verdict.
 
 ## Status (2026-12-17)
 
