@@ -943,6 +943,52 @@ def _arithmetic_span(text):
     return span
 
 
+def _extract_unified_diff(text, workspace, path):
+    """Extract the first unified-diff block from objective text.
+
+    The objective text concatenates goal/title/description, so
+    a supplied diff can be followed (even glued mid-line) by
+    repeated prose. Collect only hunk lines, then repair
+    context/removal lines polluted by glued prose by matching
+    them against the target file's actual lines (patch fuzz).
+    Returns the diff text or None.
+    """
+    lines = (text or "").splitlines()
+    start = None
+    for idx, line in enumerate(lines):
+        if re.match(r"@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", line):
+            start = idx
+            break
+    if start is None:
+        return None
+    block = []
+    for line in lines[start:]:
+        if re.match(r"@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", line) \
+                or line[:1] in (" ", "+", "-", "\\"):
+            block.append(line)
+        else:
+            break
+    try:
+        with open(os.path.join(workspace, path), encoding="utf-8",
+                  errors="replace") as f:
+            file_lines = f.read().splitlines()
+    except OSError:
+        file_lines = []
+    cleaned = []
+    for line in block:
+        if line[:1] in (" ", "-") and file_lines:
+            content = line[1:]
+            if content not in file_lines:
+                prefix = max(
+                    (fl for fl in file_lines
+                     if fl and content.startswith(fl)),
+                    key=len, default=None)
+                if prefix is not None:
+                    line = line[:1] + prefix
+        cleaned.append(line)
+    return "\n".join(cleaned) + "\n"
+
+
 def _csv_aggregate_step(text, path, workspace):
     """Templated Python aggregate over a CSV column, or None."""
     lowered = (text or "").lower()
@@ -1045,14 +1091,15 @@ def classify_objective(text, workspace, criteria=None):
 
     # Apply a supplied unified diff.
     if "@@ " in text and files:
-        diff_start = text.find("@@")
-        diff = text[diff_start:].strip()
-        return {"kind": "apply_diff",
-                "steps": [_mk_call("patch_file",
-                                   {"path": files[0], "diff": diff})],
-                "rationale": "objective supplies a unified diff "
-                             "for %s" % files[0],
-                "search_term": None}
+        diff = _extract_unified_diff(text, workspace, files[0])
+        if diff:
+            return {"kind": "apply_diff",
+                    "steps": [_mk_call("patch_file",
+                                       {"path": files[0],
+                                        "diff": diff})],
+                    "rationale": "objective supplies a unified diff "
+                                 "for %s" % files[0],
+                    "search_term": None}
 
     # Fetch a named URL.
     url_match = _URL_RE.search(text)
