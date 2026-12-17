@@ -476,8 +476,15 @@ def transport_invalid(job, events):
     failed at transport: the model never got to act, so the
     row measures infrastructure, not the system. Such rows are
     invalid attempts: rerun after a server restart, never
-    counted as failures. (Same rule as run_assist_ab.)
+    counted as failures. (Same rule as run_assist_ab.) A job
+    that failed at a deterministic prerequisite (capability
+    probe/install) before any model call likewise never acted.
     """
+    if (job or {}).get("status") == "failed" \
+            and not (job or {}).get("calls"):
+        error = str((job or {}).get("error") or "")
+        if "host installation" in error or "capability" in error:
+            return True
     if (job or {}).get("status") != "budget_exhausted":
         return False
     if (job or {}).get("exhausted_dimension") == "retries":
