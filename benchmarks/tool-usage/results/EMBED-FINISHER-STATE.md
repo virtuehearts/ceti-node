@@ -53,3 +53,9 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 - ON progress: t01 invalid-exhausted (7 transport attempts, recorded unpaired — excluded from paired stats), t02 valid FAIL (3 calls, wall 50s). t03 grinding; server restarts at count 11. Server deaths are NOT kernel OOM (journal clean, cgroup pressure 0); pattern is slow-start/health-check timeouts under CPU contention — runner's invalid-rerun logic is the designed handling; do not retune timeouts mid-A/B (would break OFF comparability).
 - Rate: ~1 valid ON row per 40–80 min plus invalid churn; 10 tasks remain. Expect many hours + reboots. Keep 40-min check-ins; relaunch runner+embed after any reboot.
 - Aggregates: OFF 12 rows 2 passed. ON 2 rows (1 unpaired, 1 valid FAIL).
+
+## Check-in 2026-12-17 ~08:05Z — root cause + fix
+- Runner 2585 died 07:16Z without reboot: model load took 320 s under CPU contention vs suite runner's 300 s ready deadline (`run_tool_usage.py:176`); `ensure_server` restart path let the SystemExit kill the run (initial start already retried). Prompt processing measured 5.45 tok/s — box CPU contention (sysm :11480 + stack), not OOM.
+- Fix committed fb55fd1: `ensure_server` now retries `server.start()` through `wait_window` (10 attempts), mirroring initial start. Infra patience only; conditions/budgets/scoring unchanged. Did NOT touch run_tool_usage.py (assisted worker's uncommitted file).
+- Runner relaunched pid 395111, gate-waiting (mem 2160 MB). ON state: t01 unpaired, t02 valid FAIL, t03/t04 attempts burned pre-fix (t04 was mid-attempt-2 at death; resume re-runs unfinished tasks).
+- Next: 40-min check-ins; verdict must document the restart-retry fix + transport-invalid counts as infra, excluded from paired stats.
