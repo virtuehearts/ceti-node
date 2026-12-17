@@ -1174,6 +1174,8 @@ class Runtime:
             "claim_attempts": 0,
             "finish_directives": 0,
             "finish_only_pending": False,
+            "degenerate_streak": 0,
+            "grammar_relaxed": False,
             "stagnation": 0,
             "seen_hashes": set(),
             "prev_signature": None,
@@ -1573,6 +1575,8 @@ class Runtime:
                               "tool": "finish"})
                 message["content"] = cleaned
                 message.pop("tool_calls", None)
+                a_state["degenerate_streak"] = 0
+                a_state["grammar_relaxed"] = False
                 result["message"] = message
                 return "finish"
             else:
@@ -1588,6 +1592,30 @@ class Runtime:
                         data={"kind": "extraction", "notes": notes})
         if not calls:
             if _assisted.is_degenerate_turn(content):
+                a_state["degenerate_streak"] = \
+                    a_state.get("degenerate_streak", 0) + 1
+                if a_state["degenerate_streak"] >= 2 \
+                        and not a_state.get("grammar_relaxed") \
+                        and not a_state.get("finish_only_pending"):
+                    # Grammar turns collapsed to empty output
+                    # repeatedly: relax the grammar for the
+                    # next turn and let the repair layer
+                    # validate native tool calls instead.
+                    a_state["grammar_relaxed"] = True
+                    self.store.add_event(
+                        job_id, "assisted_repair",
+                        "grammar relaxed after %d degenerate "
+                        "turns; next turn unconstrained"
+                        % a_state["degenerate_streak"],
+                        task_id=task["id"],
+                        data={"kind": "grammar_relaxed"})
+                    return self._assisted_reprompt(
+                        job_id, task, messages, a_state,
+                        "Your last response was empty. Reply "
+                        "with tool calls for offered tools, or "
+                        "a short summary if the task is "
+                        "complete.",
+                        "degenerate_turn")
                 return self._assisted_reprompt(
                     job_id, task, messages, a_state,
                     "Your last response was empty. Reply with "
@@ -1699,6 +1727,10 @@ class Runtime:
             # The calls were recovered from content; the raw
             # envelope/narration would only pollute history.
             message["content"] = None
+        # A productive turn ends any degenerate streak and
+        # re-arms the grammar for subsequent turns.
+        a_state["degenerate_streak"] = 0
+        a_state["grammar_relaxed"] = False
         result["message"] = message
         return "calls"
 
@@ -3114,9 +3146,19 @@ class Runtime:
                     request["response_format"] = \
                         _assisted.build_finish_response_format()
                     request["max_tokens"] = _assisted.FINISH_MAX_TOKENS
+                elif a_state.get("grammar_relaxed"):
+                    # Degenerate-turn escalation: grammar turns
+                    # collapsed to empty output repeatedly, so
+                    # this turn runs unconstrained with native
+                    # tool calls; the repair layer still
+                    # validates everything it produces.
+                    request["assisted_grammar_relaxed"] = True
                 else:
                     request["response_format"] = \
                         _assisted.build_response_format(tool_schemas)
+                    # Bound degenerate whitespace generation:
+                    # tool-call JSON fits well under this cap.
+                    request["max_tokens"] = 768
             try:
                 result = self._call_provider(request, job_id, profile,
                                              disclosure,
@@ -3907,6 +3949,26 @@ class Runtime:
                 return outcome
 
             result = _run_once(idem_key)
+            if _assisted.enabled_for(job) and decision.idempotent \
+                    and "isolation unavailable" in str(
+                        result.get("error") or ""):
+                # The sandbox backend failed to start (guest
+                # boot under memory pressure): transient
+                # infrastructure, not a tool verdict. One
+                # delayed retry of the idempotent call.
+                self.store.add_event(
+                    job_id, "assisted_recovery",
+                    "isolation unavailable for %s; retrying "
+                    "once after 30s" % name, task_id=task["id"],
+                    data={"kind": "isolation_retry",
+                          "tool": name})
+                time.sleep(30)
+                retry_key = idem_key + ":isolation-retry"
+                self.store.journal_start(
+                    job_id, name, _policy.redact_value(args),
+                    retry_key, idempotent=True,
+                    task_id=task["id"])
+                result = _run_once(retry_key)
             if result.get("interrupted") or \
                     self.store.interrupt_requested(job_id):
                 # The interrupted (or just-finished) call stays

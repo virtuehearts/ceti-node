@@ -562,6 +562,79 @@ class AssistedRuntimeTests(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(workspace, "models", "weights.gguf")))
 
+    def test_degenerate_streak_relaxes_grammar(self):
+        # Grammar turns collapsing to empty output twice relax
+        # the grammar: the next turn runs unconstrained and the
+        # repair layer validates native tool calls (live:
+        # patched-LoRA T06).
+        runtime, provider = self._runtime([
+            {"content": "{\n\n }"},
+            {"content": "{}"},
+            tool_call("write_file",
+                      {"path": "result.txt", "content": "done\n"},
+                      cid="c3"),
+            {"content": "wrote result.txt"},
+        ])
+        job_id = self._job(
+            runtime, "Write result.txt containing the word done",
+            [{"type": "file_contains", "path": "result.txt",
+              "text": "done"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        relaxed = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_repair"
+                   and (e.get("data") or {}).get("kind")
+                   == "grammar_relaxed"]
+        self.assertEqual(len(relaxed), 1)
+        requests = task_requests(provider)
+        self.assertTrue(requests[0].get("response_format"))
+        self.assertFalse(requests[2].get("response_format"))
+
+    def test_isolation_unavailable_retries_once(self):
+        # A sandbox backend that fails to start is transient
+        # infrastructure: assisted mode retries the idempotent
+        # call once after a delay (live: patched-LoRA T06
+        # run_tests).
+        import hub.engineering.runtime as runtime_mod
+        runtime, provider = self._runtime([
+            tool_call("run_tests", {}),
+            tool_call("write_file",
+                      {"path": "result.txt", "content": "done\n"},
+                      cid="c2"),
+            {"content": "tests pass; wrote result.txt"},
+        ])
+        calls = {"n": 0}
+        real_execute = runtime_mod._tools.execute_tool
+
+        def flaky_execute(ctx, name, args):
+            if name == "run_tests":
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return {"ok": False,
+                            "error": "isolation unavailable: qemu "
+                                     "guest failed: boot timeout"}
+                return {"ok": True, "exit_code": 0,
+                        "stdout": "all tests passed"}
+            return real_execute(ctx, name, args)
+        job_id = self._job(
+            runtime,
+            "Write result.txt containing the word done",
+            [{"type": "file_contains", "path": "result.txt",
+              "text": "done"}])
+        with unittest.mock.patch.object(
+                runtime_mod._tools, "execute_tool",
+                flaky_execute), \
+                unittest.mock.patch.object(
+                    runtime_mod.time, "sleep", lambda s: None):
+            job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        self.assertEqual(calls["n"], 2)
+        retries = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_recovery"
+                   and (e.get("data") or {}).get("kind")
+                   == "isolation_retry"]
+        self.assertEqual(len(retries), 1)
+
     def test_degenerate_finish_turn_reprompts_and_recovers(self):
         # Live failure shape (patched-LoRA T01): after the finish
         # directive the grammar turn collapsed to braces +
