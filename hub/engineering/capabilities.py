@@ -422,6 +422,14 @@ def detect(name, workspace=None, path_dirs=(), run=None):
     argv = [found_path] + cap.probe_argv[1:]
     result = run(argv, cwd, timeout=20, max_output=4000,
                  path_dirs=path_dirs)
+    if result.get("exit_code") != 0:
+        # A resolved binary failing its version probe is usually
+        # a starved host (probe spawn exceeding the timeout
+        # under load), not a missing tool: one slower retry
+        # before declaring it absent. A mass false-missing once
+        # failed a job at its prerequisite step (2026-12-17).
+        result = run(argv, cwd, timeout=60, max_output=4000,
+                     path_dirs=path_dirs)
     output = ((result.get("stdout") or "") + "\n" +
               (result.get("stderr") or "")).strip()
     version = ""
