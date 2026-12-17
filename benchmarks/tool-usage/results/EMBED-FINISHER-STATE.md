@@ -59,3 +59,7 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 - Fix committed fb55fd1: `ensure_server` now retries `server.start()` through `wait_window` (10 attempts), mirroring initial start. Infra patience only; conditions/budgets/scoring unchanged. Did NOT touch run_tool_usage.py (assisted worker's uncommitted file).
 - Runner relaunched pid 395111, gate-waiting (mem 2160 MB). ON state: t01 unpaired, t02 valid FAIL, t03/t04 attempts burned pre-fix (t04 was mid-attempt-2 at death; resume re-runs unfinished tasks).
 - Next: 40-min check-ins; verdict must document the restart-retry fix + transport-invalid counts as infra, excluded from paired stats.
+
+## Check-in 2026-12-17 ~09:25Z
+- Runner 1970 found SIGSTOPped (state T) by the LoRA-priority pause watcher; model server dead alongside. `kill -CONT 1970` resumed it; ensure_server restarted the model server (retry fix path). Check-in routine must include runner state (T -> CONT) — a stopped runner produces no log lines and looks wedged.
+- ON rows: t01 unpaired, t02 FAIL recorded; resume re-running t02 (runner logic). OFF unchanged 2/12.
