@@ -63,3 +63,7 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 ## Check-in 2026-12-17 ~09:25Z
 - Runner 1970 found SIGSTOPped (state T) by the LoRA-priority pause watcher; model server dead alongside. `kill -CONT 1970` resumed it; ensure_server restarted the model server (retry fix path). Check-in routine must include runner state (T -> CONT) — a stopped runner produces no log lines and looks wedged.
 - ON rows: t01 unpaired, t02 FAIL recorded; resume re-running t02 (runner logic). OFF unchanged 2/12.
+
+## Check-in 2026-12-17 ~11:40Z
+- ON rows: t01 unpaired (invalid-exhausted), t02 valid FAIL (4 calls, 3192s), t04 valid FAIL (3 calls, 141s after 3 transport-invalid attempts). t05 running; server restarts at 14. Embed preflight ok each resume (768 dims, seed bank reused 10 proc/3 fail).
+- Rate ~1 task/40 min incl. invalid churn; 9 tasks remain. Reboots today: 03:30, 05:14, 08:01, 10:15Z. Relaunch pattern proven each time.
