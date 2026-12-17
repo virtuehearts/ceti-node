@@ -239,6 +239,32 @@ class RepairUnitTests(unittest.TestCase):
 
 
 class RouterClassificationTests(unittest.TestCase):
+    def test_supplied_diff_extraction_survives_objective_repeat(self):
+        # The runtime objective concatenates goal/title/
+        # description, gluing repeated prose onto the diff's
+        # last context line. Extraction must bound the diff
+        # block and fuzz-match polluted context lines against
+        # the target file (live: patched-LoRA T09).
+        with tempfile.TemporaryDirectory() as ws:
+            with open(os.path.join(ws, "config.txt"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("mode = draft\nowner = wren\n")
+            goal = ("Apply this unified diff to config.txt, then "
+                    "show me the resulting mode line:\n"
+                    "@@ -1,2 +1,2 @@\n-mode = draft\n"
+                    "+mode = final\n owner = wren")
+            objective = "%s. %s %s" % (
+                goal, "Apply a supplied unified diff", goal)
+            classification = assisted.classify_objective(
+                objective, ws)
+            self.assertEqual(classification["kind"], "apply_diff")
+            diff = json.loads(classification["steps"][0]
+                              ["function"]["arguments"])["diff"]
+            self.assertIn(" owner = wren\n", diff)
+            self.assertNotIn("Apply a supplied", diff)
+
+
+
     def test_fix_tests_objective_reads_named_file_first(self):
         # Fix-shaped objectives naming an existing file read it
         # before running tests: reading is mechanical
