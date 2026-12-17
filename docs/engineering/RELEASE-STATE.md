@@ -1,6 +1,13 @@
 # CETI code beta16 release state
 
-Updated: 2026-12-16 ~23:35Z (release finisher, post-reboot recovery #2).
+Updated: 2026-12-17 ~12:10Z (release finisher).
+
+## Status (2026-12-17)
+
+- **Artwork swapped (Jero's pick, 2026-12-16 20:53 EST):** README header = `beta16_mya_banner.webp`; release-notes hero = `beta16_mya_hero.webp` (raw-main URL in the draft); `ceti-family.webp` moved to the CETI family section; portrait committed for avatar use. Credit line exact: "produced with a custom model via MGPU". Branch `2df830b`, pushed remote `7ae4ca99`, merged to main worktree.
+- **UI screenshot batch complete:** 28/29/32/34/35 captured, visually verified, committed + pushed + merged. 35 is a real QEMU guest compile (verified_complete, qemu+tcg). Scripted-provider captures labelled in RELEASE-SHOTS.md. Result shots 30/31/33 still gated on the assisted final number + headline job.
+- **Measurement (assisted iteration 5):** ON interim **2 passed / 4 scored** (T01–T04 recorded; not a verdict). The box has rebooted roughly every ~2h (21:18Z, 23:28Z, 01:50Z, 03:30Z, 05:14Z, 08:01Z, 10:15Z, 12:04Z), each time wiping `/etc` units; recovery each time: chain re-masked, `sys-measure.service` reinstalled from the repo copy, monitor + assisted-suite queue relaunched, competing runners (base-suite chunk, embed finisher A/B) re-paused. A watchdog self-heal block for sys-measure was added 2026-12-17 (`SYSM_PAUSE` flag holds it down; remove after release). Iteration history: i1 T01 fail; i2/i3 T01 pass; i4 server-start OOM loop; i5 (ctx 6144, pressure-aware window) progressing slowly between reboots.
+- **Merge integration:** main worktree tracks branch merges continuously; suite gate runs on the final tree after numbers + result shots.
 
 ## Recovery note (2026-12-16 ~23:28Z reboot)
 
