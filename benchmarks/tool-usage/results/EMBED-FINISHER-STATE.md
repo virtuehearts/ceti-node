@@ -29,3 +29,10 @@ LORA_TEST20_RESCORE.json: patched LoRA 9/20 full, 13/20 tool-only (unpatched 2/2
 
 ## Box rules
 LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) ≥ ~2.6 GB. Embedding server :11435 shared infra — use, never restart/kill. Detached runs only; check with tail -5; keep outputs aggregate-only.
+
+## Check-in 2026-12-17 ~03:40Z (post-reboot resume)
+- Reboot 03:30Z killed runner mid-ON (t02 server start had failed pre-reboot: "llama-server did not become ready"; t01 ON recorded FAIL calls=3).
+- Aggregates at check-in: OFF 12 rows, 2 passed. ON 1 row (t01 FAIL). server_restarts=6.
+- Runner relaunched detached pid 2528 (same resume command, port 11465). Embedding server :11435 was down post-reboot; restarted with llama-safe EmbeddingGemma, verified 768 dims via real POST. ON retrieval is live again.
+- Branch head moved by parallel workers: 39d4742 (memory-pressure gate merges). Assisted base3b still gate-waiting per its log tail; assisted-lora-patched i1–i3 result files exist (assisted worker's track, untouched).
+- Next: wait for ON to reach 12 rows; aggregate OFF vs ON; predictive A/B only if window after assisted measurement; then PROGRESS §12 verdict + defaults; full suite; report.
