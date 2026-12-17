@@ -77,3 +77,7 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 ## Check-in 2026-12-17 ~20:25Z
 - ON rows 5: t01 unpaired, t02 FAIL, t03 FAIL (1 call, 5974s), t04 unpaired, t05 FAIL. Runner held at t06 by finisher watcher while sys_measure runs lora-patched-i5 (on=3/8 since ~18:58Z; its tasks are also slow). Reboots today: 03:30, 05:14, 08:01, 10:15, 12:04, 13:55, 16:02, 17:42Z.
 - Remaining ON tasks: t06, t07, t12, t11, t08, t09, t10. t06+t11 are the OFF-passing pair — the discriminating rows for the verdict.
+
+## Check-in 2026-12-17 ~21:30Z
+- ON t06 FAIL recorded (1 call, 11621s) — t06 was an OFF PASS. Paired valid rows so far: t02 F/F, t03 F/F, t05 F/F, t06 P->F. t01/t04 unpaired. Remaining: t07, t12, t11 (OFF pass), t08, t09, t10.
+- Reboot 21:27Z; runner+embed relaunched (runner 1926). sys_measure i5 still on=3/8.
