@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -417,6 +418,109 @@ class AssistedRuntimeTests(unittest.TestCase):
         self.assertTrue(any(e["kind"] == "assisted:tool_evidence"
                             for e in evidence))
 
+    def test_provider_loading_503_waits_without_burning_retries(self):
+        # Local servers answer 503 "Loading model" while weights
+        # load. The runtime must wait out readiness instead of
+        # exhausting the retry budget against a server that
+        # cannot answer yet (live: patched-LoRA T04).
+        self._write("data.txt", "the magic word is alpha\n")
+        attempts = {"n": 0}
+
+        def loading_provider(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 1,
+                                  "completion_tokens": 1,
+                                  "total_tokens": 2},
+                        "provider": "mock", "model": "mock-1"}
+            attempts["n"] += 1
+            if attempts["n"] <= 2:
+                raise RuntimeError(
+                    'provider HTTP 503: {"error":{"message":'
+                    '"Loading model","type":"unavailable_error",'
+                    '"code":503}}')
+            return {"message": {"content": "The magic word is alpha."},
+                    "usage": {"prompt_tokens": 10,
+                              "completion_tokens": 5,
+                              "total_tokens": 15},
+                    "provider": "mock", "model": "mock-1"}
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=loading_provider)
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}],
+            assisted_mode=True)
+        import hub.engineering.runtime as runtime_mod
+        with unittest.mock.patch.object(
+                runtime_mod.time, "sleep", lambda s: None):
+            job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        waits = [e for e in self.store.list_events(job_id)
+                 if e["kind"] == "assisted_transport_backoff"
+                 and (e.get("data") or {}).get("kind") == "loading_wait"]
+        self.assertEqual(len(waits), 2)
+
+    def test_unavailable_capability_degrades_not_fails_job(self):
+        # A prerequisite capability that cannot be provisioned
+        # (host installs disabled by policy) degrades the
+        # toolset; the mission still runs and its criteria
+        # decide the outcome (live: patched-LoRA T02).
+        runtime, provider = self._runtime([
+            tool_call("write_file",
+                      {"path": "out.txt", "content": "hi\n"}),
+            {"content": "wrote out.txt"},
+        ])
+
+        def denied(self_rt, job_id, task, name, profile, workspace,
+                   step=0, operator_initiated=False):
+            return {"status": "failed",
+                    "detail": "host installation not enabled by "
+                              "operator (allow_install profile flag)",
+                    "approval": None}
+        from hub.engineering import capabilities as cap_mod
+        real_detect = cap_mod.detect
+
+        def missing_python(name, workspace=None, path_dirs=(),
+                           run=None):
+            if name == "python":
+                return {"name": name, "present": False, "path": "",
+                        "version": "", "source": "missing",
+                        "detail": "patched missing"}
+            return real_detect(name, workspace=workspace,
+                               path_dirs=path_dirs, run=run)
+        with unittest.mock.patch.object(
+                Runtime, "_ensure_capability_runtime", denied), \
+                unittest.mock.patch.object(
+                    cap_mod, "detect", missing_python):
+            job_id = self._job(
+                runtime,
+                "Write out.txt containing hi with a python script",
+                [{"type": "file_contains", "path": "out.txt",
+                  "text": "hi"}])
+            job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        kinds = self._event_kinds(job_id)
+        self.assertIn("capability_unavailable", kinds)
+        ensure = [t for t in self.store.list_tasks(job_id)
+                  if t.get("kind") == "ensure_capability"]
+        self.assertTrue(ensure)
+        self.assertEqual(ensure[0]["status"], "reported")
+
+    def test_workspace_copy_keeps_project_data_dir(self):
+        # prepare_workspace must not drop a project's data/
+        # directory: jobs asked to read data files need them
+        # (live: patched-LoRA T04 lost data/tides.csv).
+        from hub.engineering import executor
+        self._write("data/tides.csv", "time,height\n00:00,4.7\n")
+        self._write("models/weights.gguf", "not copied")
+        job_id = self.store.create_job("copy test")
+        workspace, method = executor.prepare_workspace(
+            self.store, job_id, project_path=self.project)
+        self.assertTrue(os.path.isfile(
+            os.path.join(workspace, "data", "tides.csv")))
+        self.assertFalse(os.path.exists(
+            os.path.join(workspace, "models", "weights.gguf")))
+
     def test_degenerate_finish_turn_reprompts_and_recovers(self):
         # Live failure shape (patched-LoRA T01): after the finish
         # directive the grammar turn collapsed to braces +
@@ -447,6 +551,71 @@ class AssistedRuntimeTests(unittest.TestCase):
         # The degenerate turn must not consume claim attempts.
         self.assertNotIn("assisted_claim_check",
                          self._event_kinds(job_id))
+
+    def test_finish_summary_marker_stripped(self):
+        # Live probe: finish summary carried a leaked marker
+        # ("The checksum is </tool_call>."). Format repair strips
+        # it before the claim check, journaled.
+        self._write("data.txt", "the magic word is alpha\n")
+        runtime, provider = self._runtime([
+            {"content": '{"finish": "The magic word is '
+                        'alpha</tool_call>."}'},
+        ])
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        self.assertNotIn("<tool_call>", job["report"] or "")
+        repairs = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_repair"]
+        self.assertTrue(any(
+            e["data"].get("kind") == "marker_strip"
+            and e["data"].get("tool") == "finish" for e in repairs))
+
+    def test_transport_backoff_then_recovery(self):
+        # Local server dies/restarts under box pressure: assisted
+        # jobs back off instead of burning the retry budget
+        # against a dead port.
+        from unittest import mock
+        self._write("data.txt", "the magic word is alpha\n")
+        calls = {"n": 0}
+
+        def flaky(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 1,
+                                  "completion_tokens": 1,
+                                  "total_tokens": 2},
+                        "provider": "mock", "model": "mock-1",
+                        "routing_reason": "test planner"}
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise router_mod.ProviderError(
+                    "provider request failed: URLError")
+            return {"message": {"content":
+                                "The magic word is alpha."},
+                    "usage": {"prompt_tokens": 10,
+                              "completion_tokens": 5,
+                              "total_tokens": 15},
+                    "provider": "mock", "model": "mock-1",
+                    "routing_reason": "test provider"}
+
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=flaky)
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}])
+        with mock.patch("hub.engineering.runtime.time.sleep") \
+                as slept:
+            job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        backoffs = [c.args[0] for c in slept.call_args_list
+                    if c.args and isinstance(c.args[0], (int, float))
+                    and c.args[0] >= 10]
+        self.assertEqual(backoffs, [45, 135])
+        self.assertIn("assisted_transport_backoff",
+                      self._event_kinds(job_id))
 
     def test_empty_finish_summary_reprompts(self):
         self._write("data.txt", "the magic word is alpha\n")

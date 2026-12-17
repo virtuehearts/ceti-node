@@ -109,6 +109,25 @@ class DetectorTests(CapabilityBase):
         self.assertEqual(state["path"], "/usr/bin/git")
         self.assertEqual(state["source"], "host")
 
+    def test_detect_retries_probe_once_on_failure(self):
+        # A resolved binary whose probe times out under load is
+        # retried once slower before being declared absent.
+        attempts = []
+
+        def flaky_run(argv, cwd, **kw):
+            attempts.append(kw.get("timeout"))
+            if len(attempts) == 1:
+                return {"ok": False, "exit_code": None,
+                        "stdout": "", "stderr": "timed out"}
+            return {"ok": True, "exit_code": 0,
+                    "stdout": "git version 2.43.0", "stderr": ""}
+        with patch.object(capabilities, "resolve_binary",
+                          return_value="/usr/bin/git"):
+            state = capabilities.detect("git", workspace=self.workspace,
+                                        run=flaky_run)
+        self.assertTrue(state["present"])
+        self.assertEqual(attempts, [20, 60])
+
     def test_detect_missing(self):
         with patch.object(capabilities, "resolve_binary",
                           return_value=None):

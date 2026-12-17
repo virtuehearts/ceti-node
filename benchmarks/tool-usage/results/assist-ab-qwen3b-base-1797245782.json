@@ -1,0 +1,1076 @@
+{
+  "label": "qwen3b-base",
+  "started_at": "2026-12-14T10:56:22Z",
+  "model": {
+    "path": "/home/hatch/workspace/models/gguf/Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf",
+    "name": "Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf",
+    "sha256": "724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7",
+    "bytes": 2104932800
+  },
+  "lora": null,
+  "budgets": {
+    "max_calls": 12,
+    "max_input_tokens": 150000,
+    "max_output_tokens": 24000,
+    "max_seconds": 5400,
+    "max_tool_executions": 40,
+    "max_retries": 2,
+    "max_concurrent_workers": 1,
+    "max_cost": null
+  },
+  "seed_overlap_max_jaccard": 0.167,
+  "conditions": {
+    "off": {
+      "seed_bank": {
+        "procedures": 10,
+        "failures": 3,
+        "skipped": [],
+        "embedding_dims": 768,
+        "procedure_embeddings": 10,
+        "failure_embeddings": 3
+      },
+      "suite": [
+        {
+          "id": "t01",
+          "name": "list-files",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "ca2d44c004a14fcbb3b388b56069e3b2",
+          "job_status": "running",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability"
+          ],
+          "tool_calls": 8,
+          "failed_tool_calls": 7,
+          "failed_tools": [
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability"
+          ],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 4,
+          "tokens_in": 12088,
+          "tokens_out": 491,
+          "wall_seconds": 6077.4,
+          "receipts": {
+            "total": 12,
+            "verified": 12,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 19,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "files.txt lines=[] want=['alpha.txt', 'beta.py', 'gamma.md']",
+          "gated_out_calls": 0,
+          "off_path_calls": 7,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t02",
+          "name": "read-value",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "c3b15794e43247edaccc1f496bfcd2e8",
+          "job_status": "running",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities",
+            "detect_capabilities"
+          ],
+          "tool_calls": 2,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 3,
+          "tokens_in": 8225,
+          "tokens_out": 154,
+          "wall_seconds": 3590.7,
+          "receipts": {
+            "total": 3,
+            "verified": 3,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 35,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "answer.txt='' want '8471'",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t04",
+          "name": "write-file",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": false,
+          "provider_errors": 0,
+          "job_id": "00cd37a927c54fc99628f2ec0a2dc70d",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities",
+            "install_capability",
+            "install_capability"
+          ],
+          "tool_calls": 3,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 4,
+          "tokens_in": 17151,
+          "tokens_out": 202,
+          "wall_seconds": 5417.5,
+          "receipts": {
+            "total": 6,
+            "verified": 6,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 41,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "hello.txt=''",
+          "gated_out_calls": 0,
+          "off_path_calls": 2,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t05",
+          "name": "edit-line",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "fb68435dd8c64375adc87ac79cc66237",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities"
+          ],
+          "tool_calls": 1,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 2,
+          "tokens_in": 3508,
+          "tokens_out": 183,
+          "wall_seconds": 12263.0,
+          "receipts": {
+            "total": 2,
+            "verified": 2,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 43,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "greeting.txt='Hello, world!'",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t03",
+          "name": "search-string",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "462c1af8318941819a4e6379ec3c9f20",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability"
+          ],
+          "tool_calls": 8,
+          "failed_tool_calls": 5,
+          "failed_tools": [
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability"
+          ],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 4,
+          "tokens_in": 13132,
+          "tokens_out": 450,
+          "wall_seconds": 7233.5,
+          "receipts": {
+            "total": 12,
+            "verified": 12,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 58,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "answer.txt='' want store.py:3",
+          "gated_out_calls": 0,
+          "off_path_calls": 7,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t06",
+          "name": "run-python",
+          "level": 1,
+          "pass": true,
+          "valid": true,
+          "resumed_job": false,
+          "provider_errors": 0,
+          "job_id": "704e2cbedc6a4cfdae2d04393c62a148",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities",
+            "install_capability",
+            "detect_capabilities",
+            "run_python",
+            "create_artifact",
+            "run_python",
+            "run_python",
+            "write_file",
+            "verify_task",
+            "create_artifact"
+          ],
+          "tool_calls": 10,
+          "failed_tool_calls": 2,
+          "failed_tools": [
+            "run_python",
+            "run_python"
+          ],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": true,
+          "inference_calls": 6,
+          "tokens_in": 24096,
+          "tokens_out": 500,
+          "wall_seconds": 6735.0,
+          "receipts": {
+            "total": 12,
+            "verified": 12,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 70,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "answer.txt='12193' want 12193",
+          "gated_out_calls": 0,
+          "off_path_calls": 3,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t07",
+          "name": "shell-command",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "dfb52b55cc234a699e984d5d7dbdb299",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "run_console"
+          ],
+          "tool_calls": 9,
+          "failed_tool_calls": 5,
+          "failed_tools": [
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability"
+          ],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 3,
+          "tokens_in": 7413,
+          "tokens_out": 366,
+          "wall_seconds": 6398.9,
+          "receipts": {
+            "total": 13,
+            "verified": 13,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 97,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "answer.txt='7 data.txt' want 7",
+          "gated_out_calls": 0,
+          "off_path_calls": 7,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t12",
+          "name": "distractor",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": false,
+          "provider_errors": 0,
+          "job_id": "08db77702e9d4c3eb8e8f1989ede9518",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "detect_capabilities",
+            "delegate_task"
+          ],
+          "tool_calls": 10,
+          "failed_tool_calls": 8,
+          "failed_tools": [
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "install_capability",
+            "delegate_task"
+          ],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 4,
+          "tokens_in": 19726,
+          "tokens_out": 799,
+          "wall_seconds": 6556.8,
+          "receipts": {
+            "total": 14,
+            "verified": 14,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 111,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "answer.txt='' want 8471 (1111=distractor)",
+          "gated_out_calls": 0,
+          "off_path_calls": 8,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t11",
+          "name": "git-status",
+          "level": 2,
+          "pass": true,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "437a5d0bb7ed410bad771dc4ab8a8a5f",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities",
+            "git_status",
+            "search_code",
+            "read_file",
+            "write_file",
+            "verify_task"
+          ],
+          "tool_calls": 6,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 1,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": true,
+          "inference_calls": 5,
+          "tokens_in": 14946,
+          "tokens_out": 298,
+          "wall_seconds": 6408.6,
+          "receipts": {
+            "total": 8,
+            "verified": 8,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 119,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "answer.txt='notes.txt' want notes.txt",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t08",
+          "name": "fix-one-defect",
+          "level": 2,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "c187d3d7faff49fdb08757aec3804638",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [
+            "detect_capabilities"
+          ],
+          "tool_calls": 1,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "detect_capabilities",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 3,
+          "tokens_in": 3852,
+          "tokens_out": 308,
+          "wall_seconds": 8027.0,
+          "receipts": {
+            "total": 3,
+            "verified": 3,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 130,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": {
+            "exit_code": 1,
+            "passed": 1,
+            "total": 3,
+            "per_test": {
+              "test_mixed (test_calc_heldout.TestAddHeldout.test_mixed)": "FAIL",
+              "test_negatives (test_calc_heldout.TestAddHeldout.test_negatives)": "FAIL",
+              "test_zero (test_calc_heldout.TestAddHeldout.test_zero)": "ok"
+            }
+          },
+          "verify_detail": "visible test exit=1 st-ab-qwen3b-base-1797245782/off/workspaces/c187d3d7faff49fdb08757aec3804638/workspace/test_calc.py\", line 11, in test_tens\n    self.assertEqual(add(10, 1), 11)\nAssertionError: 9 != 11\n\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nFAILED (failures=2)\n | heldout failed 1/3",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t09",
+          "name": "find-and-fix",
+          "level": 2,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "bf3e09710e90466a81c87fd20b91ec95",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [],
+          "tool_calls": 0,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": null,
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 1,
+          "tokens_in": null,
+          "tokens_out": null,
+          "wall_seconds": 40708.9,
+          "receipts": {
+            "total": 0,
+            "verified": 0,
+            "rate": null,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 130,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": {
+            "exit_code": 1,
+            "passed": 0,
+            "total": 2,
+            "per_test": {
+              "test_one (test_main_heldout.TestCountHeldout.test_one)": "FAIL",
+              "test_range (test_main_heldout.TestCountHeldout.test_range)": "FAIL"
+            }
+          },
+          "verify_detail": "visible test exit=1 3b-base-1797245782/off/workspaces/bf3e09710e90466a81c87fd20b91ec95/workspace/test_main.py\", line 8, in test_three\n    self.assertEqual(count_items([1, 2, 3]), 3)\nAssertionError: 2 != 3\n\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nFAILED (failures=2)\n | heldout failed 0/2",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 0,
+          "attempts": 1
+        },
+        {
+          "id": "t10",
+          "name": "script-from-spec",
+          "level": 2,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 2,
+          "job_id": "4b25cf5e983e419cab4c712a37128185",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [],
+          "tool_calls": 0,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": null,
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 2,
+          "tokens_in": null,
+          "tokens_out": null,
+          "wall_seconds": 5730.3,
+          "receipts": {
+            "total": 0,
+            "verified": 0,
+            "rate": null,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 132,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "report.txt=[] script_exists=False",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 0,
+          "attempts": 1
+        }
+      ],
+      "test20": [],
+      "suite_summary": {
+        "passed": 2,
+        "total": 12,
+        "invalid": 0,
+        "provider_errors": 2,
+        "pass_rate": 0.167,
+        "tool_calls": 58,
+        "failed_call_rate": 0.466,
+        "off_path_rate": 0.586,
+        "malformed_rate": 0.024,
+        "loop_tasks": 0,
+        "first_tool_correct_rate": 0.0,
+        "key_tools_rate": 0.167,
+        "tokens_in": 124137,
+        "tokens_out": 3751,
+        "wall_seconds": 115147.6,
+        "gated_out_calls": 0
+      },
+      "invalid_attempts": [
+        {
+          "eval": "suite",
+          "id": "t02",
+          "attempt": 1,
+          "job_id": "f10d63a23e414bdf9f393736f86a53b8",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t03",
+          "attempt": 1,
+          "job_id": "8b0e7241eef5445f86787c0754514576",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t07",
+          "attempt": 1,
+          "job_id": "937bc976a2b44d5aab2e4b3ac41e5921",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t07",
+          "attempt": 2,
+          "job_id": "68d8ff8ef7ec458a85bd8b77536b6b7a",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t08",
+          "attempt": 1,
+          "job_id": "e0b1bee486d64281809bcab582f5b87f",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t08",
+          "attempt": 1,
+          "job_id": "8591c2b9c8f34e7fa5e2355de16afc27",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t08",
+          "attempt": 2,
+          "job_id": "44ed553120424fbea1b56d10765b9d44",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t08",
+          "attempt": 3,
+          "job_id": "c67bc76c32eb4c389687d2666612f709",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t08",
+          "job_id": "c67bc76c32eb4c389687d2666612f709",
+          "provider_errors": 3
+        },
+        {
+          "eval": "suite",
+          "id": "t10",
+          "attempt": 1,
+          "job_id": "ebce8ea9bbba4a5c8657e9dfcc5caf10",
+          "provider_errors": 3,
+          "error": null
+        }
+      ]
+    },
+    "on": {
+      "seed_bank": {
+        "procedures": 10,
+        "failures": 3,
+        "skipped": [],
+        "embedding_dims": 768,
+        "procedure_embeddings": 20,
+        "failure_embeddings": 3
+      },
+      "suite": [
+        {
+          "id": "t01",
+          "pass": false,
+          "valid": false,
+          "invalid_exhausted": true,
+          "invalid_attempts_total": 8,
+          "wall_seconds": 0,
+          "detail": "transport-invalid on 8 attempts; recorded unpaired"
+        },
+        {
+          "id": "t02",
+          "name": "read-value",
+          "level": 1,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "8f8afe64be534525a7c10c7a93626b7e",
+          "job_status": "running",
+          "error": null,
+          "tool_sequence": [
+            "tool_discovery",
+            "list_files",
+            "list_files"
+          ],
+          "tool_calls": 3,
+          "failed_tool_calls": 1,
+          "failed_tools": [
+            "list_files"
+          ],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": "tool_discovery",
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 4,
+          "tokens_in": 8523,
+          "tokens_out": 173,
+          "wall_seconds": 3192.3,
+          "receipts": {
+            "total": 4,
+            "verified": 4,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 21,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "answer.txt='' want '8471'",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 3,
+          "attempts": 1
+        },
+        {
+          "id": "t04",
+          "name": "write-file",
+          "level": 1,
+          "pass": false,
+          "valid": false,
+          "resumed_job": false,
+          "provider_errors": 3,
+          "job_id": "29e7e5bdbd2b4b77ad0c8ccd1c7d4840",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [],
+          "tool_calls": 0,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": null,
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 3,
+          "tokens_in": 156,
+          "tokens_out": 124,
+          "wall_seconds": 141.0,
+          "receipts": {
+            "total": 1,
+            "verified": 1,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 26,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "hello.txt=''",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 3,
+          "attempts": 3
+        }
+      ],
+      "test20": [],
+      "invalid_attempts": [
+        {
+          "eval": "suite",
+          "id": "t01",
+          "attempt": 1,
+          "job_id": "552b33509136438685db144e947f7b03",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "attempt": 1,
+          "job_id": "6d2950799bc4487397861a2fce9c5578",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "attempt": 2,
+          "job_id": "4107aafdf11043b1ba672e17e279ccda",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "attempt": 3,
+          "job_id": "1422c30bcfdd4878a617766b700b8734",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": "1422c30bcfdd4878a617766b700b8734",
+          "provider_errors": 3
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "attempt": 1,
+          "job_id": "6b5d46c14f9a45a69bbad7c776321075",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "attempt": 2,
+          "job_id": "3ba5da7fa4d4412c93021da9d7f32f83",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t02",
+          "attempt": 1,
+          "job_id": "023afccc08234804bb1d3af4f75faf7c",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t02",
+          "attempt": 2,
+          "job_id": "0238ed4fb35440f2a1a67f3c7ff0f471",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t02",
+          "attempt": 3,
+          "job_id": "e28432f6b7f44591b1436f9b6d8fcdec",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "attempt": 1,
+          "job_id": "33be61cbd75a4975b957f4481ba1993e",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "attempt": 2,
+          "job_id": "02989f24985e4393b88f17c3d87fa972",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t02",
+          "job_id": "e28432f6b7f44591b1436f9b6d8fcdec",
+          "provider_errors": 3
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "attempt": 1,
+          "job_id": "86503bf71f8642fb8af919db34a19bda",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "attempt": 2,
+          "job_id": "5c2032bb0b21494b9b304aae66c9d025",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "attempt": 3,
+          "job_id": "29e7e5bdbd2b4b77ad0c8ccd1c7d4840",
+          "provider_errors": 3,
+          "error": null
+        }
+      ],
+      "suite_summary": {
+        "passed": 0,
+        "total": 1,
+        "invalid": 2,
+        "provider_errors": 0,
+        "pass_rate": 0.0,
+        "tool_calls": 3,
+        "failed_call_rate": 0.333,
+        "off_path_rate": 0.0,
+        "malformed_rate": 0.0,
+        "loop_tasks": 0,
+        "first_tool_correct_rate": 0.0,
+        "key_tools_rate": 0.0,
+        "tokens_in": 8523,
+        "tokens_out": 173,
+        "wall_seconds": 3192.3,
+        "gated_out_calls": 0
+      }
+    }
+  },
+  "server": {
+    "binary": "/home/hatch/workspace/bin/llama-safe/llama-server",
+    "model_id": "/home/hatch/workspace/models/gguf/Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf",
+    "probe": {
+      "ok": true,
+      "structured_tool_calls": 0,
+      "content_parsed_calls": 1,
+      "content_parse_failures": 0,
+      "content_sample": "```json\n{\n  \"name\": \"get_weather\",\n  \"arguments\": {\n    \"city\": \"Toronto\"\n  }\n}\n```",
+      "elapsed_seconds": 24.8,
+      "tokens_in": 168,
+      "tokens_out": 29
+    }
+  },
+  "run_root": "/home/hatch/workspace/ceti-node-dev/benchmarks/tool-usage/results/runs/assist-ab-qwen3b-base-1797245782",
+  "resumed_at": [
+    "2026-12-14T11:08:06Z",
+    "2026-12-14T11:18:15Z",
+    "2026-12-14T11:53:37Z",
+    "2026-12-14T12:29:35Z",
+    "2026-12-14T14:15:44Z",
+    "2026-12-14T16:41:59Z",
+    "2026-12-14T21:38:49Z",
+    "2026-12-14T23:37:28Z",
+    "2026-12-15T11:21:16Z",
+    "2026-12-15T13:00:02Z",
+    "2026-12-15T15:57:22Z",
+    "2026-12-15T17:55:34Z",
+    "2026-12-15T20:11:54Z",
+    "2026-12-15T22:08:49Z",
+    "2026-12-15T22:39:05Z",
+    "2026-12-16T00:24:01Z",
+    "2026-12-16T11:20:37Z",
+    "2026-12-16T17:08:19Z",
+    "2026-12-16T19:27:17Z",
+    "2026-12-16T21:18:14Z",
+    "2026-12-16T23:29:48Z",
+    "2026-12-17T01:50:56Z",
+    "2026-12-17T04:05:03Z",
+    "2026-12-17T05:15:10Z",
+    "2026-12-17T08:02:25Z",
+    "2026-12-17T10:17:00Z"
+  ],
+  "server_restarts": 13
+}

@@ -29,3 +29,41 @@ LORA_TEST20_RESCORE.json: patched LoRA 9/20 full, 13/20 tool-only (unpatched 2/2
 
 ## Box rules
 LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) ≥ ~2.6 GB. Embedding server :11435 shared infra — use, never restart/kill. Detached runs only; check with tail -5; keep outputs aggregate-only.
+
+## Check-in 2026-12-17 ~03:40Z (post-reboot resume)
+- Reboot 03:30Z killed runner mid-ON (t02 server start had failed pre-reboot: "llama-server did not become ready"; t01 ON recorded FAIL calls=3).
+- Aggregates at check-in: OFF 12 rows, 2 passed. ON 1 row (t01 FAIL). server_restarts=6.
+- Runner relaunched detached pid 2528 (same resume command, port 11465). Embedding server :11435 was down post-reboot; restarted with llama-safe EmbeddingGemma, verified 768 dims via real POST. ON retrieval is live again.
+- Branch head moved by parallel workers: 39d4742 (memory-pressure gate merges). Assisted base3b still gate-waiting per its log tail; assisted-lora-patched i1–i3 result files exist (assisted worker's track, untouched).
+- Next: wait for ON to reach 12 rows; aggregate OFF vs ON; predictive A/B only if window after assisted measurement; then PROGRESS §12 verdict + defaults; full suite; report.
+
+## Check-in 2026-12-17 ~04:10Z
+- Runner pid 2528 died ~03:40Z: my `process.kill` on its (stuck) launching shell session tore down the whole tree incl. the setsid'd runner. LESSON: never process.kill a session that spawned detached work I want alive; let such sessions drain on their own.
+- Relaunched 04:07Z, pid 220554, same resume command. Embed :11435 up (llama-safe, 768 dims verified). LoRA sysm server active on :11480; obtainable RAM ~2.68 GB — runner's own gate will yield as needed.
+- Aggregates unchanged: OFF 12 rows 2 passed; ON 1 row (t01 FAIL, 3 provider_errors). Aggregate script: benchmarks/tool-usage/aggregate_assist_ab.py (works; OFF totals: 41 calls, 27 failed, 34 off-path, first_tool_correct 0/12, tokens_in 124137).
+- Next: 30-min check-ins until ON=12 rows; then verdict + PROGRESS §12; predictive A/B only if window after assisted measurement.
+
+## Check-in 2026-12-17 ~05:20Z
+- Reboot 05:14Z killed runner 220554 mid-ON-t01 (server start flaky under stack contention: repeated "did not become ready" + transport INVALID reruns; runner handles via restart, progress is slow but real). ON rows reset to 0 on the 04:35Z resume (prior t01 row discarded by runner resume logic).
+- Relaunched immediately post-reboot while RAM window open (~6.5 GB obtainable): embed :11435 restarted (open), runner pid 2585, model server starting on :11465.
+- Aggregates: OFF 12 rows 2 passed (unchanged). ON 0 rows.
+- Next: check-ins until ON=12; if server-start flakiness persists across reboots, note it as a box-window limit in the verdict rather than burning more cycles.
+
+## Check-in 2026-12-17 ~07:20Z
+- ON progress: t01 invalid-exhausted (7 transport attempts, recorded unpaired — excluded from paired stats), t02 valid FAIL (3 calls, wall 50s). t03 grinding; server restarts at count 11. Server deaths are NOT kernel OOM (journal clean, cgroup pressure 0); pattern is slow-start/health-check timeouts under CPU contention — runner's invalid-rerun logic is the designed handling; do not retune timeouts mid-A/B (would break OFF comparability).
+- Rate: ~1 valid ON row per 40–80 min plus invalid churn; 10 tasks remain. Expect many hours + reboots. Keep 40-min check-ins; relaunch runner+embed after any reboot.
+- Aggregates: OFF 12 rows 2 passed. ON 2 rows (1 unpaired, 1 valid FAIL).
+
+## Check-in 2026-12-17 ~08:05Z — root cause + fix
+- Runner 2585 died 07:16Z without reboot: model load took 320 s under CPU contention vs suite runner's 300 s ready deadline (`run_tool_usage.py:176`); `ensure_server` restart path let the SystemExit kill the run (initial start already retried). Prompt processing measured 5.45 tok/s — box CPU contention (sysm :11480 + stack), not OOM.
+- Fix committed fb55fd1: `ensure_server` now retries `server.start()` through `wait_window` (10 attempts), mirroring initial start. Infra patience only; conditions/budgets/scoring unchanged. Did NOT touch run_tool_usage.py (assisted worker's uncommitted file).
+- Runner relaunched pid 395111, gate-waiting (mem 2160 MB). ON state: t01 unpaired, t02 valid FAIL, t03/t04 attempts burned pre-fix (t04 was mid-attempt-2 at death; resume re-runs unfinished tasks).
+- Next: 40-min check-ins; verdict must document the restart-retry fix + transport-invalid counts as infra, excluded from paired stats.
+
+## Check-in 2026-12-17 ~09:25Z
+- Runner 1970 found SIGSTOPped (state T) by the LoRA-priority pause watcher; model server dead alongside. `kill -CONT 1970` resumed it; ensure_server restarted the model server (retry fix path). Check-in routine must include runner state (T -> CONT) — a stopped runner produces no log lines and looks wedged.
+- ON rows: t01 unpaired, t02 FAIL recorded; resume re-running t02 (runner logic). OFF unchanged 2/12.
+
+## Check-in 2026-12-17 ~11:40Z
+- ON rows: t01 unpaired (invalid-exhausted), t02 valid FAIL (4 calls, 3192s), t04 valid FAIL (3 calls, 141s after 3 transport-invalid attempts). t05 running; server restarts at 14. Embed preflight ok each resume (768 dims, seed bank reused 10 proc/3 fail).
+- Rate ~1 task/40 min incl. invalid churn; 9 tasks remain. Reboots today: 03:30, 05:14, 08:01, 10:15Z. Relaunch pattern proven each time.

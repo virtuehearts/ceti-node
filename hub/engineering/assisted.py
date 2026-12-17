@@ -517,6 +517,19 @@ _INTENT_RE = re.compile(
     re.I | re.S)
 
 
+def clean_finish_text(text):
+    """Strip harness markers leaked into a finish summary.
+
+    Observed live: a finish summary reading "The checksum is
+    </tool_call>." Marker leakage is format corruption in prose
+    exactly as in argument strings; stripping is journaled by
+    the caller. Returns (cleaned, stripped).
+    """
+    if not isinstance(text, str):
+        return text, False
+    return _strip_markers_text(text)
+
+
 def is_degenerate_turn(content):
     """True when a turn carries no usable content.
 

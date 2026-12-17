@@ -25,7 +25,7 @@ import uuid
 
 from . import sandbox as _sandbox
 
-EXCLUDE_NAMES = {".git", "data", "models", "__pycache__", ".venv", "venv",
+EXCLUDE_NAMES = {".git", "models", "__pycache__", ".venv", "venv",
                  "node_modules", "identity.dat", ".env", "ssh_keys"}
 EXCLUDE_SUFFIXES = (".pem", ".key", ".gguf", ".pyc")
 ENV_ALLOWLIST = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP",

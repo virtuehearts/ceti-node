@@ -99,6 +99,30 @@ def _is_compile_failure(error_text):
     return any(marker in text for marker in _COMPILE_FAILURE_MARKERS)
 
 
+def _is_transport_error(exc):
+    """True for provider transport failures (server down/slow)."""
+    text = "%s %s" % (type(exc).__name__, exc)
+    return any(token in text for token in (
+        "URLError", "TimeoutError", "timed out", "ConnectionError",
+        "Connection refused", "Connection reset", "RemoteDisconnected",
+        "BrokenPipeError"))
+
+
+def _is_loading_error(exc):
+    """True when the provider is up but still loading its model.
+
+    Local servers answer 503 "Loading model" while weights load
+    (minutes under memory pressure). That is a readiness state,
+    not a failure: waiting it out must not burn the retry
+    budget the way real provider failures do.
+    """
+    if getattr(exc, "status", None) == 503:
+        return True
+    text = str(exc or "").lower()
+    return ("loading model" in text or "model is loading" in text
+            or "unavailable_error" in text)
+
+
 def _is_context_overflow(error_text):
     text = str(error_text or "").lower()
     return "context" in text and any(
@@ -1538,7 +1562,16 @@ class Runtime:
                     "and the key values from the evidence>\"}.",
                     "degenerate_turn")
             elif finish_text is not None:
-                message["content"] = finish_text
+                cleaned, stripped = _assisted.clean_finish_text(
+                    finish_text)
+                if stripped:
+                    self.store.add_event(
+                        job_id, "assisted_repair",
+                        "stripped harness marker from finish "
+                        "summary", task_id=task["id"],
+                        data={"kind": "marker_strip",
+                              "tool": "finish"})
+                message["content"] = cleaned
                 message.pop("tool_calls", None)
                 result["message"] = message
                 return "finish"
@@ -1583,6 +1616,15 @@ class Runtime:
                     "{\"calls\": [{\"tool\": \"<name>\", "
                     "\"arguments\": {...}}]}.",
                     "narrated_intent")
+            cleaned, stripped = _assisted.clean_finish_text(content)
+            if stripped:
+                self.store.add_event(
+                    job_id, "assisted_repair",
+                    "stripped harness marker from finish summary",
+                    task_id=task["id"],
+                    data={"kind": "marker_strip", "tool": "finish"})
+                message["content"] = cleaned
+                result["message"] = message
             return "finish"
         # Repair pass over the calls.
         repaired_calls = []
@@ -2463,7 +2505,12 @@ class Runtime:
                     self.store.get_job(job_id) or {}, task,
                     "verified_complete")
                 continue
-            all_verified = False
+            # Deterministic prerequisite tasks prepare the job;
+            # a reported (unverified) prerequisite is recorded
+            # below but does not by itself block a verified
+            # mission outcome — mission criteria decide.
+            if not task.get("kind"):
+                all_verified = False
             if outcome["status"] in ("failed", "budget_exhausted",
                                      "reported"):
                 job_now = self.store.get_job(job_id) or {}
@@ -2609,6 +2656,7 @@ class Runtime:
                              task_id=task_id)
         detail = ""
         ok = True
+        nonfatal = False
         try:
             if kind == "detect_host":
                 path_dirs, _td = self._job_tool_dirs(job_id)
@@ -2670,10 +2718,20 @@ class Runtime:
                             "messages": messages}
                 ok = result["status"] in ("present", "installed")
                 if not ok:
-                    self.store.update_task(task_id, status="failed",
-                                           result=detail)
-                    self.store.set_status(job_id, "failed", error=detail)
-                    return {"status": "failed", "messages": messages}
+                    # A capability that cannot be provisioned
+                    # (host installs disabled by policy, no
+                    # recipe, download failure) degrades the
+                    # job's toolset; it does not end the
+                    # mission. Prerequisites prepare — mission
+                    # criteria decide. The task reports
+                    # unverified below, tools needing the
+                    # capability fail specifically if used, and
+                    # the outcome stays visible in the record.
+                    nonfatal = True
+                    self.store.add_event(
+                        job_id, "capability_unavailable",
+                        "%s: %s" % (name, detail), task_id=task_id,
+                        data={"capability": name})
             elif kind == "detect_tablet":
                 path_dirs, _td = self._job_tool_dirs(job_id)
                 state = _capabilities.detect("adb", workspace=workspace,
@@ -2779,7 +2837,7 @@ class Runtime:
             ok = False
             detail = "%s: %s" % (type(e).__name__, e)
         self._deterministic_receipt(job_id, task, kind, ok, detail)
-        if not ok:
+        if not ok and not nonfatal:
             self.store.update_task(task_id, status="failed", result=detail)
             self.store.set_status(job_id, "failed", error=detail)
             return {"status": "failed", "messages": messages}
@@ -2813,6 +2871,7 @@ class Runtime:
         max_retries = int(budgets.get("max_retries") or 0)
         failures = 0
         retries = 0
+        loading_waits = 0
         step = 0
         loop_counts = {}
         loop_corrections = 0
@@ -3089,6 +3148,20 @@ class Runtime:
                               % str(e)[:300])
                     self.store.update_task(task_id, status="failed")
                     return {"status": "failed", "messages": messages}
+                if _is_loading_error(e) and loading_waits < 30:
+                    # Provider is loading its model (503): wait
+                    # for readiness instead of burning retries
+                    # against a server that cannot answer yet.
+                    loading_waits += 1
+                    self.store.add_event(
+                        job_id, "assisted_transport_backoff",
+                        "provider loading model; waiting 20s "
+                        "(wait %d)" % loading_waits,
+                        task_id=task_id,
+                        data={"backoff_s": 20,
+                              "kind": "loading_wait"})
+                    time.sleep(20)
+                    continue
                 if _is_context_overflow(str(e)):
                     # The server rejected the prompt as too large.
                     # Retrying the same oversized context only
@@ -3131,6 +3204,20 @@ class Runtime:
                             return finished
                     return self._exhaust_budget(job_id, task_id, step,
                                                 messages, "retries")
+                if assisted and _is_transport_error(e):
+                    # Local-model servers die and restart under
+                    # box pressure; an instant retry burns the
+                    # retry budget against a dead port. Back off
+                    # so the server can return (bounded; the
+                    # retry budget still caps total attempts).
+                    backoff = min(45 * (3 ** retries), 300)
+                    self.store.add_event(
+                        job_id, "assisted_transport_backoff",
+                        "transport error; backing off %ds before "
+                        "retry %d" % (backoff, retries + 1),
+                        task_id=task_id,
+                        data={"backoff_s": backoff})
+                    time.sleep(backoff)
                 retries += 1
                 self.store.record_retry(job_id)
                 if retries > max_retries and \
