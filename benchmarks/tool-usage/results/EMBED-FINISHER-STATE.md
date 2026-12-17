@@ -36,3 +36,9 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 - Runner relaunched detached pid 2528 (same resume command, port 11465). Embedding server :11435 was down post-reboot; restarted with llama-safe EmbeddingGemma, verified 768 dims via real POST. ON retrieval is live again.
 - Branch head moved by parallel workers: 39d4742 (memory-pressure gate merges). Assisted base3b still gate-waiting per its log tail; assisted-lora-patched i1–i3 result files exist (assisted worker's track, untouched).
 - Next: wait for ON to reach 12 rows; aggregate OFF vs ON; predictive A/B only if window after assisted measurement; then PROGRESS §12 verdict + defaults; full suite; report.
+
+## Check-in 2026-12-17 ~04:10Z
+- Runner pid 2528 died ~03:40Z: my `process.kill` on its (stuck) launching shell session tore down the whole tree incl. the setsid'd runner. LESSON: never process.kill a session that spawned detached work I want alive; let such sessions drain on their own.
+- Relaunched 04:07Z, pid 220554, same resume command. Embed :11435 up (llama-safe, 768 dims verified). LoRA sysm server active on :11480; obtainable RAM ~2.68 GB — runner's own gate will yield as needed.
+- Aggregates unchanged: OFF 12 rows 2 passed; ON 1 row (t01 FAIL, 3 provider_errors). Aggregate script: benchmarks/tool-usage/aggregate_assist_ab.py (works; OFF totals: 41 calls, 27 failed, 34 off-path, first_tool_correct 0/12, tokens_in 124137).
+- Next: 30-min check-ins until ON=12 rows; then verdict + PROGRESS §12; predictive A/B only if window after assisted measurement.
