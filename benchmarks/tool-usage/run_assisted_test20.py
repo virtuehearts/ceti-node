@@ -60,10 +60,11 @@ import scorer as test20_scorer  # noqa: E402
 BUDGETS = dict(suite.BUDGETS)
 LORA_PORTS = (11462, 11463, 11464)
 # Quiet-window floor (AGENTS.md): the measurement server needs
-# ~2.5 GB resident; opening at 2.9 GB obtainable let concurrent
-# release work (image renders) OOM-kill the server mid-task
-# (exit -9, 2026-12-17). 3.8 GB leaves coexistence headroom.
-MIN_OBTAINABLE_MB = 3800
+# ~2.5 GB resident and each job's QEMU sandbox guest ~1-2 GB;
+# opening at 2.9-3.8 GB obtainable let concurrent work
+# OOM-kill the server mid-task (exit -9, 2026-12-17). 4.2 GB
+# leaves coexistence headroom for server + guest.
+MIN_OBTAINABLE_MB = 4200
 MECHANISM_KINDS = ("assisted_grammar", "assisted_repair",
                    "assisted_early_exit", "assisted_progress_guard",
                    "assisted_deterministic_step", "assisted_recovery",
@@ -605,13 +606,23 @@ def attribution(off_rows, on_rows):
     return saves
 
 
+_START_LOCK = threading.Lock()
+
+
 def start_server(server, port, window_wait):
     """Start the local server, retrying through box contention.
 
     A server killed by memory pressure during load (exit -9)
     is a transport event, not a measurement result: wait for
-    the window and try again instead of dying.
+    the window and try again instead of dying. Serialized: the
+    watchdog thread and the main loop must never start the
+    server concurrently.
     """
+    with _START_LOCK:
+        return _start_server_locked(server, port, window_wait)
+
+
+def _start_server_locked(server, port, window_wait):
     for attempt in range(1, 7):
         try:
             server.start()
@@ -627,7 +638,7 @@ def start_server(server, port, window_wait):
             print("server warm-up ok (%ss)" % probe.get(
                 "elapsed_seconds"), flush=True)
             return True
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             print("server start attempt %d failed: %s"
                   % (attempt, exc), flush=True)
             try:
@@ -639,6 +650,44 @@ def start_server(server, port, window_wait):
             if not wait_window(window_wait, "server restart"):
                 return False
     return False
+
+
+SERVER_SHOULD_RUN = {"run": False}
+
+
+def server_watchdog(server, port, window_wait):
+    """Restart the model server if it dies mid-task.
+
+    The runtime backs off on transport errors, but only the
+    runner can bring the server back. Without this, a server
+    OOM-killed during a long prompt eval strands the job until
+    its retry budget exhausts. The main loop clears
+    SERVER_SHOULD_RUN while yielding the box, so the watchdog
+    never fights the yield.
+    """
+    fails = 0
+    while True:
+        time.sleep(15)
+        if not SERVER_SHOULD_RUN["run"]:
+            fails = 0
+            continue
+        if server_healthy(port):
+            fails = 0
+            continue
+        fails += 1
+        if fails < 3:
+            continue
+        fails = 0
+        print("watchdog: server unhealthy; restarting",
+              flush=True)
+        try:
+            server.stop()
+        except Exception:
+            pass
+        if not start_server(server, port, window_wait):
+            print("watchdog: server restart failed; main loop "
+                  "will retry at the next task boundary",
+                  flush=True)
 
 
 def main():
@@ -692,6 +741,12 @@ def main():
             raise SystemExit("no box window for server start")
         if not start_server(server, args.port, args.window_wait):
             raise SystemExit("server failed to start after retries")
+        SERVER_SHOULD_RUN["run"] = True
+        watchdog = threading.Thread(
+            target=server_watchdog,
+            args=(server, args.port, args.window_wait),
+            daemon=True)
+        watchdog.start()
         from hub.engineering import router as _router
         profile_kwargs = {}
         if "role" in _router.ProviderProfile.__init__.__code__.co_varnames:
@@ -715,6 +770,7 @@ def main():
                         # Yield the box: stop our server while
                         # the LoRA track (or RAM pressure) owns
                         # the window; restart when it reopens.
+                        SERVER_SHOULD_RUN["run"] = False
                         if server_healthy(args.port):
                             print("window closed (%s); stopping "
                                   "server to yield" % why, flush=True)
@@ -739,6 +795,7 @@ def main():
                             raise SystemExit(
                                 "server failed to restart; "
                                 "results checkpointed")
+                    SERVER_SHOULD_RUN["run"] = True
                     print("== %s %s %s" % (condition, task["id"],
                                            task.get("title")),
                           flush=True)

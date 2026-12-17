@@ -509,7 +509,7 @@ class AssistedRuntimeTests(unittest.TestCase):
         backoffs = [c.args[0] for c in slept.call_args_list
                     if c.args and isinstance(c.args[0], (int, float))
                     and c.args[0] >= 10]
-        self.assertEqual(backoffs, [15, 30])
+        self.assertEqual(backoffs, [45, 135])
         self.assertIn("assisted_transport_backoff",
                       self._event_kinds(job_id))
 
