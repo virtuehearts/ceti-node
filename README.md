@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="CETI: Uncensored Node — pixel banner by darknet.ca labs" width="640">
+  <img src="docs/artwork/beta16_mya_banner.webp" alt="Mya at the JERO-NODE CORE terminal wall, Toronto skyline beyond the window — CETI beta16 banner" width="960">
 </p>
 
 <p align="center">
@@ -15,11 +15,7 @@
 
 # CETI: Uncensored Node
 
-<p align="center">
-  <img src="docs/artwork/ceti-family.webp" alt="Mya before the infinite mirrors at the JERO-NODE CORE — the CETI family" width="720">
-</p>
-
-<p align="center"><em>The CETI family — Mya before the infinite mirrors at the JERO-NODE CORE. Artwork produced with a custom model via MGPU.</em></p>
+<p align="center"><em>Artwork produced with a custom model via MGPU.</em></p>
 
 **Sovereign AI that never leaves your building.**
 
@@ -353,6 +349,12 @@ measures verified task completions through the CETI runtime.
   preserved; nothing writes to the device.
 
 ## The CETI family
+
+<p align="center">
+  <img src="docs/artwork/ceti-family.webp" alt="Mya before the infinite mirrors at the JERO-NODE CORE — the CETI family" width="720">
+</p>
+
+<p align="center"><em>The CETI family — Mya before the infinite mirrors at the JERO-NODE CORE. Artwork produced with a custom model via MGPU.</em></p>
 
 CETI is built by **darknet.ca labs** — the lab behind darknet.ca, running since 2002. The lab's home is **[darknet.ca](https://darknet.ca)** (and **[labs.darknet.ca](https://labs.darknet.ca)**), and CETI lives at **[ceti.darknet.ca](https://ceti.darknet.ca)** — the CETI page, the [donate page](https://ceti.darknet.ca/donate.html), and the [infrastructure page](https://ceti.darknet.ca/infrastructure).
 
