@@ -794,7 +794,8 @@ def md_table(off_rows, on_rows, summary_off, summary_on, title):
 # ----------------------------------------------------------------
 
 
-def ensure_server(server, result, force=False):
+def ensure_server(server, result, force=False,
+                  window_wait_s=43200):
     """Restart the model server if it died (OOM under box
     contention killed it once mid-run; a dead server would
     otherwise record URLError retries as task failures).
@@ -815,7 +816,30 @@ def ensure_server(server, result, force=False):
         server.stop()
     except Exception:
         pass
-    server.start()
+    # A restart can hit the same slow-load failure as the
+    # initial start (measured 2026-12-17: model load 320 s
+    # under CPU contention vs the suite runner's 300 s ready
+    # deadline -> SystemExit killed the whole A/B run
+    # mid-ON). Retry through the window gate like the
+    # initial start instead of dying with the measurement
+    # unrun. Infra patience only: task conditions, budgets,
+    # and scoring are unchanged.
+    start_attempts = 0
+    while True:
+        start_attempts += 1
+        try:
+            server.start()
+            break
+        except SystemExit as exc:
+            print("server restart attempt %d failed: %s"
+                  % (start_attempts, exc), flush=True)
+            if start_attempts >= 10:
+                raise
+            if not wait_window(window_wait_s,
+                               "server restart"):
+                raise SystemExit(
+                    "box window never reopened for server "
+                    "restart")
     result["server_restarts"] = result.get("server_restarts", 0) + 1
     print("model server restarted (count %d)"
           % result["server_restarts"], flush=True)
