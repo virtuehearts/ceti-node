@@ -448,6 +448,71 @@ class AssistedRuntimeTests(unittest.TestCase):
         self.assertNotIn("assisted_claim_check",
                          self._event_kinds(job_id))
 
+    def test_finish_summary_marker_stripped(self):
+        # Live probe: finish summary carried a leaked marker
+        # ("The checksum is </tool_call>."). Format repair strips
+        # it before the claim check, journaled.
+        self._write("data.txt", "the magic word is alpha\n")
+        runtime, provider = self._runtime([
+            {"content": '{"finish": "The magic word is '
+                        'alpha</tool_call>."}'},
+        ])
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        self.assertNotIn("<tool_call>", job["report"] or "")
+        repairs = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_repair"]
+        self.assertTrue(any(
+            e["data"].get("kind") == "marker_strip"
+            and e["data"].get("tool") == "finish" for e in repairs))
+
+    def test_transport_backoff_then_recovery(self):
+        # Local server dies/restarts under box pressure: assisted
+        # jobs back off instead of burning the retry budget
+        # against a dead port.
+        from unittest import mock
+        self._write("data.txt", "the magic word is alpha\n")
+        calls = {"n": 0}
+
+        def flaky(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 1,
+                                  "completion_tokens": 1,
+                                  "total_tokens": 2},
+                        "provider": "mock", "model": "mock-1",
+                        "routing_reason": "test planner"}
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise router_mod.ProviderError(
+                    "provider request failed: URLError")
+            return {"message": {"content":
+                                "The magic word is alpha."},
+                    "usage": {"prompt_tokens": 10,
+                              "completion_tokens": 5,
+                              "total_tokens": 15},
+                    "provider": "mock", "model": "mock-1",
+                    "routing_reason": "test provider"}
+
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=flaky)
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}])
+        with mock.patch("hub.engineering.runtime.time.sleep") \
+                as slept:
+            job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        backoffs = [c.args[0] for c in slept.call_args_list
+                    if c.args and isinstance(c.args[0], (int, float))
+                    and c.args[0] >= 10]
+        self.assertEqual(backoffs, [15, 30])
+        self.assertIn("assisted_transport_backoff",
+                      self._event_kinds(job_id))
+
     def test_empty_finish_summary_reprompts(self):
         self._write("data.txt", "the magic word is alpha\n")
         runtime, provider = self._runtime([
