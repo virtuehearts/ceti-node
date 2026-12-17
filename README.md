@@ -186,16 +186,16 @@ Finding each other is the hard part of a peer network, so CETI runs a **second B
 | Genesis | BLOCK 4 (`8ec446a0…`) |
 | Magic | `0x8EC446A0` |
 | Port | 19846 |
-| Seed | `.onion` address (Tor) |
+| Seed | `seed.darknet.ca` (Cloudflare Tunnel TCP) + `.onion` (Tor, when live) |
 
 And it runs over **Tor onion routing**, so no IP is ever exposed:
 
-- The seed node is addressed by a `.onion` address, and peers connect to it through Tor. (The hosted seed was lost with its host on 2026-12-16; re-hosting is pending — the client and protocol ship in this repo.) The peer list carries `.onion` addresses only — not in the connection, and not in the list.
+- The seed was rebuilt on 2026-12-16 after its Linode host was lost: it runs on the mya-node box behind a Cloudflare Tunnel TCP ingress, `seed.darknet.ca`. Tunnel-TCP is not raw public TCP — a client first runs `cloudflared access tcp --hostname seed.darknet.ca --url localhost:19846`, then connects to `127.0.0.1:19846` (the code's default seed; `CETI_DISCOVERY_SEED=host:port` overrides). The seed is also configured as a Tor `.onion` service (`smsqz6scgty634y5q6aq5ox7yo6myirxyndgjxjpbfs3sbonrqctixid.onion`) with an onion-only listener whose peer list carries `.onion` addresses only — but Tor cannot bootstrap from the sandbox box (its egress proxy intercepts relay connections; bootstrap stuck at 10%, verified 2026-12-16), so the onion service is not reachable yet and the tunnel-TCP path is the working bootstrap. The onion keys persist, so the address goes live unchanged if Tor egress ever opens.
 - Onion routing also fixes NAT: a laptop behind a router cannot accept a direct connection, but it **can** be reached through its `.onion` address, so the network is truly peer to peer, not hub-and-spoke around one box.
 - The discovery client is disabled by default (loads stopped) — it only runs when you turn it on. The seed listener is a separate service.
 - The discovery network carries no money. The economics stay on real Bitcoin, testnet for now.
 
-A node joins, handshakes with the genesis hash, asks for peers, and gets CETI nodes back — anonymously.
+A node joins, handshakes with the genesis hash, asks for peers, and gets CETI nodes back. Over Tor that would be anonymous (once Tor can bootstrap from the seed host); over the tunnel-TCP bootstrap path Cloudflare sees the connection metadata, so Tor remains the private path by design.
 
 ## The Mya node
 
