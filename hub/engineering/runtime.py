@@ -3164,7 +3164,7 @@ class Runtime:
                     # retry budget against a dead port. Back off
                     # so the server can return (bounded; the
                     # retry budget still caps total attempts).
-                    backoff = min(15 * (2 ** retries), 120)
+                    backoff = min(45 * (3 ** retries), 300)
                     self.store.add_event(
                         job_id, "assisted_transport_backoff",
                         "transport error; backing off %ds before "
