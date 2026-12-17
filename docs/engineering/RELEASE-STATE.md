@@ -11,6 +11,7 @@ Finisher resumed after the 12:04Z reboot. Verified: chain masked/inactive, `PATC
 - Push path validated: remote main still `51684ec`; remote branch `4a29e739` tree `34befbf5` == local `e574378` tree (mapping added to `release-tools/sha-map.json`, 11 entries); push range `e574378..HEAD` = 21 commits, all boundary parents mapped. No remote-only content vs merge tree.
 - Finisher watcher (`release-tools/finisher_watch.sh`) running: 5-min cycles, reboot recovery (re-mask chain, reinstall sys-measure unit, relaunch transient units, recreate PATCHED_PAUSE), exits on complete summary (newest label, sys_measure idle ×2), ceiling/verdict file, or 60-min stall. Log: `benchmarks/tool-usage/results/finisher-watch.log`.
 - i5 interim at resumption: ON T01 pass, T02 fail (0 tool calls), T03 pass, T04 budget_exhausted (invalid-capped), T05 invalid attempts accumulating; server restarted clean after a warm-up timeout. Interim only — not a verdict.
+- Guard actions 2026-12-17: embed A/B runner+server SIGSTOP-paused 13:02Z and its server killed 13:19Z to free 1.69 GB resident (MemAvailable 1.73→3.39 GB; sysm warm-up then passed in 33.6s). Embed finisher CONT'd its runner on its check-in (established dance); tracks share via window gates. T05 recorded FAIL (invalid-capped ×3, transport churn). Reboot 13:55Z: chain mask wiped → re-masked, transient units relaunched, sys-measure self-healed, finisher watcher relaunched. ON interim 13:56Z: 2 pass / 5 scored (T01,T03 pass; T02,T04,T05 fail — T04/T05 invalid-capped).
 
 ## Status (2026-12-17)
 
