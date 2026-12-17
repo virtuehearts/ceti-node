@@ -1,5 +1,11 @@
 # CETI code — release notes (DRAFT)
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/virtuehearts/ceti-node/main/docs/artwork/beta16_mya_hero.webp" alt="Mya at her terminal, the CETI face on the phosphor screen — beta16 hero" width="720">
+</p>
+
+<p align="center"><em>Artwork produced with a custom model via MGPU.</em></p>
+
 > Status: draft prepared 2026-12-16. Placeholders marked
 > `[[...]]` fill only when the assisted-mode measurement lands.
 > No number in this draft is claimed until its evidence file exists.
