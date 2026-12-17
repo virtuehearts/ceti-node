@@ -99,6 +99,15 @@ def _is_compile_failure(error_text):
     return any(marker in text for marker in _COMPILE_FAILURE_MARKERS)
 
 
+def _is_transport_error(exc):
+    """True for provider transport failures (server down/slow)."""
+    text = "%s %s" % (type(exc).__name__, exc)
+    return any(token in text for token in (
+        "URLError", "TimeoutError", "timed out", "ConnectionError",
+        "Connection refused", "Connection reset", "RemoteDisconnected",
+        "BrokenPipeError"))
+
+
 def _is_context_overflow(error_text):
     text = str(error_text or "").lower()
     return "context" in text and any(
@@ -1538,7 +1547,16 @@ class Runtime:
                     "and the key values from the evidence>\"}.",
                     "degenerate_turn")
             elif finish_text is not None:
-                message["content"] = finish_text
+                cleaned, stripped = _assisted.clean_finish_text(
+                    finish_text)
+                if stripped:
+                    self.store.add_event(
+                        job_id, "assisted_repair",
+                        "stripped harness marker from finish "
+                        "summary", task_id=task["id"],
+                        data={"kind": "marker_strip",
+                              "tool": "finish"})
+                message["content"] = cleaned
                 message.pop("tool_calls", None)
                 result["message"] = message
                 return "finish"
@@ -1583,6 +1601,15 @@ class Runtime:
                     "{\"calls\": [{\"tool\": \"<name>\", "
                     "\"arguments\": {...}}]}.",
                     "narrated_intent")
+            cleaned, stripped = _assisted.clean_finish_text(content)
+            if stripped:
+                self.store.add_event(
+                    job_id, "assisted_repair",
+                    "stripped harness marker from finish summary",
+                    task_id=task["id"],
+                    data={"kind": "marker_strip", "tool": "finish"})
+                message["content"] = cleaned
+                result["message"] = message
             return "finish"
         # Repair pass over the calls.
         repaired_calls = []
@@ -3131,6 +3158,20 @@ class Runtime:
                             return finished
                     return self._exhaust_budget(job_id, task_id, step,
                                                 messages, "retries")
+                if assisted and _is_transport_error(e):
+                    # Local-model servers die and restart under
+                    # box pressure; an instant retry burns the
+                    # retry budget against a dead port. Back off
+                    # so the server can return (bounded; the
+                    # retry budget still caps total attempts).
+                    backoff = min(15 * (2 ** retries), 120)
+                    self.store.add_event(
+                        job_id, "assisted_transport_backoff",
+                        "transport error; backing off %ds before "
+                        "retry %d" % (backoff, retries + 1),
+                        task_id=task_id,
+                        data={"backoff_s": backoff})
+                    time.sleep(backoff)
                 retries += 1
                 self.store.record_retry(job_id)
                 if retries > max_retries and \

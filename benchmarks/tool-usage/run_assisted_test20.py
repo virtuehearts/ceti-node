@@ -615,6 +615,17 @@ def start_server(server, port, window_wait):
     for attempt in range(1, 7):
         try:
             server.start()
+            # Readiness by /props alone proved insufficient: the
+            # server answered props while still loading, then
+            # died on the first real request. Require one real
+            # completion (warm-up + probe) before tasks run.
+            probe = server.probe_tool_call()
+            if not probe.get("ok"):
+                raise RuntimeError(
+                    "warm-up completion failed: %s"
+                    % probe.get("error"))
+            print("server warm-up ok (%ss)" % probe.get(
+                "elapsed_seconds"), flush=True)
             return True
         except Exception as exc:
             print("server start attempt %d failed: %s"
