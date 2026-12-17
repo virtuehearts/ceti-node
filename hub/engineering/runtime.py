@@ -2872,6 +2872,8 @@ class Runtime:
         failures = 0
         retries = 0
         loading_waits = 0
+        transport_waits = 0
+        transport_wait_total = 0
         step = 0
         loop_counts = {}
         loop_corrections = 0
@@ -3148,6 +3150,29 @@ class Runtime:
                               % str(e)[:300])
                     self.store.update_task(task_id, status="failed")
                     return {"status": "failed", "messages": messages}
+                if assisted and _is_transport_error(e) \
+                        and transport_wait_total < 1200:
+                    # The local server died (memory pressure)
+                    # and is being restarted by its supervisor.
+                    # Waiting for it to return is readiness,
+                    # not a model failure: back off without
+                    # burning the retry budget, bounded by a
+                    # total wait budget so a permanently dead
+                    # provider still fails honestly.
+                    backoff = min(45 * (3 ** transport_waits), 300)
+                    transport_waits += 1
+                    transport_wait_total += backoff
+                    self.store.add_event(
+                        job_id, "assisted_transport_backoff",
+                        "transport error; backing off %ds "
+                        "(wait %d, %ds waited)" % (
+                            backoff, transport_waits,
+                            transport_wait_total),
+                        task_id=task_id,
+                        data={"backoff_s": backoff,
+                              "kind": "transport_wait"})
+                    time.sleep(backoff)
+                    continue
                 if _is_loading_error(e) and loading_waits < 30:
                     # Provider is loading its model (503): wait
                     # for readiness instead of burning retries
@@ -3204,20 +3229,6 @@ class Runtime:
                             return finished
                     return self._exhaust_budget(job_id, task_id, step,
                                                 messages, "retries")
-                if assisted and _is_transport_error(e):
-                    # Local-model servers die and restart under
-                    # box pressure; an instant retry burns the
-                    # retry budget against a dead port. Back off
-                    # so the server can return (bounded; the
-                    # retry budget still caps total attempts).
-                    backoff = min(45 * (3 ** retries), 300)
-                    self.store.add_event(
-                        job_id, "assisted_transport_backoff",
-                        "transport error; backing off %ds before "
-                        "retry %d" % (backoff, retries + 1),
-                        task_id=task_id,
-                        data={"backoff_s": backoff})
-                    time.sleep(backoff)
                 retries += 1
                 self.store.record_retry(job_id)
                 if retries > max_retries and \

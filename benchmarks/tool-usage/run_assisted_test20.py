@@ -867,7 +867,7 @@ def main():
                                  or row.get("job_status")), flush=True)
                         with open(out_path, "w", encoding="utf-8") as fh:
                             json.dump(result, fh, indent=2, default=str)
-                        if count >= 3:
+                        if count >= 5:
                             row["valid"] = True
                             row["invalid_capped"] = True
                             rows.append(row)

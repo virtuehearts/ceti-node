@@ -460,6 +460,47 @@ class AssistedRuntimeTests(unittest.TestCase):
                  and (e.get("data") or {}).get("kind") == "loading_wait"]
         self.assertEqual(len(waits), 2)
 
+    def test_transport_death_waits_without_burning_retries(self):
+        # A local server dying mid-job (URLError) and being
+        # restarted by its supervisor is readiness, not a model
+        # failure: assisted mode waits without burning the
+        # retry budget (live: patched-LoRA T05).
+        self._write("data.txt", "the magic word is alpha\n")
+        attempts = {"n": 0}
+
+        def dying_provider(request):
+            if "tools" not in request:
+                return {"message": {"content": "no plan"},
+                        "usage": {"prompt_tokens": 1,
+                                  "completion_tokens": 1,
+                                  "total_tokens": 2},
+                        "provider": "mock", "model": "mock-1"}
+            attempts["n"] += 1
+            if attempts["n"] <= 3:
+                raise RuntimeError(
+                    "provider request failed: URLError")
+            return {"message": {"content": "The magic word is alpha."},
+                    "usage": {"prompt_tokens": 10,
+                              "completion_tokens": 5,
+                              "total_tokens": 15},
+                    "provider": "mock", "model": "mock-1"}
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=dying_provider)
+        job_id = self._job(
+            runtime, "Read data.txt and report the magic word",
+            [{"type": "text_contains", "text": "alpha"}],
+            assisted_mode=True)
+        import hub.engineering.runtime as runtime_mod
+        with unittest.mock.patch.object(
+                runtime_mod.time, "sleep", lambda s: None):
+            job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        waits = [e for e in self.store.list_events(job_id)
+                 if e["kind"] == "assisted_transport_backoff"
+                 and (e.get("data") or {}).get("kind")
+                 == "transport_wait"]
+        self.assertEqual(len(waits), 3)
+
     def test_unavailable_capability_degrades_not_fails_job(self):
         # A prerequisite capability that cannot be provisioned
         # (host installs disabled by policy) degrades the
