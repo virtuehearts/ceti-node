@@ -670,6 +670,56 @@ def ground_text_criteria(store, job_id, task_id, criteria, evidence):
     return grounded
 
 
+def evidence_line_for(needle, evidence, max_chars=240):
+    """Shortest tool-result line that grounds ``needle``.
+
+    The line comes verbatim from a finished tool result, so a
+    finish composed from it states only what the evidence
+    shows. Returns "" when no evidence line carries the needle.
+    """
+    best = ""
+    for _tool, text, _row in evidence or []:
+        for line in str(text or "").splitlines():
+            line = line.strip()
+            if not line or len(line) > max_chars:
+                continue
+            if needle_in_text(needle, line):
+                if not best or len(line) < len(best):
+                    best = line
+    return best
+
+
+def compose_grounded_finish(criteria, evidence, verifier_results):
+    """Deterministic finish text from verified evidence.
+
+    Used only after the independent verifier has passed every
+    criterion and the model could not state the answer itself
+    (directives exhausted, or the provider died at the finish
+    turn). Each text criterion contributes the evidence line
+    that grounds it; other criteria contribute their verifier
+    detail. Returns "" when any text criterion has no grounding
+    evidence line, so the caller never fabricates a value.
+    """
+    parts = []
+    for criterion in text_criteria(criteria):
+        needle = criterion.get("text") or ""
+        line = evidence_line_for(needle, evidence)
+        if not line:
+            return ""
+        parts.append(line)
+    for result in verifier_results or []:
+        criterion = result.get("criterion") or {}
+        if criterion.get("type") == "text_contains":
+            continue
+        detail = (result.get("detail") or "").strip()
+        if detail:
+            parts.append(detail)
+    if not parts:
+        return ""
+    return ("Verified complete from gathered evidence. "
+            + " ".join(parts))[:1500]
+
+
 def cheap_criteria_state(store, job_id, workspace, criteria, evidence,
                          journal):
     """Criteria satisfaction without executing commands.
