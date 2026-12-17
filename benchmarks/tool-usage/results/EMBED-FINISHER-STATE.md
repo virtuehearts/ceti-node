@@ -48,3 +48,8 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 - Relaunched immediately post-reboot while RAM window open (~6.5 GB obtainable): embed :11435 restarted (open), runner pid 2585, model server starting on :11465.
 - Aggregates: OFF 12 rows 2 passed (unchanged). ON 0 rows.
 - Next: check-ins until ON=12; if server-start flakiness persists across reboots, note it as a box-window limit in the verdict rather than burning more cycles.
+
+## Check-in 2026-12-17 ~07:20Z
+- ON progress: t01 invalid-exhausted (7 transport attempts, recorded unpaired — excluded from paired stats), t02 valid FAIL (3 calls, wall 50s). t03 grinding; server restarts at count 11. Server deaths are NOT kernel OOM (journal clean, cgroup pressure 0); pattern is slow-start/health-check timeouts under CPU contention — runner's invalid-rerun logic is the designed handling; do not retune timeouts mid-A/B (would break OFF comparability).
+- Rate: ~1 valid ON row per 40–80 min plus invalid churn; 10 tasks remain. Expect many hours + reboots. Keep 40-min check-ins; relaunch runner+embed after any reboot.
+- Aggregates: OFF 12 rows 2 passed. ON 2 rows (1 unpaired, 1 valid FAIL).

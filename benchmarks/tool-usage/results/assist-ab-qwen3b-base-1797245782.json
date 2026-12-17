@@ -776,13 +776,22 @@
       "suite": [
         {
           "id": "t01",
-          "name": "list-files",
+          "pass": false,
+          "valid": false,
+          "invalid_exhausted": true,
+          "invalid_attempts_total": 7,
+          "wall_seconds": 0,
+          "detail": "transport-invalid on 7 attempts; recorded unpaired"
+        },
+        {
+          "id": "t02",
+          "name": "read-value",
           "level": 1,
           "pass": false,
           "valid": false,
           "resumed_job": false,
           "provider_errors": 3,
-          "job_id": "1422c30bcfdd4878a617766b700b8734",
+          "job_id": "e28432f6b7f44591b1436f9b6d8fcdec",
           "job_status": "budget_exhausted",
           "error": null,
           "tool_sequence": [],
@@ -795,9 +804,9 @@
           "first_tool_correct": false,
           "key_tools_present": false,
           "inference_calls": 3,
-          "tokens_in": 198,
-          "tokens_out": 148,
-          "wall_seconds": 193.4,
+          "tokens_in": null,
+          "tokens_out": null,
+          "wall_seconds": 49.6,
           "receipts": {
             "total": 1,
             "verified": 1,
@@ -805,13 +814,13 @@
             "failures": [],
             "ledger": {
               "ok": true,
-              "height": 5,
+              "height": 14,
               "error": ""
             }
           },
           "tests_unchanged": true,
           "heldout": null,
-          "verify_detail": "files.txt lines=[] want=['alpha.txt', 'beta.py', 'gamma.md']",
+          "verify_detail": "answer.txt='' want '8471'",
           "gated_out_calls": 0,
           "off_path_calls": 0,
           "guidance_examples": 3,
@@ -851,12 +860,74 @@
           "job_id": "1422c30bcfdd4878a617766b700b8734",
           "provider_errors": 3,
           "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": "1422c30bcfdd4878a617766b700b8734",
+          "provider_errors": 3
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "attempt": 1,
+          "job_id": "6b5d46c14f9a45a69bbad7c776321075",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "attempt": 2,
+          "job_id": "3ba5da7fa4d4412c93021da9d7f32f83",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t02",
+          "attempt": 1,
+          "job_id": "023afccc08234804bb1d3af4f75faf7c",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t02",
+          "attempt": 2,
+          "job_id": "0238ed4fb35440f2a1a67f3c7ff0f471",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t02",
+          "attempt": 3,
+          "job_id": "e28432f6b7f44591b1436f9b6d8fcdec",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "attempt": 1,
+          "job_id": "33be61cbd75a4975b957f4481ba1993e",
+          "provider_errors": 3,
+          "error": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "attempt": 2,
+          "job_id": "02989f24985e4393b88f17c3d87fa972",
+          "provider_errors": 3,
+          "error": null
         }
       ],
       "suite_summary": {
         "passed": 0,
         "total": 0,
-        "invalid": 1,
+        "invalid": 2,
         "provider_errors": 0,
         "pass_rate": null,
         "tool_calls": 0,
@@ -881,10 +952,10 @@
       "structured_tool_calls": 0,
       "content_parsed_calls": 1,
       "content_parse_failures": 0,
-      "content_sample": "```json\n{\n  \"name\": \"get_weather\",\n  \"arguments\": {\n    \"city\": \"Toronto\"\n  }\n}\n```",
-      "elapsed_seconds": 32.6,
+      "content_sample": "```json\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Toronto\"}}\n```",
+      "elapsed_seconds": 32.0,
       "tokens_in": 168,
-      "tokens_out": 29
+      "tokens_out": 21
     }
   },
   "run_root": "/home/hatch/workspace/ceti-node-dev/benchmarks/tool-usage/results/runs/assist-ab-qwen3b-base-1797245782",
@@ -910,7 +981,9 @@
     "2026-12-16T19:27:17Z",
     "2026-12-16T21:18:14Z",
     "2026-12-16T23:29:48Z",
-    "2026-12-17T01:50:56Z"
+    "2026-12-17T01:50:56Z",
+    "2026-12-17T04:05:03Z",
+    "2026-12-17T05:15:10Z"
   ],
-  "server_restarts": 6
+  "server_restarts": 11
 }
