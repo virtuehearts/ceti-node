@@ -65,6 +65,16 @@ SERVER_PORT = 11480
 HUB_PORT = 8891
 RESULTS = os.path.join(REPO, "benchmarks", "tool-usage", "results")
 SYS_JSON = os.path.join(RESULTS, "assisted-lora-patched.json")
+
+
+def latest_sys_json():
+    """Newest assisted iteration results file (i5, i6, ...)."""
+    cands = sorted(
+        glob.glob(os.path.join(RESULTS, "assisted-lora-patched-i*.json")),
+        key=os.path.getmtime)
+    return cands[-1] if cands else SYS_JSON
+
+
 SUITE_GLOB = os.path.join(RESULTS, "lora-patched-assisted-*.json")
 SUITE_LOG = os.path.join(RESULTS, "suite-assisted-lora.log")
 STATE_PATH = "/tmp/release-shots-state.md"
@@ -143,10 +153,10 @@ def sys_measure_done():
     if proc_running("[s]ys_measure.py.*lora-patched"):
         return False, "sys_measure still running"
     try:
-        with open(SYS_JSON, encoding="utf-8") as fh:
+        with open(latest_sys_json(), encoding="utf-8") as fh:
             d = json.load(fh)
     except Exception as e:
-        return False, "assisted-lora-patched.json unreadable: %s" % e
+        return False, "assisted results unreadable: %s" % e
     summ = d.get("summary") or {}
     if "on" in summ and "off" in summ:
         return True, "summary on=%s off=%s" % (
@@ -197,7 +207,7 @@ def wait_for_measurements():
 # ---------------------------------------------------------------- headline
 
 def pick_headline():
-    with open(SYS_JSON, encoding="utf-8") as fh:
+    with open(latest_sys_json(), encoding="utf-8") as fh:
         d = json.load(fh)
     on_rows = (d.get("conditions") or {}).get("on") or []
     saves = d.get("saves") or {}
