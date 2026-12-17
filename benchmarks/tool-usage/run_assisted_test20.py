@@ -204,6 +204,26 @@ def own_server_rss_mb():
     return total
 
 
+def memory_pressure_avg10():
+    """cgroup memory pressure (some, avg10 %); 0 when unreadable.
+
+    Host-obtainable RAM alone proved insufficient: the cell's
+    6 GB cgroup cap OOM-killed the server during load at
+    5 GB host-obtainable (2026-12-17). Pressure measures actual
+    reclaim stalls inside the cap.
+    """
+    try:
+        with open("/sys/fs/cgroup/memory.pressure") as fh:
+            for line in fh:
+                if line.startswith("some"):
+                    for part in line.split():
+                        if part.startswith("avg10="):
+                            return float(part.split("=", 1)[1])
+    except Exception:
+        pass
+    return 0.0
+
+
 def window_open():
     if lora_track_busy():
         return False, "LoRA track active"
@@ -211,7 +231,11 @@ def window_open():
     if obtainable < MIN_OBTAINABLE_MB:
         return False, "obtainable RAM %d MB < %d" % (
             obtainable, MIN_OBTAINABLE_MB)
-    return True, "obtainable %d MB" % obtainable
+    pressure = memory_pressure_avg10()
+    if pressure >= 25.0:
+        return False, "memory pressure avg10 %.1f" % pressure
+    return True, "obtainable %d MB pressure %.1f" % (
+        obtainable, pressure)
 
 
 def wait_window(deadline_s, label):
