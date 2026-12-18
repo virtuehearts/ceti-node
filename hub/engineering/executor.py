@@ -219,12 +219,40 @@ def _ignore(_dir, names):
     return out
 
 
+def _ignore_keep_git(_dir, names):
+    out = []
+    for name in names:
+        if name == ".git":
+            continue
+        if name in EXCLUDE_NAMES or name.endswith(EXCLUDE_SUFFIXES):
+            out.append(name)
+        elif name.startswith("identity") or name.endswith(".dat"):
+            out.append(name)
+    return out
+
+
+def _dir_size_capped(path, cap):
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+            if total > cap:
+                return total
+    return total
+
+
 def prepare_workspace(store, job_id, project_path=None):
     """Create the unique job workspace.
 
-    With a project: a git worktree when the project is a git repo
-    (and git is available), else a copy excluding .git/data/models/
-    secrets/identity. Without: an empty workspace.
+    With a project: a self-contained copy including .git when
+    the project is a git repo with a modest .git (a linked
+    worktree's gitdir points at a host absolute path that
+    sandboxed execution cannot reach), a git worktree for
+    large repositories, else a copy excluding
+    models/secrets/identity. Without: an empty workspace.
     """
     workspace = os.path.join(store.workspaces_dir, job_id, "workspace")
     os.makedirs(workspace, exist_ok=True)
@@ -232,7 +260,12 @@ def prepare_workspace(store, job_id, project_path=None):
     if project_path and os.path.isdir(str(project_path)):
         project = str(project_path)
         git_dir = os.path.join(project, ".git")
-        if os.path.isdir(git_dir) and shutil.which("git"):
+        if os.path.isdir(git_dir) and _dir_size_capped(
+                git_dir, 512 * 1024 * 1024) <= 512 * 1024 * 1024:
+            shutil.copytree(project, workspace, dirs_exist_ok=True,
+                            ignore=_ignore_keep_git)
+            method = "copy_git"
+        elif os.path.isdir(git_dir) and shutil.which("git"):
             target = os.path.join(store.workspaces_dir, job_id, "worktree")
             if os.path.isdir(target) and os.path.exists(
                     os.path.join(target, ".git")):

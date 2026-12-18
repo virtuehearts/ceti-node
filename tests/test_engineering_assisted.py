@@ -688,6 +688,42 @@ class AssistedRuntimeTests(unittest.TestCase):
                    == "isolation_retry"]
         self.assertEqual(len(retries), 1)
 
+    def test_git_project_workspace_is_self_contained_repo(self):
+        # A linked worktree's .git file points at a host
+        # absolute gitdir that sandboxed execution cannot
+        # reach, and the git tools' isdir check rejected it:
+        # git inspection failed with "not a git repository"
+        # (live: patched-LoRA T10). Small repos copy .git in.
+        import subprocess
+        from hub.engineering import executor
+        from hub.engineering.tools import git as git_tools
+        from hub.engineering.tools import ToolContext
+        env = dict(os.environ)
+        subprocess.run(["git", "init", "-q"], cwd=self.project,
+                       check=True, env=env)
+        subprocess.run(["git", "config", "user.email", "t@t"],
+                       cwd=self.project, check=True)
+        subprocess.run(["git", "config", "user.name", "t"],
+                       cwd=self.project, check=True)
+        self._write("app.py", "x = 1\n")
+        subprocess.run(["git", "add", "-A"], cwd=self.project,
+                       check=True)
+        subprocess.run(["git", "commit", "-qm", "initial"],
+                       cwd=self.project, check=True)
+        self._write("app.py", "x = 2\n")
+        job_id = self.store.create_job("git workspace test")
+        workspace, method = executor.prepare_workspace(
+            self.store, job_id, project_path=self.project)
+        self.assertEqual(method, "copy_git")
+        self.assertTrue(os.path.isdir(
+            os.path.join(workspace, ".git")))
+        ctx = ToolContext(workspace, store=self.store,
+                          job_id=job_id, task_id="", step=0,
+                          data_dir=self.data_dir)
+        status = git_tools.git_status(ctx, {})
+        self.assertTrue(status["ok"], status)
+        self.assertIn("app.py", status["stdout"])
+
     def test_degenerate_finish_turn_reprompts_and_recovers(self):
         # Live failure shape (patched-LoRA T01): after the finish
         # directive the grammar turn collapsed to braces +
