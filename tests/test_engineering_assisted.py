@@ -477,6 +477,34 @@ class ProgressGuardHintTests(unittest.TestCase):
         self.assertIn("calc.py", directives[0])
 
 
+class SyntaxFeedbackTests(unittest.TestCase):
+    def test_python_write_reports_syntax_error(self):
+        from hub.engineering.tools import filesystem
+
+        class Ctx:
+            store = None
+            job_id = "j"
+            task_id = "t"
+            step = 1
+
+            def __init__(self, workspace):
+                self.workspace = workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = Ctx(tmp)
+            bad = filesystem.write_file(
+                ctx, {"path": "m.py", "content": "return * (\n"})
+            self.assertFalse(bad["ok"])
+            self.assertIn("syntax error", bad["syntax_error"])
+            good = filesystem.write_file(
+                ctx, {"path": "m.py",
+                      "content": "def f():\n    return 1\n"})
+            self.assertTrue(good["ok"])
+            text = filesystem.write_file(
+                ctx, {"path": "note.txt", "content": "return * (\n"})
+            self.assertTrue(text["ok"])
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
