@@ -85,3 +85,11 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 ## Check-in 2026-12-18 ~04:05Z
 - ON t11 FAIL (2 calls, 8086s) — both OFF-passing tasks (t06, t11) lost under ON. Paired valid: t02/t03/t05/t07/t12 F/F, t06/t11 P->F. t01/t04 unpaired. Remaining: t08, t09, t10.
 - Reboot 03:59Z; runner+embed relaunched (1914). Verdict shaping: ON shows no pass gain and loses both OFF passes on paired rows; check tokens/off-path deltas at aggregation before final default call.
+
+## FINAL 2026-12-18 ~10:55Z — A/B complete, verdict written
+- ON complete: 12 rows, 0 passed (t01/t04 invalid-exhausted unpaired; 10 valid). OFF 2/12. Paired valid: OFF 2/10, ON 0/10; both OFF passes (t06, t11) lost under ON, no gains.
+- Mechanism check (ON store events): presented sets contained key tools (git_status t11; run_python/run_tests t06); gated_out_calls=0; guidance_examples=3/task. Failure mode = inaction (1-call, tools=[] fails), not gating hiding tools.
+- Verdict: benchmarks/tool-usage/results/assist-ab-verdict.md; PROGRESS §12. Defaults: embedding_assist OFF, predictive_routing OFF (flip only on re-measure/A-B evidence).
+- Predictive A/B: NOT run — no window opened (sys_measure lora-patched-i5 still running, on=3/10). Fixture staged above; report as pending.
+- Suite: 859 ran, FAILED (errors=1, skipped=1). The error is QemuGuestIntegrationTests setUpClass: guest not ready in 420s — the suite process itself was SIGSTOPped mid-run by the finisher watcher under sys_measure contention, freezing the guest boot window; environmental, unrelated to this finisher's changes (benchmark runner retry + docs). Embedding/predictive tests green (34 OK).
+- Screenshots already present: 22-assist-telemetry.png, 23-backup-proposal.png.

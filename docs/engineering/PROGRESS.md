@@ -1777,6 +1777,49 @@ per-task outcomes, per-mechanism saves against the classes
 above, tokens/time, and the honest list of remaining
 failures (choice vs judgment errors)._
 
+### 12. Embedding-assist measurement + predictive calibration (2026-12-16/18)
+
+The §6/§7 flags got their measurement. **Predictive calibration**
+(`benchmarks/tool-usage/results/predictive-calibration.md`): 61 terminal
+outcomes (47 base-3B, 12 unknown-model, 2 Gemma; 12 task groups),
+leave-one-out and leave-one-task-out against the shipped estimator
+(K=12, MIN_SIM 0.20, MIN_NEIGHBORS 6, MIN_MODEL_EVIDENCE 3).
+Leave-one-task-out: coverage 51/61, hit rate 0.843, Brier 0.089;
+confident route-away (p<0.4) was 10/10 actual failures; the top bucket
+[0.75–1] succeeded 0.909 (n=33) while mid buckets were small-n and
+miscalibrated downward. Strong route-away signal, weak precise
+probability; meaningful calibration needs ≥30 outcomes/model across
+≥15 task shapes.
+
+**Assist A/B** (base Qwen2.5-Coder-3B, 12-task suite, seed-bank
+Jaccard 0.167; full table in
+`benchmarks/tool-usage/results/assist-ab-verdict.md`): OFF **2/12**,
+ON **0/10 valid** (t01/t04 transport-invalid-exhausted, recorded
+unpaired). On paired valid rows ON lost both OFF passes (t06, t11)
+and gained none. Assist was verifiably active (3 examples/task,
+10–12 of 31 tools presented, key tools present in the presented sets,
+zero gated-out attempts); the failure mode was inaction — the base 3B
+mostly stopped after one call with no tool use. ON's lower
+failed-call rate (0.20 vs 0.466), zero off-path rate, and −89%
+tokens-in are denominator artifacts of doing less, not evidence of
+better tool use. Wall times include gate waits/restarts across 11
+reboots and are not latency-comparable.
+
+**Defaults: both flags stay OFF.** `embedding_assist` flips only after
+a re-measure with a stronger WORKER or a presentation retune shows a
+completion gain. `predictive_routing` flips only after the
+predictive-vs-reactive A/B (fixture staged; no box window opened
+after the assisted-mode measurement — sys_measure held priority
+throughout) shows saved budget without lost completions. Screenshots:
+`22-assist-telemetry.png` (assist surfacing: 12/31 tools presented,
+examples/code chunks retrieved, calibration line) and
+`23-backup-proposal.png` (backup-pick proposal card). (Two files
+numbered 22 exist — a parallel-worker collision, left as is.)
+Measurement-infra fix along the way: server restarts now retry
+through the window gate (fb55fd1) after a 320 s model load beat the
+suite runner's 300 s ready deadline and killed a run mid-ON;
+conditions, budgets, and scoring unchanged.
+
 ## Standing rules
 
 - No commit, push, merge, or deploy from a work package without the

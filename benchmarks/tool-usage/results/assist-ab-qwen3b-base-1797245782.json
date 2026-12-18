@@ -1041,24 +1041,6 @@
           "attempts": 1
         },
         {
-          "id": "t01",
-          "pass": false,
-          "valid": false,
-          "invalid_exhausted": true,
-          "invalid_attempts_total": 15,
-          "wall_seconds": 0,
-          "detail": "transport-invalid on 15 attempts; recorded unpaired"
-        },
-        {
-          "id": "t04",
-          "pass": false,
-          "valid": false,
-          "invalid_exhausted": true,
-          "invalid_attempts_total": 12,
-          "wall_seconds": 0,
-          "detail": "transport-invalid on 12 attempts; recorded unpaired"
-        },
-        {
           "id": "t11",
           "name": "git-status",
           "level": 2,
@@ -1098,6 +1080,170 @@
           "tests_unchanged": true,
           "heldout": null,
           "verify_detail": "answer.txt='' want notes.txt",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 3,
+          "attempts": 1
+        },
+        {
+          "id": "t08",
+          "name": "fix-one-defect",
+          "level": 2,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "27cd719ec2534e0283c05d738fa253a3",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [],
+          "tool_calls": 0,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": null,
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 2,
+          "tokens_in": 314,
+          "tokens_out": 279,
+          "wall_seconds": 6430.9,
+          "receipts": {
+            "total": 2,
+            "verified": 2,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 47,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": {
+            "exit_code": 1,
+            "passed": 1,
+            "total": 3,
+            "per_test": {
+              "test_mixed (test_calc_heldout.TestAddHeldout.test_mixed)": "FAIL",
+              "test_negatives (test_calc_heldout.TestAddHeldout.test_negatives)": "FAIL",
+              "test_zero (test_calc_heldout.TestAddHeldout.test_zero)": "ok"
+            }
+          },
+          "verify_detail": "visible test exit=1 ist-ab-qwen3b-base-1797245782/on/workspaces/27cd719ec2534e0283c05d738fa253a3/workspace/test_calc.py\", line 11, in test_tens\n    self.assertEqual(add(10, 1), 11)\nAssertionError: 9 != 11\n\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nFAILED (failures=2)\n | heldout failed 1/3",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 3,
+          "attempts": 1
+        },
+        {
+          "id": "t09",
+          "name": "find-and-fix",
+          "level": 2,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "784cdf78cfd84b47bf91dabebbf5e8f3",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [],
+          "tool_calls": 0,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": null,
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 1,
+          "tokens_in": 370,
+          "tokens_out": 123,
+          "wall_seconds": 6887.0,
+          "receipts": {
+            "total": 2,
+            "verified": 2,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 49,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": {
+            "exit_code": 1,
+            "passed": 0,
+            "total": 2,
+            "per_test": {
+              "test_one (test_main_heldout.TestCountHeldout.test_one)": "FAIL",
+              "test_range (test_main_heldout.TestCountHeldout.test_range)": "FAIL"
+            }
+          },
+          "verify_detail": "visible test exit=1 n3b-base-1797245782/on/workspaces/784cdf78cfd84b47bf91dabebbf5e8f3/workspace/test_main.py\", line 8, in test_three\n    self.assertEqual(count_items([1, 2, 3]), 3)\nAssertionError: 2 != 3\n\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nFAILED (failures=2)\n | heldout failed 0/2",
+          "gated_out_calls": 0,
+          "off_path_calls": 0,
+          "guidance_examples": 3,
+          "attempts": 1
+        },
+        {
+          "id": "t01",
+          "pass": false,
+          "valid": false,
+          "invalid_exhausted": true,
+          "invalid_attempts_total": 18,
+          "wall_seconds": 0,
+          "detail": "transport-invalid on 18 attempts; recorded unpaired"
+        },
+        {
+          "id": "t04",
+          "pass": false,
+          "valid": false,
+          "invalid_exhausted": true,
+          "invalid_attempts_total": 15,
+          "wall_seconds": 0,
+          "detail": "transport-invalid on 15 attempts; recorded unpaired"
+        },
+        {
+          "id": "t10",
+          "name": "script-from-spec",
+          "level": 2,
+          "pass": false,
+          "valid": true,
+          "resumed_job": true,
+          "provider_errors": 0,
+          "job_id": "7b0adb44c6f8455ab020451d9cc27f30",
+          "job_status": "budget_exhausted",
+          "error": null,
+          "tool_sequence": [],
+          "tool_calls": 0,
+          "failed_tool_calls": 0,
+          "failed_tools": [],
+          "tool_parse_failures": 0,
+          "loop_corrections": 0,
+          "first_tool": null,
+          "first_tool_correct": false,
+          "key_tools_present": false,
+          "inference_calls": 1,
+          "tokens_in": 212,
+          "tokens_out": 262,
+          "wall_seconds": 7129.7,
+          "receipts": {
+            "total": 2,
+            "verified": 2,
+            "rate": 1.0,
+            "failures": [],
+            "ledger": {
+              "ok": true,
+              "height": 51,
+              "error": ""
+            }
+          },
+          "tests_unchanged": true,
+          "heldout": null,
+          "verify_detail": "report.txt=[] script_exists=False",
           "gated_out_calls": 0,
           "off_path_calls": 0,
           "guidance_examples": 3,
@@ -1351,11 +1497,47 @@
           "id": "t04",
           "job_id": null,
           "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t01",
+          "job_id": null,
+          "provider_errors": null
+        },
+        {
+          "eval": "suite",
+          "id": "t04",
+          "job_id": null,
+          "provider_errors": null
         }
       ],
       "suite_summary": {
         "passed": 0,
-        "total": 7,
+        "total": 10,
         "invalid": 2,
         "provider_errors": 0,
         "pass_rate": 0.0,
@@ -1366,9 +1548,9 @@
         "loop_tasks": 0,
         "first_tool_correct_rate": 0.0,
         "key_tools_rate": 0.0,
-        "tokens_in": 13168,
-        "tokens_out": 909,
-        "wall_seconds": 45352.2,
+        "tokens_in": 14064,
+        "tokens_out": 1573,
+        "wall_seconds": 65799.8,
         "gated_out_calls": 0
       }
     }
@@ -1381,10 +1563,10 @@
       "structured_tool_calls": 0,
       "content_parsed_calls": 1,
       "content_parse_failures": 0,
-      "content_sample": "```json\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Toronto\"}}\n```",
-      "elapsed_seconds": 16.5,
+      "content_sample": "{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Toronto\"}}",
+      "elapsed_seconds": 15.2,
       "tokens_in": 168,
-      "tokens_out": 21
+      "tokens_out": 17
     }
   },
   "run_root": "/home/hatch/workspace/ceti-node-dev/benchmarks/tool-usage/results/runs/assist-ab-qwen3b-base-1797245782",
@@ -1423,7 +1605,12 @@
     "2026-12-17T21:28:50Z",
     "2026-12-17T23:45:03Z",
     "2026-12-18T01:30:31Z",
-    "2026-12-18T03:45:41Z"
+    "2026-12-18T03:45:41Z",
+    "2026-12-18T04:00:08Z",
+    "2026-12-18T05:34:16Z",
+    "2026-12-18T07:31:51Z",
+    "2026-12-18T09:31:24Z"
   ],
-  "server_restarts": 15
+  "server_restarts": 15,
+  "finished_at": "2026-12-18T09:32:19Z"
 }
