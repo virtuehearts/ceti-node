@@ -126,6 +126,43 @@ def build_finish_response_format():
                     "additionalProperties": False}}}
 
 
+def build_calls_response_format(schemas):
+    """Calls-only response format for directed tool turns.
+
+    When finish attempts keep failing because evidence or
+    work is missing, the only correct turn is tool calls.
+    Constraining to ``{"calls": [...]}`` removes the finish
+    branch so the model must act instead of re-stating prose.
+    """
+    variants = [_tool_call_schema(s) for s in (schemas or [])]
+    return {"type": "json_schema",
+            "json_schema": {
+                "name": "assisted_calls",
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "calls": {"type": "array", "minItems": 1,
+                                  "maxItems": MAX_CALLS_PER_TURN,
+                                  "items": {"anyOf": variants}}},
+                    "required": ["calls"],
+                    "additionalProperties": False}}}
+
+
+def calls_contract_text(schemas):
+    """System-prompt block for a directed tool turn."""
+    names = []
+    for schema in schemas or []:
+        fn = (schema or {}).get("function") or {}
+        if fn.get("name"):
+            names.append(fn["name"])
+    return ("[assisted mode] The task cannot finish yet: "
+            "evidence or work is missing. Reply with exactly "
+            "one JSON object: {\"calls\": [{\"tool\": \"<name>\", "
+            "\"arguments\": {...}}]} using one or more of the "
+            "offered tools (%s). Do not finish yet."
+            % (", ".join(names) or "none"))
+
+
 def finish_contract_text():
     """System-prompt block for a directed-finish turn."""
     return ("[assisted mode] The acceptance criteria are already "

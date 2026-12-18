@@ -1176,6 +1176,8 @@ class Runtime:
             "finish_only_pending": False,
             "degenerate_streak": 0,
             "grammar_relaxed": False,
+            "tool_only_pending": False,
+            "verify_fail_streak": 0,
             "stagnation": 0,
             "seen_hashes": set(),
             "prev_signature": None,
@@ -1733,6 +1735,8 @@ class Runtime:
         # two degenerate generations. Directed finish turns
         # still use the finish grammar.
         a_state["degenerate_streak"] = 0
+        a_state["tool_only_pending"] = False
+        a_state["verify_fail_streak"] = 0
         result["message"] = message
         return "calls"
 
@@ -3160,6 +3164,15 @@ class Runtime:
                     request["response_format"] = \
                         _assisted.build_finish_response_format()
                     request["max_tokens"] = _assisted.FINISH_MAX_TOKENS
+                elif a_state.get("tool_only_pending"):
+                    # Directed tool turn: finish attempts keep
+                    # failing for missing evidence/work, so
+                    # constrain the turn to tool calls only.
+                    request["assisted_calls_only"] = True
+                    request["response_format"] = \
+                        _assisted.build_calls_response_format(
+                            tool_schemas)
+                    request["max_tokens"] = 768
                 elif a_state.get("grammar_relaxed"):
                     # Degenerate-turn escalation: grammar turns
                     # collapsed to empty output repeatedly, so
@@ -3462,14 +3475,30 @@ class Runtime:
                                     "no evidence yet for %r; gather "
                                     "it with a tool, then state it"
                                     % problem["needle"])
-                        a_state["finish_only_pending"] = True
+                        if all(p["in_evidence"] for p in problems):
+                            # Prose-only fix: evidence exists,
+                            # restate the summary (directed
+                            # finish turn).
+                            a_state["finish_only_pending"] = True
+                            reply_hint = (
+                                "Reply with exactly one JSON "
+                                "object: {\"finish\": "
+                                "\"<summary>\"}.")
+                        else:
+                            # Evidence is missing: finishing
+                            # again cannot help. Direct the
+                            # next turn to tool calls only.
+                            a_state["tool_only_pending"] = True
+                            reply_hint = (
+                                "Use tools to gather the "
+                                "missing evidence first; do "
+                                "not finish yet.")
                         messages.append({"role": "user", "content":
                                          "[claim check] The task "
                                          "cannot finish yet: %s. "
-                                         "Reply with exactly one "
-                                         "JSON object: {\"finish\": "
-                                         "\"<summary>\"}."
-                                         % "; ".join(lines)})
+                                         "%s"
+                                         % ("; ".join(lines),
+                                            reply_hint)})
                         self.store.add_event(
                             job_id, "assisted_claim_check",
                             "; ".join(lines)[:300], task_id=task_id,
@@ -3521,6 +3550,13 @@ class Runtime:
                 # report at the wrong path) ends unverified
                 # while the model never learns what failed.
                 verify_attempts += 1
+                if assisted:
+                    a_state["verify_fail_streak"] += 1
+                    if a_state["verify_fail_streak"] >= 2:
+                        # Repeated finishes against unmet
+                        # criteria: direct the next turn to
+                        # tool calls only.
+                        a_state["tool_only_pending"] = True
                 if verify_attempts <= 3 and outcome.get("results"):
                     failing = [
                         "%s: %s" % (
