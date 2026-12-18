@@ -851,6 +851,41 @@ def _command_evidence_ok(journal):
     return last_test_ok
 
 
+def unmet_criteria_hints(store, job_id, workspace, criteria,
+                         evidence, journal):
+    """Concrete next-action hints for unmet criteria.
+
+    Used by the progress guard: a generic "take a different
+    action" directive does not break a read/list loop; naming
+    the missing file or evidence does.
+    """
+    _maybe, pending = cheap_criteria_state(
+        store, job_id, workspace, criteria, evidence, journal)
+    hints = []
+    for criterion in pending:
+        ctype = criterion.get("type") or ""
+        path = criterion.get("path") or ""
+        text = criterion.get("text") or ""
+        if ctype in ("file_exists", "artifact_exists"):
+            hints.append("file %r does not exist yet; create "
+                         "it (write_file)" % path)
+        elif ctype == "file_contains":
+            hints.append("file %r must contain %r; write or "
+                         "edit it" % (path, text))
+        elif ctype == "file_not_contains":
+            hints.append("file %r must not contain %r; edit it"
+                         % (path, text))
+        elif ctype == "text_contains":
+            hints.append("no evidence yet for %r; gather it "
+                         "with a tool" % text)
+        elif ctype == "command_exit_zero":
+            hints.append("run the tests/command so it exits "
+                         "zero")
+        else:
+            hints.append("criterion %s is unmet" % ctype)
+    return hints
+
+
 def workspace_signature(workspace, max_files=200):
     """Content signature of the workspace (progress detection)."""
     digest = hashlib.sha256()
