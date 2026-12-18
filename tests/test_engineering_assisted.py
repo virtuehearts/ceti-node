@@ -401,6 +401,45 @@ class RouterGrammarTests(unittest.TestCase):
         self.assertFalse(result["grammar_applied"])
 
 
+class DirectedToolTurnTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_missing_evidence_directs_tool_turn(self):
+        # Model finishes with an ungrounded claim first; the
+        # claim check must direct a tool-only turn (finish
+        # branch removed), then the model gathers evidence
+        # and finishes grounded.
+        with open(os.path.join(self.project, "note.txt"), "w") as fh:
+            fh.write("code QK7-2094\n")
+        provider = scripted_provider([
+            {"content": "The code is QK7-2094."},
+            tool_call("read_file", {"path": "note.txt"}, cid="c2"),
+            {"content": "The code is QK7-2094."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Report the code from the notes",
+            project_path=self.project,
+            criteria=[{"type": "text_contains", "text": "QK7-2094"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        directed = [r for r in task_requests(provider)
+                    if r.get("assisted_calls_only")]
+        self.assertTrue(directed)
+        schema = directed[0]["response_format"]["json_schema"]["schema"]
+        self.assertEqual(schema.get("required"), ["calls"])
+        self.assertNotIn("finish", schema.get("properties") or {})
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
