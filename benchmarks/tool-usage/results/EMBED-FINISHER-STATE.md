@@ -81,3 +81,7 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 ## Check-in 2026-12-17 ~21:30Z
 - ON t06 FAIL recorded (1 call, 11621s) — t06 was an OFF PASS. Paired valid rows so far: t02 F/F, t03 F/F, t05 F/F, t06 P->F. t01/t04 unpaired. Remaining: t07, t12, t11 (OFF pass), t08, t09, t10.
 - Reboot 21:27Z; runner+embed relaunched (runner 1926). sys_measure i5 still on=3/8.
+
+## Check-in 2026-12-18 ~04:05Z
+- ON t11 FAIL (2 calls, 8086s) — both OFF-passing tasks (t06, t11) lost under ON. Paired valid: t02/t03/t05/t07/t12 F/F, t06/t11 P->F. t01/t04 unpaired. Remaining: t08, t09, t10.
+- Reboot 03:59Z; runner+embed relaunched (1914). Verdict shaping: ON shows no pass gain and loses both OFF passes on paired rows; check tokens/off-path deltas at aggregation before final default call.
