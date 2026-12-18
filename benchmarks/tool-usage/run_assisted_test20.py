@@ -557,8 +557,13 @@ def run_task(task, profiles, run_root, condition):
         # diagnostic; without the flag the diagnose tool is
         # policy-denied and the task measures harness config,
         # not the system). Disclosed in the result budgets.
+        # Network fetch is likewise operator-authorized: one
+        # task class fetches a status page from the local
+        # fixture server; without the flag fetch_url parks in
+        # waiting_approval and measures harness config.
         cap_profile = _policy.CapabilityProfile(
-            allow_escalation=False, allow_host_diagnostics=True)
+            allow_escalation=False, allow_host_diagnostics=True,
+            allow_network=True)
         rt = _runtime.Runtime(
             store, data_dir=os.path.join(task_root, "regula"),
             provider=router, profile=cap_profile)
