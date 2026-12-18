@@ -143,6 +143,26 @@ def _snapshot(ctx, paths):
                                  paths, step=ctx.step, task_id=ctx.task_id)
 
 
+def _syntax_check(path, content):
+    """Deterministic syntax validation for Python writes.
+
+    Returns an error string when the written content is not
+    valid Python, else None. The file stays written (the
+    snapshot supports rollback); the caller reports the
+    error so the model fixes syntax immediately instead of
+    discovering it through a failing test run.
+    """
+    if not path.endswith(".py"):
+        return None
+    try:
+        compile(content, path, "exec")
+    except SyntaxError as exc:
+        return ("syntax error in %s at line %s: %s — the file "
+                "was written; fix the syntax"
+                % (path, exc.lineno, exc.msg))
+    return None
+
+
 def write_file(ctx, args):
     path = args.get("path") or ""
     content = args.get("content")
@@ -167,6 +187,10 @@ def write_file(ctx, args):
     diff = _emit_diff(ctx, "write_file", path, before, content)
     if diff:
         out["diff"] = diff
+    syntax_error = _syntax_check(path, content)
+    if syntax_error:
+        out["ok"] = False
+        out["syntax_error"] = syntax_error
     return out
 
 
@@ -195,6 +219,10 @@ def edit_file(ctx, args):
     diff = _emit_diff(ctx, "edit_file", path, text, updated)
     if diff:
         out["diff"] = diff
+    syntax_error = _syntax_check(path, updated)
+    if syntax_error:
+        out["ok"] = False
+        out["syntax_error"] = syntax_error
     return out
 
 
@@ -259,6 +287,10 @@ def patch_file(ctx, args):
     diff = _emit_diff(ctx, "patch_file", path, raw_before, updated)
     if diff:
         out["diff"] = diff
+    syntax_error = _syntax_check(path, updated)
+    if syntax_error:
+        out["ok"] = False
+        out["syntax_error"] = syntax_error
     return out
 
 
