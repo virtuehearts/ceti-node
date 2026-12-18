@@ -440,6 +440,43 @@ class DirectedToolTurnTests(unittest.TestCase):
         self.assertNotIn("finish", schema.get("properties") or {})
 
 
+class ProgressGuardHintTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_stagnation_directive_names_missing_file(self):
+        provider = scripted_provider([
+            tool_call("list_files", {"path": "."}),
+            tool_call("list_files", {"path": "."}, cid="c2"),
+            tool_call("list_files", {"path": "."}, cid="c3"),
+            tool_call("write_file",
+                      {"path": "calc.py",
+                       "content": "print(1275)\n"}, cid="c4"),
+            {"content": "calc.py created; it prints 1275."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Create calc.py that prints 1275",
+            project_path=self.project,
+            criteria=[{"type": "file_contains", "path": "calc.py",
+                       "text": "1275"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        messages = self.store.get_job(job_id)["messages"]
+        directives = [m["content"] for m in messages
+                      if "[no progress]" in (m.get("content") or "")]
+        self.assertTrue(directives)
+        self.assertIn("calc.py", directives[0])
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

@@ -1488,19 +1488,31 @@ class Runtime:
             a_state["stagnation"] = 0
             return None
         a_state["stagnation"] += 1
-        if a_state["stagnation"] == _assisted.STAGNATION_DIRECTIVE_AT:
+        if a_state["stagnation"] in (
+                _assisted.STAGNATION_DIRECTIVE_AT,
+                _assisted.STAGNATION_PAUSE_AT - 1):
+            evidence = _assisted.evidence_entries(
+                self.store, job_id, task["id"])
+            hints = _assisted.unmet_criteria_hints(
+                self.store, job_id, job.get("workspace") or "",
+                task["criteria"], evidence,
+                self.store.journal_list(job_id))
+            hint_text = (" Unmet criteria: %s." % "; ".join(hints)
+                         if hints else "")
             messages.append({"role": "user", "content":
                              "[no progress] The last steps changed "
                              "nothing in the workspace and added no "
-                             "new evidence. Take a different action "
-                             "that changes state or gathers the "
-                             "missing evidence for the unmet "
-                             "criteria, or finish if they are met."})
+                             "new evidence.%s Take a state-changing "
+                             "action toward an unmet criterion "
+                             "(write, edit, or run something), not "
+                             "another read or list; or finish if "
+                             "the criteria are met." % hint_text})
             self.store.add_event(
                 job_id, "assisted_progress_guard",
                 "stagnation directive at step %d" % step,
                 task_id=task["id"],
-                data={"stagnation": a_state["stagnation"]})
+                data={"stagnation": a_state["stagnation"],
+                      "hints": hints})
             self.store.update_job(job_id, messages=messages)
             a_state["stagnation_escalated"] = True
             return None
