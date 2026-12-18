@@ -733,6 +733,38 @@ class AssistedRuntimeTests(unittest.TestCase):
         self.assertTrue(status["ok"], status)
         self.assertIn("app.py", status["stdout"])
 
+    def test_budget_exhaustion_finishes_from_evidence(self):
+        # When the budget runs out after the work is done but
+        # before the finish prose lands, assisted mode finishes
+        # from verified evidence instead of discarding the
+        # completion (live: patched-LoRA T11).
+        self._write("data.txt", "the magic word is alpha\n")
+        runtime, provider = self._runtime([
+            tool_call("write_file",
+                      {"path": "result.txt", "content": "done\n"}),
+            {"content": "The magic word is alpha."},
+        ])
+        job_id = runtime.create_job(
+            "Read data.txt, write result.txt containing done, "
+            "and report the magic word",
+            project_path=self.project,
+            criteria=[{"type": "file_contains",
+                       "path": "result.txt", "text": "done"},
+                      {"type": "text_contains", "text": "alpha"}],
+            budgets={"max_calls": 1, "max_input_tokens": 100000,
+                     "max_output_tokens": 10000,
+                     "max_seconds": 3600,
+                     "max_tool_executions": 40, "max_retries": 2,
+                     "max_concurrent_workers": 1},
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        finishes = [e for e in self.store.list_events(job_id)
+                    if e["kind"] == "assisted_early_exit"
+                    and (e.get("data") or {}).get("mode")
+                    == "evidence_finish"]
+        self.assertTrue(finishes)
+
     def test_degenerate_finish_turn_reprompts_and_recovers(self):
         # Live failure shape (patched-LoRA T01): after the finish
         # directive the grammar turn collapsed to braces +
