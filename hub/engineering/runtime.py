@@ -2391,6 +2391,18 @@ class Runtime:
         """Checkpoint, then pause as budget_exhausted with the
         dimension recorded. Counters persist; authorize_more +
         resume continues from exactly here."""
+        if task_id and _assisted.enabled_for(
+                self.store.get_job(job_id)):
+            # The work may already be done: a verified
+            # completion must not be discarded because the
+            # budget ran out before the finish prose landed.
+            task = self.store.get_task(task_id)
+            if task is not None:
+                finished = self._assisted_evidence_finish(
+                    job_id, task, messages, step,
+                    reason="%s budget exhausted" % dimension)
+                if finished is not None:
+                    return finished
         self._checkpoint(job_id, task_id, step, messages)
         message = _BUDGET_MESSAGES.get(
             dimension, "%s budget exhausted" % dimension)
