@@ -552,7 +552,13 @@ def run_task(task, profiles, run_root, condition):
     store = _store.Store(task_root)
     try:
         router = _router.Router(profiles=profiles, store=store)
-        cap_profile = _policy.CapabilityProfile(allow_escalation=False)
+        # The measurement operator authorizes read-only host
+        # diagnostics (one held-out task class asks for a host
+        # diagnostic; without the flag the diagnose tool is
+        # policy-denied and the task measures harness config,
+        # not the system). Disclosed in the result budgets.
+        cap_profile = _policy.CapabilityProfile(
+            allow_escalation=False, allow_host_diagnostics=True)
         rt = _runtime.Runtime(
             store, data_dir=os.path.join(task_root, "regula"),
             provider=router, profile=cap_profile)
