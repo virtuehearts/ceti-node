@@ -1576,7 +1576,6 @@ class Runtime:
                 message["content"] = cleaned
                 message.pop("tool_calls", None)
                 a_state["degenerate_streak"] = 0
-                a_state["grammar_relaxed"] = False
                 result["message"] = message
                 return "finish"
             else:
@@ -1727,10 +1726,13 @@ class Runtime:
             # The calls were recovered from content; the raw
             # envelope/narration would only pollute history.
             message["content"] = None
-        # A productive turn ends any degenerate streak and
-        # re-arms the grammar for subsequent turns.
+        # A productive turn ends the degenerate streak. The
+        # grammar relaxation latches for the rest of the task:
+        # a model that collapsed under grammar on this task
+        # shape will collapse again, and each collapse costs
+        # two degenerate generations. Directed finish turns
+        # still use the finish grammar.
         a_state["degenerate_streak"] = 0
-        a_state["grammar_relaxed"] = False
         result["message"] = message
         return "calls"
 
@@ -3153,6 +3155,7 @@ class Runtime:
                     # tool calls; the repair layer still
                     # validates everything it produces.
                     request["assisted_grammar_relaxed"] = True
+                    request["max_tokens"] = 1024
                 else:
                     request["response_format"] = \
                         _assisted.build_response_format(tool_schemas)

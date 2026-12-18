@@ -624,13 +624,19 @@ class AssistedRuntimeTests(unittest.TestCase):
             {"content": "{\n\n }"},
             {"content": "{}"},
             tool_call("write_file",
-                      {"path": "result.txt", "content": "done\n"},
+                      {"path": "a.txt", "content": "done\n"},
                       cid="c3"),
-            {"content": "wrote result.txt"},
+            tool_call("write_file",
+                      {"path": "b.txt", "content": "done\n"},
+                      cid="c4"),
+            {"content": "wrote both files"},
         ])
         job_id = self._job(
-            runtime, "Write result.txt containing the word done",
-            [{"type": "file_contains", "path": "result.txt",
+            runtime,
+            "Write a.txt and b.txt each containing the word done",
+            [{"type": "file_contains", "path": "a.txt",
+              "text": "done"},
+             {"type": "file_contains", "path": "b.txt",
               "text": "done"}])
         job = runtime.run_job(job_id)
         self.assertEqual(job["status"], "verified_complete", job)
@@ -642,6 +648,9 @@ class AssistedRuntimeTests(unittest.TestCase):
         requests = task_requests(provider)
         self.assertTrue(requests[0].get("response_format"))
         self.assertFalse(requests[2].get("response_format"))
+        # Relaxation latches for the rest of the task: the
+        # productive relaxed turn does not re-arm the grammar.
+        self.assertFalse(requests[3].get("response_format"))
 
     def test_isolation_unavailable_retries_once(self):
         # A sandbox backend that fails to start is transient
