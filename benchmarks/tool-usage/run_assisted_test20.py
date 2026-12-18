@@ -58,6 +58,23 @@ import run_tool_usage as suite  # noqa: E402
 import scorer as test20_scorer  # noqa: E402
 
 BUDGETS = dict(suite.BUDGETS)
+# Budget widening (2026-12-18, Jero: finish for release):
+# on this box a single generation can take 10-50 minutes, so
+# the suite budgets (12 calls / 5400s / 2 retries) exhausted
+# slow-but-progressing attempts before the work finished.
+# Budgets are harness parameters, not model assistance; the
+# widening is disclosed in every result file. Rows recorded
+# before the widening keep their original budgets (the
+# result file records both).
+BUDGETS.update({"max_calls": 24, "max_seconds": 14400,
+                "max_retries": 4, "max_tool_executions": 80,
+                "max_output_tokens": 48000})
+BUDGET_NOTE = ("budgets widened 2026-12-18: max_calls 12->24, "
+               "max_seconds 5400->14400, max_retries 2->4, "
+               "max_tool_executions 40->80, "
+               "max_output_tokens 24000->48000 (harness "
+               "parameters; slow generations on this box "
+               "exhausted narrower budgets mid-progress)")
 LORA_PORTS = (11462, 11463, 11464)
 # Quiet-window floor (AGENTS.md): the measurement server needs
 # ~2.5 GB resident and each job's QEMU sandbox guest ~1-2 GB;
@@ -551,7 +568,11 @@ def run_task(task, profiles, run_root, condition):
             if job.get("goal") == goal and job.get("status") in (
                     "running", "interrupted", "paused"):
                 age = time.time() - float(job.get("created_at") or 0)
-                if age > 0.9 * BUDGETS["max_seconds"]:
+                job_seconds = ((job.get("config") or {})
+                               .get("budgets") or {}).get(
+                                   "max_seconds") or \
+                    BUDGETS["max_seconds"]
+                if age > 0.9 * float(job_seconds):
                     rt.cancel(job["id"])
                     print("   stale resume discarded (age %.0fs)" % age,
                           flush=True)
@@ -770,6 +791,11 @@ def main():
     if os.path.exists(out_path):
         with open(out_path, encoding="utf-8") as fh:
             result = json.load(fh)
+    if result.get("budgets") != BUDGETS:
+        result.setdefault("budget_history", []).append(
+            {"budgets": result.get("budgets")})
+        result["budgets"] = BUDGETS
+        result["budget_note"] = BUDGET_NOTE
 
     suite._raise_transport_timeouts()
     import shlex
