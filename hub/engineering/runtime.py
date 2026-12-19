@@ -3845,6 +3845,33 @@ class Runtime:
             decision = _policy.authorize(
                 name, args, job_id, profile, store=self.store,
                 isolation=_executor.isolation_label())
+            if decision.needs_approval and \
+                    (job.get("config") or {}).get("assisted_mode"):
+                # Assisted jobs run autonomously: no operator is
+                # in the loop to approve, so parking in
+                # waiting_approval would end the job. Treat the
+                # gated tool as unavailable feedback; the model
+                # adapts with a different tool.
+                result = {"ok": False,
+                          "error": "tool %s requires operator "
+                                   "approval, which is unavailable "
+                                   "in this autonomous job; use a "
+                                   "different tool" % name,
+                          "category": decision.category}
+                self.store.add_event(
+                    job_id, "assisted_recovery",
+                    "approval-gated tool unavailable: %s" % name,
+                    task_id=task["id"],
+                    data={"kind": "approval_unavailable",
+                          "tool": name})
+                negative = True
+                error_text = result["error"]
+                messages.append({"role": "tool",
+                                 "tool_call_id": call.get("id"),
+                                 "content": _tool_content(name, result)})
+                signatures.append("%s:%s" % (name, _result_hash(args)))
+                result_hashes.append(_result_hash(result))
+                continue
             if decision.needs_approval:
                 approval = self.store.find_approval(job_id, decision.digest)
                 if approval is None or approval["status"] not in ("pending", "approved"):

@@ -601,6 +601,38 @@ class VerificationFeedbackTests(unittest.TestCase):
         self.assertIn("test -f marker.txt", feedback[0])
 
 
+class ApprovalUnavailableTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_approval_gated_tool_becomes_feedback(self):
+        provider = scripted_provider([
+            tool_call("web_research", {"query": "quokka"}),
+            tool_call("write_file",
+                      {"path": "out.txt", "content": "done\n"},
+                      cid="c2"),
+            {"content": "out.txt written."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Write out.txt containing done",
+            project_path=self.project,
+            criteria=[{"type": "file_contains", "path": "out.txt",
+                       "text": "done"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("assisted_recovery", kinds)
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
