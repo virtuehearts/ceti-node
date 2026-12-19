@@ -1735,6 +1735,18 @@ class Runtime:
                 "type": "function",
                 "function": {"name": name,
                              "arguments": json.dumps(fixed)}})
+        if len(repaired_calls) > MAX_TOOL_CALLS_PER_TURN:
+            # Over-cap call groups are a format excess, not a
+            # terminal failure: keep the first calls, journal
+            # the truncation; the model can re-issue the rest.
+            dropped = len(repaired_calls) - MAX_TOOL_CALLS_PER_TURN
+            repaired_calls = repaired_calls[:MAX_TOOL_CALLS_PER_TURN]
+            self.store.add_event(
+                job_id, "assisted_repair",
+                "truncated %d excess tool call(s) beyond the "
+                "per-turn cap" % dropped, task_id=task["id"],
+                data={"kind": "calls_truncated",
+                      "dropped": dropped})
         message["tool_calls"] = repaired_calls
         if from_content:
             # The calls were recovered from content; the raw
