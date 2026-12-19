@@ -761,7 +761,23 @@ def evidence_line_for(needle, evidence, max_chars=240):
             if needle_in_text(needle, line):
                 if not best or len(line) < len(best):
                     best = line
-    return best
+    if best:
+        return best
+    # Long single-line results (JSON blobs) carry the needle
+    # without a short line: quote a bounded verbatim window
+    # around the occurrence instead of giving up.
+    needle_text = str(needle or "")
+    if not needle_text:
+        return ""
+    for _tool, text, _row in evidence or []:
+        haystack = str(text or "")
+        idx = haystack.lower().find(needle_text.lower())
+        if idx < 0:
+            continue
+        start = max(0, idx - 100)
+        end = min(len(haystack), idx + len(needle_text) + 100)
+        return haystack[start:end].replace("\n", " ").strip()
+    return ""
 
 
 def compose_grounded_finish(criteria, evidence, verifier_results):
