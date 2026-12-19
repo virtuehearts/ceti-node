@@ -633,6 +633,36 @@ class ApprovalUnavailableTests(unittest.TestCase):
         self.assertIn("assisted_recovery", kinds)
 
 
+class VerificationEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_passed_grounds_on_verification_rows(self):
+        provider = scripted_provider([
+            tool_call("write_file",
+                      {"path": "out.txt", "content": "ready\n"}),
+            {"content": "out.txt written; verification passed."},
+            {"content": "out.txt written; verification passed."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Write out.txt and confirm verification passed",
+            project_path=self.project,
+            criteria=[{"type": "file_contains", "path": "out.txt",
+                       "text": "ready"},
+                      {"type": "text_contains", "text": "passed"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
