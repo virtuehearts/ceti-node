@@ -663,6 +663,20 @@ class VerificationEvidenceTests(unittest.TestCase):
         self.assertEqual(job["status"], "verified_complete", job)
 
 
+class NetworkGrantTests(unittest.TestCase):
+    def test_allow_network_preauthorizes_fetch(self):
+        from hub.engineering import policy
+        granted = policy.authorize(
+            "fetch_url", {"url": "http://127.0.0.1:9/status"}, "job1",
+            policy.CapabilityProfile(allow_network=True))
+        self.assertTrue(granted.allowed)
+        self.assertFalse(granted.needs_approval)
+        ungranted = policy.authorize(
+            "fetch_url", {"url": "http://127.0.0.1:9/status"}, "job1",
+            policy.CapabilityProfile())
+        self.assertTrue(ungranted.needs_approval)
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
