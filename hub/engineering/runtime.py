@@ -3548,6 +3548,27 @@ class Runtime:
                         reason="claim attempts exhausted")
                     if finished is not None:
                         return finished
+                    if not a_state.get("claim_reset_done"):
+                        # Evidence finish could not compose:
+                        # give the model one fresh round of
+                        # directed-finish attempts rather than
+                        # verifying a deficient claim.
+                        a_state["claim_reset_done"] = True
+                        a_state["claim_attempts"] = 0
+                        a_state["finish_only_pending"] = True
+                        messages.append({
+                            "role": "user", "content":
+                            "[claim check] Your summary still "
+                            "omits grounded values. Restate it "
+                            "including every value the evidence "
+                            "shows. Reply with exactly one JSON "
+                            "object: {\"finish\": \"<summary>\"}."})
+                        self.store.update_job(job_id,
+                                              messages=messages)
+                        failures += 1
+                        self._checkpoint(job_id, task_id, step,
+                                         messages)
+                        continue
                 self.store.add_claim(job_id, claim_text, task_id=task_id)
                 self.store.update_job(job_id, report=claim_text,
                                       messages=messages)

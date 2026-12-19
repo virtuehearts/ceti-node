@@ -677,6 +677,25 @@ class NetworkGrantTests(unittest.TestCase):
         self.assertTrue(ungranted.needs_approval)
 
 
+class EvidenceWindowTests(unittest.TestCase):
+    def test_long_json_line_yields_verbatim_window(self):
+        blob = json.dumps({"tools": [
+            {"name": "edit_file",
+             "description": "replace one exact text block"},
+            {"name": "patch_file",
+             "description": "apply a unified diff"}]})
+        evidence = [("tool_discovery", blob, {})]
+        line = assisted.evidence_line_for("exact", evidence)
+        self.assertIn("exact", line)
+        self.assertLessEqual(len(line), 220)
+        composed = assisted.compose_grounded_finish(
+            [{"type": "text_contains", "text": "exact"},
+             {"type": "text_contains", "text": "diff"}],
+            evidence, [])
+        self.assertIn("exact", composed)
+        self.assertIn("diff", composed)
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
