@@ -629,6 +629,31 @@ def evidence_entries(store, job_id, task_id=None):
             continue
         entries.append((row.get("tool") or "", _result_text(result),
                         row))
+    # Verification outcomes are independent evidence too: when
+    # the latest verification round passes every non-text
+    # criterion, "verification passed" is a grounded fact the
+    # finish may state (text criteria asking for a pass
+    # confirmation ground on the verifier's own rows, never
+    # on model prose).
+    try:
+        verifications = store.list_verifications(job_id)
+    except Exception:
+        verifications = []
+    if verifications:
+        latest = {}
+        for row in verifications:
+            try:
+                criterion = json.loads(
+                    row.get("criterion_json") or "{}")
+            except Exception:
+                continue
+            key = json.dumps(criterion, sort_keys=True)
+            latest[key] = (criterion, bool(row.get("passed")))
+        non_text = [(c, p) for c, p in latest.values()
+                    if c.get("type") != "text_contains"]
+        if non_text and all(p for _c, p in non_text):
+            entries.append(("verification",
+                            "verification passed", {}))
     return entries
 
 
