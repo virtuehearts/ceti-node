@@ -1175,6 +1175,7 @@ class Runtime:
             "finish_directives": 0,
             "finish_only_pending": False,
             "degenerate_streak": 0,
+            "context_resets": 0,
             "grammar_relaxed": False,
             "tool_only_pending": False,
             "verify_fail_streak": 0,
@@ -1775,9 +1776,67 @@ class Runtime:
             data={"kind": "reprompt", "reason": kind,
                   "attempt": a_state["repair_attempts"]})
         if a_state["repair_attempts"] > _assisted.MAX_REPAIRS_PER_STEP:
+            # Repair burn is invisible to the progress guard (it
+            # only sees executed tool groups), and a job retry
+            # replays the same polluted context shape. One
+            # compact-context reset per task: discard the
+            # degenerate turns, keep the objective, the unmet
+            # criteria, and the gathered evidence, and let the
+            # model start aimed. A second exhaustion fails
+            # honestly as before.
+            if a_state.get("context_resets", 0) < \
+                    _assisted.MAX_CONTEXT_RESETS_PER_TASK:
+                return self._assisted_context_reset(
+                    job_id, task, messages, a_state, kind)
             return "exhausted"
         messages.append({"role": "user",
                          "content": "[assisted repair] %s" % feedback})
+        self.store.update_job(job_id, messages=messages)
+        return "reprompt"
+
+    def _assisted_context_reset(self, job_id, task, messages,
+                                a_state, kind):
+        job = self.store.get_job(job_id)
+        workspace = job.get("workspace") or ""
+        evidence = _assisted.evidence_entries(
+            self.store, job_id, task["id"])
+        journal = self.store.journal_list(job_id)
+        _maybe, pending = _assisted.cheap_criteria_state(
+            self.store, job_id, workspace, task.get("criteria"),
+            evidence, journal)
+        digest = _assisted.reset_digest(
+            a_state.get("objective") or job.get("goal") or "",
+            task.get("criteria"), pending, evidence)
+        fresh = []
+        if messages and (messages[0] or {}).get("role") == "system":
+            fresh.append(messages[0])
+        fresh.append({"role": "user", "content":
+                      "[context reset] Your previous turns made "
+                      "no progress and were discarded. Start "
+                      "from this verified state:\n%s\nTake one "
+                      "action now that changes state toward the "
+                      "unmet criteria, or finish if they are "
+                      "met. Reply with exactly one JSON object: "
+                      "{\"calls\": [{\"tool\": \"<name>\", "
+                      "\"arguments\": {...}}]} for an offered "
+                      "tool, or {\"finish\": \"<summary>\"}."
+                      % digest})
+        messages[:] = fresh
+        a_state["context_resets"] = \
+            a_state.get("context_resets", 0) + 1
+        a_state["repair_attempts"] = 0
+        a_state["degenerate_streak"] = 0
+        self.store.add_event(
+            job_id, "assisted_recovery",
+            "context reset %d after repair exhaustion (%s); "
+            "%d unmet criteria, %d evidence lines carried"
+            % (a_state["context_resets"], kind,
+               len(pending), len(evidence)),
+            task_id=task["id"],
+            data={"kind": "context_reset",
+                  "reason": kind,
+                  "resets": a_state["context_resets"],
+                  "pending": len(pending)})
         self.store.update_job(job_id, messages=messages)
         return "reprompt"
 

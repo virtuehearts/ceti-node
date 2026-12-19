@@ -53,6 +53,7 @@ from . import verifier as _verifier
 MAX_CALLS_PER_TURN = 4
 MAX_REPAIRS_PER_STEP = 2
 MAX_FINISH_DIRECTIVES = 3
+MAX_CONTEXT_RESETS_PER_TASK = 1
 STAGNATION_DIRECTIVE_AT = 2
 STAGNATION_PAUSE_AT = 4
 
@@ -655,6 +656,43 @@ def evidence_entries(store, job_id, task_id=None):
             entries.append(("verification",
                             "verification passed", {}))
     return entries
+
+
+def _criterion_line(criterion):
+    ctype = criterion.get("type") or "criterion"
+    bits = [ctype]
+    for key in ("path", "text", "command"):
+        value = criterion.get(key)
+        if value:
+            bits.append("%s=%s" % (key, str(value)[:80]))
+    return " ".join(bits)
+
+
+def reset_digest(objective, criteria, pending, evidence):
+    """Compact state summary for a context reset.
+
+    Built only from the objective, the operator/planner criteria,
+    and journaled tool evidence — nothing task-keyed. Pending
+    criteria are named so the fresh context starts aimed at what
+    is actually unmet; the last evidence lines carry the facts
+    the model had already gathered before its turns degenerated.
+    """
+    lines = ["Objective: %s" % str(objective or "")[:300]]
+    pending = list(pending or [])
+    if pending:
+        lines.append("Unmet criteria:")
+        for criterion in pending[:8]:
+            lines.append("- %s" % _criterion_line(criterion))
+    else:
+        lines.append("Unmet criteria: none cheap-checkable; "
+                     "verification decides.")
+    tail = list(evidence or [])[-4:]
+    if tail:
+        lines.append("Evidence gathered so far:")
+        for tool, text, _row in tail:
+            lines.append("- %s: %s" % (tool or "tool",
+                                       str(text or "")[:300]))
+    return "\n".join(lines)
 
 
 def _numbers_in(text):

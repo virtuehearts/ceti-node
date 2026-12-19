@@ -1060,6 +1060,75 @@ class AssistedRuntimeTests(unittest.TestCase):
                     == "evidence_finish"]
         self.assertTrue(finishes)
 
+    def test_context_reset_after_repair_exhaustion(self):
+        # Repair burn is invisible to the progress guard (it
+        # only sees executed tool groups), and a job retry
+        # replays the same polluted context. Exhausting the
+        # repair budget earns one compact-context reset: the
+        # degenerate turns are discarded, the unmet criteria
+        # and gathered evidence are carried, and the model
+        # starts aimed (live: patched-LoRA T06 burned 11
+        # repairs across attempts without an edit).
+        runtime, provider = self._runtime([
+            {"content": "{}"},
+            {"content": "{}"},
+            {"content": "{}"},
+            tool_call("write_file",
+                      {"path": "result.txt", "content": "done\n"},
+                      cid="c4"),
+            {"content": "wrote result.txt"},
+        ])
+        job_id = self._job(
+            runtime, "Write result.txt containing the word done",
+            [{"type": "file_contains", "path": "result.txt",
+              "text": "done"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        resets = [e for e in self.store.list_events(job_id)
+                  if e["kind"] == "assisted_recovery"
+                  and (e.get("data") or {}).get("kind")
+                  == "context_reset"]
+        self.assertEqual(len(resets), 1)
+        reset_requests = [
+            r for r in task_requests(provider)
+            if any("[context reset]" in str(m.get("content") or "")
+                   for m in r.get("messages") or [])]
+        self.assertTrue(reset_requests)
+        digest_text = " ".join(
+            str(m.get("content") or "")
+            for m in reset_requests[0]["messages"])
+        self.assertIn("result.txt", digest_text)
+        self.assertIn("Unmet criteria", digest_text)
+
+    def test_context_reset_only_once(self):
+        # A second repair exhaustion after the reset fails
+        # honestly: the reset is one recovery per task, not a
+        # loop.
+        runtime, provider = self._runtime(
+            [{"content": "{}"}] * 20)
+        job_id = self._job(
+            runtime, "Write result.txt containing the word done",
+            [{"type": "file_contains", "path": "result.txt",
+              "text": "done"}])
+        job = runtime.run_job(job_id)
+        self.assertNotEqual(job["status"], "verified_complete")
+        resets = [e for e in self.store.list_events(job_id)
+                  if e["kind"] == "assisted_recovery"
+                  and (e.get("data") or {}).get("kind")
+                  == "context_reset"]
+        self.assertEqual(len(resets), 1)
+
+    def test_reset_digest_names_pending_and_truncates(self):
+        digest = assisted.reset_digest(
+            "Fix the pricing bug",
+            [{"type": "tests_pass"}],
+            [{"type": "file_contains", "path": "app/pricing.py",
+              "text": "- discount"}],
+            [("run_tests", "x" * 900, {})])
+        self.assertIn("app/pricing.py", digest)
+        self.assertIn("run_tests", digest)
+        self.assertLess(len(digest), 1200)
+
     def test_degenerate_finish_turn_reprompts_and_recovers(self):
         # Live failure shape (patched-LoRA T01): after the finish
         # directive the grammar turn collapsed to braces +
