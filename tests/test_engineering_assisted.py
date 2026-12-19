@@ -565,6 +565,42 @@ class CallTruncationTests(unittest.TestCase):
         self.assertIn("assisted_repair", kinds)
 
 
+class VerificationFeedbackTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_command_feedback_names_argv(self):
+        provider = scripted_provider([
+            {"content": "All done."},
+            tool_call("write_file",
+                      {"path": "marker.txt", "content": "x\n"},
+                      cid="c2"),
+            {"content": "marker.txt created."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Create marker.txt",
+            project_path=self.project,
+            criteria=[{"type": "command_exit_zero",
+                       "argv": ["sh", "-c", "test -f marker.txt"]}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        messages = self.store.get_job(job_id)["messages"]
+        feedback = [m["content"] for m in messages
+                    if "[verification failed]"
+                    in (m.get("content") or "")]
+        self.assertTrue(feedback)
+        self.assertIn("test -f marker.txt", feedback[0])
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

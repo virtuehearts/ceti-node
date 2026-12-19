@@ -3582,10 +3582,24 @@ class Runtime:
                         # tool calls only.
                         a_state["tool_only_pending"] = True
                 if verify_attempts <= 3 and outcome.get("results"):
+                    def _failing_line(r):
+                        criterion = r.get("criterion") or {}
+                        ctype = criterion.get("type") or "?"
+                        detail = r.get("detail") or "failed"
+                        argv = criterion.get("argv")
+                        if argv:
+                            # Name the exact command that must
+                            # pass; "exit=1" alone does not say
+                            # what the command checks.
+                            return "%s [%s]: %s" % (
+                                ctype, " ".join(argv), detail)
+                        if criterion.get("path"):
+                            return "%s %s: %s" % (
+                                ctype, criterion["path"], detail)
+                        return "%s: %s" % (ctype, detail)
+
                     failing = [
-                        "%s: %s" % (
-                            (r.get("criterion") or {}).get("type") or "?",
-                            r.get("detail") or "failed")
+                        _failing_line(r)
                         for r in outcome.get("results") or []
                         if not r.get("passed")]
                     messages.append({"role": "user", "content":
