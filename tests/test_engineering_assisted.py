@@ -532,6 +532,39 @@ class EditDisambiguationTests(unittest.TestCase):
             self.assertIn("def add(a, b):", message)
 
 
+class CallTruncationTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_over_cap_calls_truncated_not_terminal(self):
+        with open(os.path.join(self.project, "a.txt"), "w") as fh:
+            fh.write("hello\n")
+        many = {"content": None, "tool_calls": [
+            {"id": "c%d" % i, "type": "function",
+             "function": {"name": "read_file",
+                          "arguments": '{"path": "a.txt"}'}}
+            for i in range(12)]}
+        provider = scripted_provider([
+            many, {"content": "a.txt says hello."}])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Read a.txt and report its content",
+            project_path=self.project,
+            criteria=[{"type": "text_contains", "text": "hello"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("assisted_repair", kinds)
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
