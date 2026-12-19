@@ -505,6 +505,33 @@ class SyntaxFeedbackTests(unittest.TestCase):
             self.assertTrue(text["ok"])
 
 
+class EditDisambiguationTests(unittest.TestCase):
+    def test_ambiguous_edit_suggests_unique_context(self):
+        from hub.engineering.tools import filesystem
+
+        class Ctx:
+            store = None
+            job_id = "j"
+            task_id = "t"
+            step = 1
+
+            def __init__(self, workspace):
+                self.workspace = workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "ops.py"), "w") as fh:
+                fh.write("def add(a, b):\n    return a + b\n\n\n"
+                         "def mul(a, b):\n    return a + b\n")
+            ctx = Ctx(tmp)
+            with self.assertRaises(ValueError) as caught:
+                filesystem.edit_file(
+                    ctx, {"path": "ops.py", "old_text": "return a + b",
+                          "new_text": "return a * b"})
+            message = str(caught.exception)
+            self.assertIn("occurs 2 times", message)
+            self.assertIn("def add(a, b):", message)
+
+
 class AssistedRuntimeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
