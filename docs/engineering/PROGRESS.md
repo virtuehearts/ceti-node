@@ -1757,7 +1757,7 @@ failures).
 |---|---|---|---|
 | test20, base 3B | 1/20 | _pending_ | _pending_ |
 | test20, patched base (control) | 0 passed / 18 validly scored / 20 attempted (T15+T19 invalid runner_error rows) | — | — |
-| test20, patched base+LoRA | **9/20** (9 passed / 20 scored; tool-only 13/20 at 1.0, mean 0.684; 0 malformed; parse fails 0/20) | _pending_ | _pending_ |
+| test20, patched base+LoRA | **9/20** (9 passed / 20 scored; tool-only 13/20 at 1.0, mean 0.684; 0 malformed; parse fails 0/20) | **0/20** system completions (7 rows externally correct but unverified) | **13/20** system completions |
 
 **Rescore failure classes → mechanisms.** The patched-LoRA
 bare rescore (9/20, up from 2/20 unpatched) eliminated the
@@ -1769,13 +1769,49 @@ error re-prompt), final_state_fail + answer_fail
 (verification feedback + claim grounding). One runner_error
 (infra) is excluded from mechanism claims.
 
-_Measurement in flight: patched base+LoRA is the headline
-condition (off,on), queued behind the LoRA track's
-patched-base control leg under the runner's gate; the base
-condition follows. This section will be updated with
-per-task outcomes, per-mechanism saves against the classes
-above, tokens/time, and the honest list of remaining
-failures (choice vs judgment errors)._
+**Final measurement (2026-12-19/20).** Patched base+LoRA,
+system-level verified completion: **assist OFF 0/20,
+assist ON 13/20** (bare skill baseline unchanged: 9/20
+full, 13/19 tool-only). OFF is stricter than the bare
+harness — the runtime requires independent verification,
+and 7 OFF rows (T04, T12, T13, T14, T15, T18, T19) stated
+externally-correct answers but failed verification or
+finish discipline. ON passes: T01, T02, T03, T04, T07,
+T09, T12, T13, T15, T17, T18, T19, T20. Per-mechanism
+saves (passed ON, failed OFF, mechanism fired): router
+12, early exit 13, grammar 12, repair 5 (marker-strip
+decisive on T02), claim check 5, evidence finish 2 (T02,
+T20 — evidence-composed answers, disclosed separately
+from model-finished passes). Iteration added, each from
+a measured failure class: directed finish/tool turns,
+degenerate-turn grammar relaxation (latched), transport
+backoff, evidence finish at any budget exhaustion,
+capability degradation, self-contained git workspaces,
+progress-guard criterion hints, syntax feedback on
+Python writes, edit-ambiguity suggestions, call-group
+truncation, verification feedback naming the failing
+command, approval-gated tools as feedback, verification
+outcomes as evidence, network category grant, evidence
+windows for long results. Harness budgets were widened
+mid-measurement (max_calls 12→24, max_seconds
+5400→14400; disclosed in result files; earlier rows keep
+original budgets).
+
+**Honest ceiling: 13/20.** The 7 remaining failures
+(T05, T06, T08, T10, T11, T14, T16) reproduce across two
+independent full-code runs in three judgment/generation
+classes no general harness mechanism closes:
+state-changing action refusal (guard hints name the
+unmet file criterion; the model never writes/edits),
+feedback-application failure (the exact unique edit /
+failing argv is named; the model repeats the failing
+action), and generation corruption (marker-stripped
+content remains semantically garbage). Every
+format/routing/validation/bookkeeping class is closed.
+Full evidence:
+`benchmarks/tool-usage/results/CEILING_EVIDENCE_i11clean.md`.
+Raising the ceiling needs a stronger worker (run-3
+retrain with trainable embeddings, or the 3060 7B path).
 
 ## Standing rules
 
