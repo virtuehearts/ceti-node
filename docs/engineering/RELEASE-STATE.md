@@ -1,12 +1,15 @@
 # CETI code beta16 release state
 
-Updated: 2026-12-20 ~21:53Z (release finisher, ship phase).
+Updated: 2026-12-20 ~22:25Z (release finisher, ship phase).
 
 ## Resumption note (2026-12-20 ~21:53Z) — COMBINED VERDICT LANDED; SHIP PHASE
 
 - **OFF control complete 21:35Z: 0/20** (all 20 tasks failed unassisted; off summary total 20, passed 0, tokens_in 474066, wall 54142.7s). Stage3's build_combined crashed in the systemd-run watcher (HOME=/root → TEST20 expanduser miss → `import scorer` fail); finisher ran build_combined directly with HOME=/home/hatch at 21:52:23Z. **Combined verdict written: ON 13/20 (0.65), OFF 0/20.** Files: `assisted-lora-patched-i11-combined.json` + `I11_COMBINED_WRITTEN.json`. Per-mechanism saves recorded for all 13 passing tasks.
 - **Ship step 1 done 21:53Z:** RELEASE_HOLD removed, `systemctl restart mya-node.service`, verified :11436 415, :11438 200, :8000 200. Finisher watcher stopped (COMPLETE). sys-measure stopped (measurement done).
-- **Next:** numbers-fill (README System bullet + release-notes draft) → shots 30/31/33 → final merge (branch HEAD check + sha-map extend) → suite gate → push main → tag v0.0.1-beta16 → GitHub release → verify live → Drive → lift PATCHED_PAUSE/SYSM_PAUSE → box-clean report. Jero's call 2026-12-20 10:49 EST: ship at 13/20; handler iteration is next release's headline.
+- **Numbers-fill committed** `8ced7c4` (README System bullet 13/20 vs 0/20 + ceiling + provenance; release-notes table filled; combined/i5/i11-clean/rec JSONs + CEILING_EVIDENCE committed as evidence). Worker had already committed PROGRESS final numbers (`2e58add`/`096c488`).
+- **Final merge done in main worktree:** `f16200d` branch merge + `56a79cb` remote-main merge. Remote main had advanced past 51684ec: ff5fdf3d (HiveMind family) + 6b98fd4 (identity.dat cassette, node.py). Local twins rebuilt via API blobs with verified identical trees (`bb0e6afa`, `3744b17eae`, ref `remote-main-twin`); README conflict resolved by folding HiveMind bullet + cassette paragraph into branch family section. sha-map extended to 15 entries; push range 3744b17e..56a79cb = 223 commits, no unmapped boundary parents.
+- **Assisted suite cross-check running** (unit `suite-assisted`, started 21:56Z; queue script's unit was dead and its command lacked --model, so launched directly with sys_measure's model/lora/ctx args). Capture `results` phase gates on its tasks_total=12 file. Next: suite done → shots 30/31/33 → commit shots → suite gate → push main (gh_push3) → tag v0.0.1-beta16 → release → verify → Drive.
+
 
 ## Resumption note (2026-12-20 ~00:41Z) — CEILING DECLARED 13/20; OFF control running
 
