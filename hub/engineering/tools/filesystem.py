@@ -143,6 +143,26 @@ def _snapshot(ctx, paths):
                                  paths, step=ctx.step, task_id=ctx.task_id)
 
 
+def _syntax_check(path, content):
+    """Deterministic syntax validation for Python writes.
+
+    Returns an error string when the written content is not
+    valid Python, else None. The file stays written (the
+    snapshot supports rollback); the caller reports the
+    error so the model fixes syntax immediately instead of
+    discovering it through a failing test run.
+    """
+    if not path.endswith(".py"):
+        return None
+    try:
+        compile(content, path, "exec")
+    except SyntaxError as exc:
+        return ("syntax error in %s at line %s: %s — the file "
+                "was written; fix the syntax"
+                % (path, exc.lineno, exc.msg))
+    return None
+
+
 def write_file(ctx, args):
     path = args.get("path") or ""
     content = args.get("content")
@@ -167,6 +187,10 @@ def write_file(ctx, args):
     diff = _emit_diff(ctx, "write_file", path, before, content)
     if diff:
         out["diff"] = diff
+    syntax_error = _syntax_check(path, content)
+    if syntax_error:
+        out["ok"] = False
+        out["syntax_error"] = syntax_error
     return out
 
 
@@ -183,7 +207,37 @@ def edit_file(ctx, args):
     if count == 0:
         raise ValueError("old_text not found in %s" % path)
     if count > 1:
-        raise ValueError("old_text occurs %d times in %s" % (count, path))
+        # Deterministic disambiguation: name each occurrence's
+        # line and suggest a uniquely-matching old_text built
+        # by extending the first occurrence upward until it is
+        # unique. Models otherwise repeat the ambiguous edit.
+        lines = text.splitlines()
+        starts = []
+        pos = 0
+        while True:
+            idx = text.find(old, pos)
+            if idx < 0:
+                break
+            starts.append(text.count("\n", 0, idx) + 1)
+            pos = idx + 1
+        span = old.count("\n") + 1
+        candidates = []
+        for start_line in starts:
+            first = start_line - 1
+            for extra in range(1, 4):
+                lo = max(0, first - extra)
+                candidate = "\n".join(lines[lo:first + span])
+                if text.count(candidate) == 1:
+                    candidates.append(candidate)
+                    break
+        suggestion = ("; unique old_text options: %s"
+                      % "; ".join(repr(c) for c in candidates)
+                      if candidates else "")
+        raise ValueError(
+            "old_text occurs %d times in %s (lines %s); "
+            "include surrounding context to make it unique%s"
+            % (count, path, ", ".join(str(s) for s in starts),
+               suggestion))
     _snapshot(ctx, [path])
     updated = text.replace(old, new)
     tmp = full + ".tmp"
@@ -195,6 +249,10 @@ def edit_file(ctx, args):
     diff = _emit_diff(ctx, "edit_file", path, text, updated)
     if diff:
         out["diff"] = diff
+    syntax_error = _syntax_check(path, updated)
+    if syntax_error:
+        out["ok"] = False
+        out["syntax_error"] = syntax_error
     return out
 
 
@@ -259,6 +317,10 @@ def patch_file(ctx, args):
     diff = _emit_diff(ctx, "patch_file", path, raw_before, updated)
     if diff:
         out["diff"] = diff
+    syntax_error = _syntax_check(path, updated)
+    if syntax_error:
+        out["ok"] = False
+        out["syntax_error"] = syntax_error
     return out
 
 

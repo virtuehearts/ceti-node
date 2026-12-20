@@ -238,6 +238,59 @@ class RepairUnitTests(unittest.TestCase):
         self.assertFalse(assisted.looks_like_narrated_intent(None))
 
 
+class RouterClassificationTests(unittest.TestCase):
+    def test_supplied_diff_extraction_survives_objective_repeat(self):
+        # The runtime objective concatenates goal/title/
+        # description, gluing repeated prose onto the diff's
+        # last context line. Extraction must bound the diff
+        # block and fuzz-match polluted context lines against
+        # the target file (live: patched-LoRA T09).
+        with tempfile.TemporaryDirectory() as ws:
+            with open(os.path.join(ws, "config.txt"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("mode = draft\nowner = wren\n")
+            goal = ("Apply this unified diff to config.txt, then "
+                    "show me the resulting mode line:\n"
+                    "@@ -1,2 +1,2 @@\n-mode = draft\n"
+                    "+mode = final\n owner = wren")
+            objective = "%s. %s %s" % (
+                goal, "Apply a supplied unified diff", goal)
+            classification = assisted.classify_objective(
+                objective, ws)
+            self.assertEqual(classification["kind"], "apply_diff")
+            diff = json.loads(classification["steps"][0]
+                              ["function"]["arguments"])["diff"]
+            self.assertIn(" owner = wren\n", diff)
+            self.assertNotIn("Apply a supplied", diff)
+
+
+
+    def test_fix_tests_objective_reads_named_file_first(self):
+        # Fix-shaped objectives naming an existing file read it
+        # before running tests: reading is mechanical
+        # preparation, the edit stays judgment.
+        with tempfile.TemporaryDirectory() as ws:
+            os.makedirs(os.path.join(ws, "app"))
+            with open(os.path.join(ws, "app", "pricing.py"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("def price(x):\n    return x * 2\n")
+            goal = ("The pricing tests are failing. Fix "
+                    "app/pricing.py so the test suite passes, "
+                    "and verify by running the tests.")
+            classification = assisted.classify_objective(goal, ws)
+            self.assertEqual(classification["kind"], "run_tests")
+            names = [s["function"]["name"]
+                     for s in classification["steps"]]
+            self.assertEqual(names, ["read_file", "run_tests"])
+            followups = assisted.followup_steps(
+                classification,
+                [("run_tests", '{"ok": false}', {})],
+                text=goal, workspace=ws)
+            self.assertEqual(
+                [s["function"]["name"] for s in followups],
+                ["read_file"])
+
+
 class RouterGrammarTests(unittest.TestCase):
     def _router(self, transport, external=False):
         profile = router_mod.ProviderProfile(
@@ -346,6 +399,301 @@ class RouterGrammarTests(unittest.TestCase):
         self.assertNotIn("response_format", seen)
         self.assertIn("tools", seen)
         self.assertFalse(result["grammar_applied"])
+
+
+class DirectedToolTurnTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_missing_evidence_directs_tool_turn(self):
+        # Model finishes with an ungrounded claim first; the
+        # claim check must direct a tool-only turn (finish
+        # branch removed), then the model gathers evidence
+        # and finishes grounded.
+        with open(os.path.join(self.project, "note.txt"), "w") as fh:
+            fh.write("code QK7-2094\n")
+        provider = scripted_provider([
+            {"content": "The code is QK7-2094."},
+            tool_call("read_file", {"path": "note.txt"}, cid="c2"),
+            {"content": "The code is QK7-2094."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Report the code from the notes",
+            project_path=self.project,
+            criteria=[{"type": "text_contains", "text": "QK7-2094"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        directed = [r for r in task_requests(provider)
+                    if r.get("assisted_calls_only")]
+        self.assertTrue(directed)
+        schema = directed[0]["response_format"]["json_schema"]["schema"]
+        self.assertEqual(schema.get("required"), ["calls"])
+        self.assertNotIn("finish", schema.get("properties") or {})
+
+
+class ProgressGuardHintTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_stagnation_directive_names_missing_file(self):
+        provider = scripted_provider([
+            tool_call("list_files", {"path": "."}),
+            tool_call("list_files", {"path": "."}, cid="c2"),
+            tool_call("list_files", {"path": "."}, cid="c3"),
+            tool_call("write_file",
+                      {"path": "calc.py",
+                       "content": "print(1275)\n"}, cid="c4"),
+            {"content": "calc.py created; it prints 1275."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Create calc.py that prints 1275",
+            project_path=self.project,
+            criteria=[{"type": "file_contains", "path": "calc.py",
+                       "text": "1275"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        messages = self.store.get_job(job_id)["messages"]
+        directives = [m["content"] for m in messages
+                      if "[no progress]" in (m.get("content") or "")]
+        self.assertTrue(directives)
+        self.assertIn("calc.py", directives[0])
+
+
+class SyntaxFeedbackTests(unittest.TestCase):
+    def test_python_write_reports_syntax_error(self):
+        from hub.engineering.tools import filesystem
+
+        class Ctx:
+            store = None
+            job_id = "j"
+            task_id = "t"
+            step = 1
+
+            def __init__(self, workspace):
+                self.workspace = workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = Ctx(tmp)
+            bad = filesystem.write_file(
+                ctx, {"path": "m.py", "content": "return * (\n"})
+            self.assertFalse(bad["ok"])
+            self.assertIn("syntax error", bad["syntax_error"])
+            good = filesystem.write_file(
+                ctx, {"path": "m.py",
+                      "content": "def f():\n    return 1\n"})
+            self.assertTrue(good["ok"])
+            text = filesystem.write_file(
+                ctx, {"path": "note.txt", "content": "return * (\n"})
+            self.assertTrue(text["ok"])
+
+
+class EditDisambiguationTests(unittest.TestCase):
+    def test_ambiguous_edit_suggests_unique_context(self):
+        from hub.engineering.tools import filesystem
+
+        class Ctx:
+            store = None
+            job_id = "j"
+            task_id = "t"
+            step = 1
+
+            def __init__(self, workspace):
+                self.workspace = workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "ops.py"), "w") as fh:
+                fh.write("def add(a, b):\n    return a + b\n\n\n"
+                         "def mul(a, b):\n    return a + b\n")
+            ctx = Ctx(tmp)
+            with self.assertRaises(ValueError) as caught:
+                filesystem.edit_file(
+                    ctx, {"path": "ops.py", "old_text": "return a + b",
+                          "new_text": "return a * b"})
+            message = str(caught.exception)
+            self.assertIn("occurs 2 times", message)
+            self.assertIn("def add(a, b):", message)
+
+
+class CallTruncationTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_over_cap_calls_truncated_not_terminal(self):
+        with open(os.path.join(self.project, "a.txt"), "w") as fh:
+            fh.write("hello\n")
+        many = {"content": None, "tool_calls": [
+            {"id": "c%d" % i, "type": "function",
+             "function": {"name": "read_file",
+                          "arguments": '{"path": "a.txt"}'}}
+            for i in range(12)]}
+        provider = scripted_provider([
+            many, {"content": "a.txt says hello."}])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Read a.txt and report its content",
+            project_path=self.project,
+            criteria=[{"type": "text_contains", "text": "hello"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("assisted_repair", kinds)
+
+
+class VerificationFeedbackTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_command_feedback_names_argv(self):
+        provider = scripted_provider([
+            {"content": "All done."},
+            tool_call("write_file",
+                      {"path": "marker.txt", "content": "x\n"},
+                      cid="c2"),
+            {"content": "marker.txt created."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Create marker.txt",
+            project_path=self.project,
+            criteria=[{"type": "command_exit_zero",
+                       "argv": ["sh", "-c", "test -f marker.txt"]}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        messages = self.store.get_job(job_id)["messages"]
+        feedback = [m["content"] for m in messages
+                    if "[verification failed]"
+                    in (m.get("content") or "")]
+        self.assertTrue(feedback)
+        self.assertIn("test -f marker.txt", feedback[0])
+
+
+class ApprovalUnavailableTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_approval_gated_tool_becomes_feedback(self):
+        provider = scripted_provider([
+            tool_call("web_research", {"query": "quokka"}),
+            tool_call("write_file",
+                      {"path": "out.txt", "content": "done\n"},
+                      cid="c2"),
+            {"content": "out.txt written."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Write out.txt containing done",
+            project_path=self.project,
+            criteria=[{"type": "file_contains", "path": "out.txt",
+                       "text": "done"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        kinds = [e["kind"] for e in self.store.list_events(job_id)]
+        self.assertIn("assisted_recovery", kinds)
+
+
+class VerificationEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = os.path.join(self._tmp.name, "data")
+        self.project = os.path.join(self._tmp.name, "project")
+        os.makedirs(self.project)
+        self.store = Store(os.path.join(self._tmp.name, "autonomy"))
+        self.addCleanup(self.store.close)
+
+    def test_passed_grounds_on_verification_rows(self):
+        provider = scripted_provider([
+            tool_call("write_file",
+                      {"path": "out.txt", "content": "ready\n"}),
+            {"content": "out.txt written; verification passed."},
+            {"content": "out.txt written; verification passed."},
+        ])
+        runtime = Runtime(self.store, data_dir=self.data_dir,
+                          provider=provider)
+        job_id = runtime.create_job(
+            "Write out.txt and confirm verification passed",
+            project_path=self.project,
+            criteria=[{"type": "file_contains", "path": "out.txt",
+                       "text": "ready"},
+                      {"type": "text_contains", "text": "passed"}],
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+
+
+class NetworkGrantTests(unittest.TestCase):
+    def test_allow_network_preauthorizes_fetch(self):
+        from hub.engineering import policy
+        granted = policy.authorize(
+            "fetch_url", {"url": "http://127.0.0.1:9/status"}, "job1",
+            policy.CapabilityProfile(allow_network=True))
+        self.assertTrue(granted.allowed)
+        self.assertFalse(granted.needs_approval)
+        ungranted = policy.authorize(
+            "fetch_url", {"url": "http://127.0.0.1:9/status"}, "job1",
+            policy.CapabilityProfile())
+        self.assertTrue(ungranted.needs_approval)
+
+
+class EvidenceWindowTests(unittest.TestCase):
+    def test_long_json_line_yields_verbatim_window(self):
+        blob = json.dumps({"tools": [
+            {"name": "edit_file",
+             "description": "replace one exact text block"},
+            {"name": "patch_file",
+             "description": "apply a unified diff"}]})
+        evidence = [("tool_discovery", blob, {})]
+        line = assisted.evidence_line_for("exact", evidence)
+        self.assertIn("exact", line)
+        self.assertLessEqual(len(line), 220)
+        composed = assisted.compose_grounded_finish(
+            [{"type": "text_contains", "text": "exact"},
+             {"type": "text_contains", "text": "diff"}],
+            evidence, [])
+        self.assertIn("exact", composed)
+        self.assertIn("diff", composed)
 
 
 class AssistedRuntimeTests(unittest.TestCase):
@@ -561,6 +909,225 @@ class AssistedRuntimeTests(unittest.TestCase):
             os.path.join(workspace, "data", "tides.csv")))
         self.assertFalse(os.path.exists(
             os.path.join(workspace, "models", "weights.gguf")))
+
+    def test_degenerate_streak_relaxes_grammar(self):
+        # Grammar turns collapsing to empty output twice relax
+        # the grammar: the next turn runs unconstrained and the
+        # repair layer validates native tool calls (live:
+        # patched-LoRA T06).
+        runtime, provider = self._runtime([
+            {"content": "{\n\n }"},
+            {"content": "{}"},
+            tool_call("write_file",
+                      {"path": "a.txt", "content": "done\n"},
+                      cid="c3"),
+            tool_call("write_file",
+                      {"path": "b.txt", "content": "done\n"},
+                      cid="c4"),
+            {"content": "wrote both files"},
+        ])
+        job_id = self._job(
+            runtime,
+            "Write a.txt and b.txt each containing the word done",
+            [{"type": "file_contains", "path": "a.txt",
+              "text": "done"},
+             {"type": "file_contains", "path": "b.txt",
+              "text": "done"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        relaxed = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_repair"
+                   and (e.get("data") or {}).get("kind")
+                   == "grammar_relaxed"]
+        self.assertEqual(len(relaxed), 1)
+        requests = task_requests(provider)
+        self.assertTrue(requests[0].get("response_format"))
+        self.assertFalse(requests[2].get("response_format"))
+        # Relaxation latches for the rest of the task: the
+        # productive relaxed turn does not re-arm the grammar.
+        self.assertFalse(requests[3].get("response_format"))
+
+    def test_isolation_unavailable_retries_once(self):
+        # A sandbox backend that fails to start is transient
+        # infrastructure: assisted mode retries the idempotent
+        # call once after a delay (live: patched-LoRA T06
+        # run_tests).
+        import hub.engineering.runtime as runtime_mod
+        runtime, provider = self._runtime([
+            tool_call("run_tests", {}),
+            tool_call("write_file",
+                      {"path": "result.txt", "content": "done\n"},
+                      cid="c2"),
+            {"content": "tests pass; wrote result.txt"},
+        ])
+        calls = {"n": 0}
+        real_execute = runtime_mod._tools.execute_tool
+
+        def flaky_execute(ctx, name, args):
+            if name == "run_tests":
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return {"ok": False,
+                            "error": "isolation unavailable: qemu "
+                                     "guest failed: boot timeout"}
+                return {"ok": True, "exit_code": 0,
+                        "stdout": "all tests passed"}
+            return real_execute(ctx, name, args)
+        job_id = self._job(
+            runtime,
+            "Write result.txt containing the word done",
+            [{"type": "file_contains", "path": "result.txt",
+              "text": "done"}])
+        with unittest.mock.patch.object(
+                runtime_mod._tools, "execute_tool",
+                flaky_execute), \
+                unittest.mock.patch.object(
+                    runtime_mod.time, "sleep", lambda s: None):
+            job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        self.assertEqual(calls["n"], 2)
+        retries = [e for e in self.store.list_events(job_id)
+                   if e["kind"] == "assisted_recovery"
+                   and (e.get("data") or {}).get("kind")
+                   == "isolation_retry"]
+        self.assertEqual(len(retries), 1)
+
+    def test_git_project_workspace_is_self_contained_repo(self):
+        # A linked worktree's .git file points at a host
+        # absolute gitdir that sandboxed execution cannot
+        # reach, and the git tools' isdir check rejected it:
+        # git inspection failed with "not a git repository"
+        # (live: patched-LoRA T10). Small repos copy .git in.
+        import subprocess
+        from hub.engineering import executor
+        from hub.engineering.tools import git as git_tools
+        from hub.engineering.tools import ToolContext
+        env = dict(os.environ)
+        subprocess.run(["git", "init", "-q"], cwd=self.project,
+                       check=True, env=env)
+        subprocess.run(["git", "config", "user.email", "t@t"],
+                       cwd=self.project, check=True)
+        subprocess.run(["git", "config", "user.name", "t"],
+                       cwd=self.project, check=True)
+        self._write("app.py", "x = 1\n")
+        subprocess.run(["git", "add", "-A"], cwd=self.project,
+                       check=True)
+        subprocess.run(["git", "commit", "-qm", "initial"],
+                       cwd=self.project, check=True)
+        self._write("app.py", "x = 2\n")
+        job_id = self.store.create_job("git workspace test")
+        workspace, method = executor.prepare_workspace(
+            self.store, job_id, project_path=self.project)
+        self.assertEqual(method, "copy_git")
+        self.assertTrue(os.path.isdir(
+            os.path.join(workspace, ".git")))
+        ctx = ToolContext(workspace, store=self.store,
+                          job_id=job_id, task_id="", step=0,
+                          data_dir=self.data_dir)
+        status = git_tools.git_status(ctx, {})
+        self.assertTrue(status["ok"], status)
+        self.assertIn("app.py", status["stdout"])
+
+    def test_budget_exhaustion_finishes_from_evidence(self):
+        # When the budget runs out after the work is done but
+        # before the finish prose lands, assisted mode finishes
+        # from verified evidence instead of discarding the
+        # completion (live: patched-LoRA T11).
+        self._write("data.txt", "the magic word is alpha\n")
+        runtime, provider = self._runtime([
+            tool_call("write_file",
+                      {"path": "result.txt", "content": "done\n"}),
+            {"content": "The magic word is alpha."},
+        ])
+        job_id = runtime.create_job(
+            "Read data.txt, write result.txt containing done, "
+            "and report the magic word",
+            project_path=self.project,
+            criteria=[{"type": "file_contains",
+                       "path": "result.txt", "text": "done"},
+                      {"type": "text_contains", "text": "alpha"}],
+            budgets={"max_calls": 1, "max_input_tokens": 100000,
+                     "max_output_tokens": 10000,
+                     "max_seconds": 3600,
+                     "max_tool_executions": 40, "max_retries": 2,
+                     "max_concurrent_workers": 1},
+            plan_with_provider=False, assisted_mode=True)
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        finishes = [e for e in self.store.list_events(job_id)
+                    if e["kind"] == "assisted_early_exit"
+                    and (e.get("data") or {}).get("mode")
+                    == "evidence_finish"]
+        self.assertTrue(finishes)
+
+    def test_context_reset_after_repair_exhaustion(self):
+        # Repair burn is invisible to the progress guard (it
+        # only sees executed tool groups), and a job retry
+        # replays the same polluted context. Exhausting the
+        # repair budget earns one compact-context reset: the
+        # degenerate turns are discarded, the unmet criteria
+        # and gathered evidence are carried, and the model
+        # starts aimed (live: patched-LoRA T06 burned 11
+        # repairs across attempts without an edit).
+        runtime, provider = self._runtime([
+            {"content": "{}"},
+            {"content": "{}"},
+            {"content": "{}"},
+            tool_call("write_file",
+                      {"path": "result.txt", "content": "done\n"},
+                      cid="c4"),
+            {"content": "wrote result.txt"},
+        ])
+        job_id = self._job(
+            runtime, "Write result.txt containing the word done",
+            [{"type": "file_contains", "path": "result.txt",
+              "text": "done"}])
+        job = runtime.run_job(job_id)
+        self.assertEqual(job["status"], "verified_complete", job)
+        resets = [e for e in self.store.list_events(job_id)
+                  if e["kind"] == "assisted_recovery"
+                  and (e.get("data") or {}).get("kind")
+                  == "context_reset"]
+        self.assertEqual(len(resets), 1)
+        reset_requests = [
+            r for r in task_requests(provider)
+            if any("[context reset]" in str(m.get("content") or "")
+                   for m in r.get("messages") or [])]
+        self.assertTrue(reset_requests)
+        digest_text = " ".join(
+            str(m.get("content") or "")
+            for m in reset_requests[0]["messages"])
+        self.assertIn("result.txt", digest_text)
+        self.assertIn("Unmet criteria", digest_text)
+
+    def test_context_reset_only_once(self):
+        # A second repair exhaustion after the reset fails
+        # honestly: the reset is one recovery per task, not a
+        # loop.
+        runtime, provider = self._runtime(
+            [{"content": "{}"}] * 20)
+        job_id = self._job(
+            runtime, "Write result.txt containing the word done",
+            [{"type": "file_contains", "path": "result.txt",
+              "text": "done"}])
+        job = runtime.run_job(job_id)
+        self.assertNotEqual(job["status"], "verified_complete")
+        resets = [e for e in self.store.list_events(job_id)
+                  if e["kind"] == "assisted_recovery"
+                  and (e.get("data") or {}).get("kind")
+                  == "context_reset"]
+        self.assertEqual(len(resets), 1)
+
+    def test_reset_digest_names_pending_and_truncates(self):
+        digest = assisted.reset_digest(
+            "Fix the pricing bug",
+            [{"type": "tests_pass"}],
+            [{"type": "file_contains", "path": "app/pricing.py",
+              "text": "- discount"}],
+            [("run_tests", "x" * 900, {})])
+        self.assertIn("app/pricing.py", digest)
+        self.assertIn("run_tests", digest)
+        self.assertLess(len(digest), 1200)
 
     def test_degenerate_finish_turn_reprompts_and_recovers(self):
         # Live failure shape (patched-LoRA T01): after the finish

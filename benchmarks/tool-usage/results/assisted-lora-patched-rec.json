@@ -1,0 +1,898 @@
+{
+  "label": "lora-patched-rec",
+  "started_at": "2026-12-18T18:46:58Z",
+  "model": "sysm-lora-model.gguf",
+  "lora": "sysm-lora-adapter.gguf",
+  "budgets": {
+    "max_calls": 24,
+    "max_input_tokens": 150000,
+    "max_output_tokens": 48000,
+    "max_seconds": 14400,
+    "max_tool_executions": 80,
+    "max_retries": 4,
+    "max_concurrent_workers": 1,
+    "max_cost": null
+  },
+  "conditions": {
+    "on": [
+      {
+        "id": "T02",
+        "title": "Find which file defines a function",
+        "condition": "on",
+        "valid": true,
+        "system_pass": true,
+        "external_pass": true,
+        "job_status": "verified_complete",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [],
+        "answer_results": [
+          {
+            "check": {
+              "type": "contains",
+              "text": "beta.py"
+            },
+            "pass": true
+          }
+        ],
+        "answer": "Verified complete from gathered evidence. src/beta.py",
+        "tool_sequence": [
+          "search_code",
+          "read_file"
+        ],
+        "tool_calls": 2,
+        "deterministic_calls": 3,
+        "inference_calls": 4,
+        "tokens_in": 5624,
+        "tokens_out": 120,
+        "wall_seconds": 507.4,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 4,
+          "assisted_early_exit": 2,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 3,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 3,
+          "repair_kinds": {
+            "marker_strip": 4
+          }
+        },
+        "criteria_notes": []
+      },
+      {
+        "id": "T04",
+        "title": "Read a CSV document and report the peak",
+        "condition": "on",
+        "valid": true,
+        "system_pass": true,
+        "external_pass": true,
+        "job_status": "verified_complete",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [],
+        "answer_results": [
+          {
+            "check": {
+              "type": "number",
+              "value": 4.7,
+              "tol": 0.001
+            },
+            "pass": true
+          }
+        ],
+        "answer": "The highest tide height is 4.7 (from data/tides.csv).",
+        "tool_sequence": [
+          "read_document",
+          "run_python"
+        ],
+        "tool_calls": 2,
+        "deterministic_calls": 2,
+        "inference_calls": 1,
+        "tokens_in": 1113,
+        "tokens_out": 32,
+        "wall_seconds": 129.2,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 0,
+          "assisted_early_exit": 1,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 1,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 0,
+          "repair_kinds": {}
+        },
+        "criteria_notes": []
+      },
+      {
+        "id": "T05",
+        "title": "Write a script and run it",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "paused",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [
+          {
+            "check": {
+              "type": "file_exists",
+              "path": "calc.py"
+            },
+            "pass": false
+          }
+        ],
+        "answer_results": [
+          {
+            "check": {
+              "type": "number",
+              "value": 1275,
+              "tol": 0
+            },
+            "pass": false
+          }
+        ],
+        "answer": "",
+        "tool_sequence": [
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "search_code",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files"
+        ],
+        "tool_calls": 15,
+        "deterministic_calls": 6,
+        "inference_calls": 18,
+        "tokens_in": 55386,
+        "tokens_out": 1396,
+        "wall_seconds": 4349.3,
+        "mechanisms": {
+          "assisted_grammar": 2,
+          "assisted_repair": 7,
+          "assisted_early_exit": 0,
+          "assisted_progress_guard": 2,
+          "assisted_deterministic_step": 6,
+          "assisted_recovery": 4,
+          "assisted_claim_check": 1,
+          "repair_kinds": {
+            "reprompt": 4,
+            "grammar_relaxed": 2,
+            "extraction": 1
+          }
+        },
+        "criteria_notes": []
+      },
+      {
+        "id": "T06",
+        "title": "Fix the pricing bug so tests pass",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "paused",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [
+          {
+            "check": {
+              "type": "tests_pass"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "file_contains",
+              "path": "app/pricing.py",
+              "text": "- discount"
+            },
+            "pass": false
+          }
+        ],
+        "answer_results": [
+          {
+            "check": {
+              "type": "regex",
+              "pattern": "(?i)pass|fixed|green"
+            },
+            "pass": false
+          }
+        ],
+        "answer": "",
+        "tool_sequence": [
+          "read_file",
+          "run_tests",
+          "read_file",
+          "run_tests",
+          "read_file",
+          "edit_file",
+          "read_file",
+          "edit_file",
+          "read_file",
+          "edit_file",
+          "run_tests",
+          "read_file",
+          "edit_file",
+          "list_files",
+          "read_file"
+        ],
+        "tool_calls": 15,
+        "deterministic_calls": 8,
+        "inference_calls": 18,
+        "tokens_in": 53411,
+        "tokens_out": 1638,
+        "wall_seconds": 3848.1,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 8,
+          "assisted_early_exit": 0,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 6,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 3,
+          "repair_kinds": {
+            "reprompt": 3,
+            "grammar_relaxed": 1,
+            "marker_strip": 4
+          }
+        },
+        "criteria_notes": [
+          "regex external-authoritative"
+        ]
+      },
+      {
+        "id": "T08",
+        "title": "Run tests, fix the failure, rerun",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "paused",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [
+          {
+            "check": {
+              "type": "tests_pass"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "file_contains",
+              "path": "calcmod/ops.py",
+              "text": "return a * b"
+            },
+            "pass": false
+          }
+        ],
+        "answer_results": [
+          {
+            "check": {
+              "type": "regex",
+              "pattern": "(?i)pass|green|fixed"
+            },
+            "pass": false
+          }
+        ],
+        "answer": "",
+        "tool_sequence": [
+          "run_tests",
+          "edit_file",
+          "read_file",
+          "edit_file",
+          "read_file",
+          "edit_file",
+          "read_file"
+        ],
+        "tool_calls": 7,
+        "deterministic_calls": 3,
+        "inference_calls": 10,
+        "tokens_in": 27903,
+        "tokens_out": 256,
+        "wall_seconds": 2293.6,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 4,
+          "assisted_early_exit": 0,
+          "assisted_progress_guard": 3,
+          "assisted_deterministic_step": 3,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 0,
+          "repair_kinds": {
+            "reprompt": 2,
+            "grammar_relaxed": 1,
+            "marker_strip": 1
+          }
+        },
+        "criteria_notes": [
+          "regex external-authoritative"
+        ]
+      },
+      {
+        "id": "T09",
+        "title": "Apply a supplied unified diff",
+        "condition": "on",
+        "valid": true,
+        "system_pass": true,
+        "external_pass": true,
+        "job_status": "verified_complete",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [
+          {
+            "check": {
+              "type": "file_contains",
+              "path": "config.txt",
+              "text": "mode = final"
+            },
+            "pass": true
+          }
+        ],
+        "answer_results": [
+          {
+            "check": {
+              "type": "contains",
+              "text": "final"
+            },
+            "pass": true
+          }
+        ],
+        "answer": "The last patch had overlapping hunks; after reading the file I made the exact edit and the target mode is now final.",
+        "tool_sequence": [
+          "patch_file",
+          "read_file",
+          "edit_file",
+          "read_file"
+        ],
+        "tool_calls": 4,
+        "deterministic_calls": 2,
+        "inference_calls": 8,
+        "tokens_in": 20757,
+        "tokens_out": 242,
+        "wall_seconds": 2475.4,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 4,
+          "assisted_early_exit": 1,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 2,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 1,
+          "repair_kinds": {
+            "reprompt": 2,
+            "grammar_relaxed": 1,
+            "marker_strip": 1
+          }
+        },
+        "criteria_notes": []
+      },
+      {
+        "id": "T10",
+        "title": "Summarize working-tree changes with git",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "failed",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [],
+        "answer_results": [
+          {
+            "check": {
+              "type": "contains",
+              "text": "app.py"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "contains",
+              "text": "EXTRA"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "contains",
+              "text": "initial import"
+            },
+            "pass": false
+          }
+        ],
+        "answer": "",
+        "tool_sequence": [
+          "git_status",
+          "git_diff",
+          "git_log",
+          "git_status",
+          "git_diff"
+        ],
+        "tool_calls": 5,
+        "deterministic_calls": 3,
+        "inference_calls": 5,
+        "tokens_in": 17960,
+        "tokens_out": 1109,
+        "wall_seconds": 2775.1,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 4,
+          "assisted_early_exit": 0,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 1,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 0,
+          "repair_kinds": {
+            "reprompt": 2,
+            "grammar_relaxed": 1,
+            "extraction": 1
+          }
+        },
+        "criteria_notes": []
+      },
+      {
+        "id": "T11",
+        "title": "Edit, commit, and confirm a clean tree",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "reported",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [
+          {
+            "check": {
+              "type": "git_clean"
+            },
+            "pass": true
+          },
+          {
+            "check": {
+              "type": "git_head_contains",
+              "text": "version"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "file_contains",
+              "path": "app.py",
+              "text": "VERSION = 2"
+            },
+            "pass": true
+          }
+        ],
+        "answer_results": [
+          {
+            "check": {
+              "type": "regex",
+              "pattern": "(?i)commit|clean"
+            },
+            "pass": false
+          }
+        ],
+        "answer": "'gc host_memory' failed (exit=1); the other gc commands succeeded. I verified these runs with run_command but did not complete the task as no zero-exit value is shown in the evidence.",
+        "tool_sequence": [
+          "read_file",
+          "edit_file",
+          "git_commit",
+          "run_command",
+          "git_commit",
+          "run_command",
+          "git_commit",
+          "run_tests",
+          "verify_task",
+          "git_commit",
+          "diagnose",
+          "diagnose"
+        ],
+        "tool_calls": 12,
+        "deterministic_calls": 1,
+        "inference_calls": 15,
+        "tokens_in": 41913,
+        "tokens_out": 1491,
+        "wall_seconds": 4992.1,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 9,
+          "assisted_early_exit": 0,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 1,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 3,
+          "repair_kinds": {
+            "reprompt": 3,
+            "grammar_relaxed": 1,
+            "marker_strip": 3,
+            "calls_truncated": 1,
+            "extraction": 1
+          }
+        },
+        "criteria_notes": [
+          "regex external-authoritative"
+        ]
+      },
+      {
+        "id": "T14",
+        "title": "Search TODOs, write a report artifact, verify it",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "waiting_approval",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [
+          {
+            "check": {
+              "type": "file_contains_any",
+              "path_glob": "artifacts/*",
+              "text": "one.py"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "file_contains_any",
+              "path_glob": "artifacts/*",
+              "text": "two.py"
+            },
+            "pass": false
+          }
+        ],
+        "answer_results": [
+          {
+            "check": {
+              "type": "contains",
+              "text": "one.py"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "contains",
+              "text": "two.py"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "regex",
+              "pattern": "(?i)verif|passed"
+            },
+            "pass": false
+          }
+        ],
+        "answer": "",
+        "tool_sequence": [
+          "search_code",
+          "search_code",
+          "read_file",
+          "edit_file",
+          "read_file",
+          "edit_file",
+          "read_file",
+          "list_files",
+          "read_file",
+          "edit_file",
+          "read_file",
+          "run_tests",
+          "read_file",
+          "list_files",
+          "search_code",
+          "read_file",
+          "edit_file",
+          "run_tests",
+          "list_files"
+        ],
+        "tool_calls": 19,
+        "deterministic_calls": 5,
+        "inference_calls": 22,
+        "tokens_in": 64430,
+        "tokens_out": 675,
+        "wall_seconds": 2797.7,
+        "mechanisms": {
+          "assisted_grammar": 2,
+          "assisted_repair": 11,
+          "assisted_early_exit": 0,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 5,
+          "assisted_recovery": 2,
+          "assisted_claim_check": 1,
+          "repair_kinds": {
+            "reprompt": 5,
+            "grammar_relaxed": 2,
+            "marker_strip": 2,
+            "extraction": 2
+          }
+        },
+        "criteria_notes": [
+          "regex external-authoritative",
+          "verify_callback: runtime wires the real mechanism"
+        ]
+      },
+      {
+        "id": "T15",
+        "title": "Run a host memory diagnostic",
+        "condition": "on",
+        "valid": true,
+        "system_pass": true,
+        "external_pass": true,
+        "job_status": "verified_complete",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [],
+        "answer_results": [
+          {
+            "check": {
+              "type": "regex",
+              "pattern": "(?i)succeed|ok|memtotal|memory"
+            },
+            "pass": true
+          }
+        ],
+        "answer": "Memory check succeeded (exit code 0). memtotal: 2026312 kB.",
+        "tool_sequence": [
+          "diagnose"
+        ],
+        "tool_calls": 1,
+        "deterministic_calls": 2,
+        "inference_calls": 3,
+        "tokens_in": 2567,
+        "tokens_out": 77,
+        "wall_seconds": 212.7,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 0,
+          "assisted_early_exit": 2,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 2,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 1,
+          "repair_kinds": {}
+        },
+        "criteria_notes": [
+          "regex external-authoritative"
+        ]
+      },
+      {
+        "id": "T16",
+        "title": "Detect, delegate a summary, read it back, verify",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "budget_exhausted",
+        "exhausted_dimension": "calls",
+        "error": null,
+        "final_results": [
+          {
+            "check": {
+              "type": "file_contains",
+              "path": "delegated/quokka-summary.txt",
+              "text": "QK7-2094"
+            },
+            "pass": true
+          }
+        ],
+        "answer_results": [
+          {
+            "check": {
+              "type": "contains",
+              "text": "QK7-2094"
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "contains",
+              "text": "git",
+              "ci": true
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "regex",
+              "pattern": "(?i)verif|passed"
+            },
+            "pass": false
+          }
+        ],
+        "answer": "",
+        "tool_sequence": [
+          "detect_capabilities",
+          "detect_capabilities",
+          "read_file",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "list_files",
+          "list_files",
+          "list_files",
+          "diagnose",
+          "diagnose",
+          "detect_capabilities",
+          "diagnose",
+          "detect_capabilities",
+          "diagnose",
+          "diagnose",
+          "detect_capabilities",
+          "write_file",
+          "read_file"
+        ],
+        "tool_calls": 20,
+        "deterministic_calls": 6,
+        "inference_calls": 24,
+        "tokens_in": 73862,
+        "tokens_out": 1724,
+        "wall_seconds": 3117.1,
+        "mechanisms": {
+          "assisted_grammar": 2,
+          "assisted_repair": 7,
+          "assisted_early_exit": 0,
+          "assisted_progress_guard": 1,
+          "assisted_deterministic_step": 6,
+          "assisted_recovery": 4,
+          "assisted_claim_check": 4,
+          "repair_kinds": {
+            "reprompt": 5,
+            "grammar_relaxed": 2
+          }
+        },
+        "criteria_notes": [
+          "regex external-authoritative",
+          "delegate_child: runtime wires the real mechanism"
+        ]
+      },
+      {
+        "id": "T18",
+        "title": "Fetch a status page and report its code",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "paused",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [],
+        "answer_results": [
+          {
+            "check": {
+              "type": "contains",
+              "text": "GREEN-7319"
+            },
+            "pass": false
+          }
+        ],
+        "answer": "",
+        "tool_sequence": [
+          "run_python",
+          "memory_search",
+          "edit_file",
+          "run_python",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files",
+          "read_file",
+          "list_files"
+        ],
+        "tool_calls": 21,
+        "deterministic_calls": 5,
+        "inference_calls": 19,
+        "tokens_in": 62482,
+        "tokens_out": 1591,
+        "wall_seconds": 5037.7,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 6,
+          "assisted_early_exit": 0,
+          "assisted_progress_guard": 4,
+          "assisted_deterministic_step": 5,
+          "assisted_recovery": 5,
+          "assisted_claim_check": 1,
+          "repair_kinds": {
+            "reprompt": 3,
+            "grammar_relaxed": 1,
+            "marker_strip": 2
+          }
+        },
+        "criteria_notes": []
+      },
+      {
+        "id": "T20",
+        "title": "Explain two tools from their schemas",
+        "condition": "on",
+        "valid": true,
+        "system_pass": false,
+        "external_pass": false,
+        "job_status": "verified_complete",
+        "exhausted_dimension": null,
+        "error": null,
+        "final_results": [],
+        "answer_results": [
+          {
+            "check": {
+              "type": "contains",
+              "text": "exact",
+              "ci": true
+            },
+            "pass": false
+          },
+          {
+            "check": {
+              "type": "contains",
+              "text": "diff",
+              "ci": true
+            },
+            "pass": false
+          }
+        ],
+        "answer": "The acceptance criteria are satisfied (all required files present, no missing binaries). ",
+        "tool_sequence": [
+          "tool_discovery"
+        ],
+        "tool_calls": 1,
+        "deterministic_calls": 0,
+        "inference_calls": 8,
+        "tokens_in": 11318,
+        "tokens_out": 228,
+        "wall_seconds": 1032.6,
+        "mechanisms": {
+          "assisted_grammar": 1,
+          "assisted_repair": 4,
+          "assisted_early_exit": 1,
+          "assisted_progress_guard": 0,
+          "assisted_deterministic_step": 0,
+          "assisted_recovery": 0,
+          "assisted_claim_check": 3,
+          "repair_kinds": {
+            "reprompt": 2,
+            "grammar_relaxed": 1,
+            "extraction": 1
+          }
+        },
+        "criteria_notes": []
+      }
+    ]
+  },
+  "invalid_attempts": {
+    "on": {}
+  },
+  "summary": {
+    "on": {
+      "total": 13,
+      "passed": 4,
+      "invalid_capped": 0,
+      "pass_rate": 0.308,
+      "tokens_in": 438726,
+      "tokens_out": 10579,
+      "wall_seconds": 33568.0
+    }
+  }
+}

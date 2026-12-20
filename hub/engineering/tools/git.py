@@ -11,7 +11,9 @@ from .. import policy as _policy
 
 
 def _git(ctx, argv, timeout=60):
-    if not os.path.isdir(os.path.join(ctx.workspace, ".git")):
+    # .git is a directory in a normal clone and a file in a
+    # linked worktree; both are valid repositories.
+    if not os.path.exists(os.path.join(ctx.workspace, ".git")):
         return {"ok": False, "exit_code": None, "stdout": "",
                 "stderr": "workspace is not a git repository",
                 "not_a_repo": True}

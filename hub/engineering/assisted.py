@@ -53,6 +53,7 @@ from . import verifier as _verifier
 MAX_CALLS_PER_TURN = 4
 MAX_REPAIRS_PER_STEP = 2
 MAX_FINISH_DIRECTIVES = 3
+MAX_CONTEXT_RESETS_PER_TASK = 1
 STAGNATION_DIRECTIVE_AT = 2
 STAGNATION_PAUSE_AT = 4
 
@@ -124,6 +125,43 @@ def build_finish_response_format():
                                    "minLength": 1}},
                     "required": ["finish"],
                     "additionalProperties": False}}}
+
+
+def build_calls_response_format(schemas):
+    """Calls-only response format for directed tool turns.
+
+    When finish attempts keep failing because evidence or
+    work is missing, the only correct turn is tool calls.
+    Constraining to ``{"calls": [...]}`` removes the finish
+    branch so the model must act instead of re-stating prose.
+    """
+    variants = [_tool_call_schema(s) for s in (schemas or [])]
+    return {"type": "json_schema",
+            "json_schema": {
+                "name": "assisted_calls",
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "calls": {"type": "array", "minItems": 1,
+                                  "maxItems": MAX_CALLS_PER_TURN,
+                                  "items": {"anyOf": variants}}},
+                    "required": ["calls"],
+                    "additionalProperties": False}}}
+
+
+def calls_contract_text(schemas):
+    """System-prompt block for a directed tool turn."""
+    names = []
+    for schema in schemas or []:
+        fn = (schema or {}).get("function") or {}
+        if fn.get("name"):
+            names.append(fn["name"])
+    return ("[assisted mode] The task cannot finish yet: "
+            "evidence or work is missing. Reply with exactly "
+            "one JSON object: {\"calls\": [{\"tool\": \"<name>\", "
+            "\"arguments\": {...}}]} using one or more of the "
+            "offered tools (%s). Do not finish yet."
+            % (", ".join(names) or "none"))
 
 
 def finish_contract_text():
@@ -592,7 +630,69 @@ def evidence_entries(store, job_id, task_id=None):
             continue
         entries.append((row.get("tool") or "", _result_text(result),
                         row))
+    # Verification outcomes are independent evidence too: when
+    # the latest verification round passes every non-text
+    # criterion, "verification passed" is a grounded fact the
+    # finish may state (text criteria asking for a pass
+    # confirmation ground on the verifier's own rows, never
+    # on model prose).
+    try:
+        verifications = store.list_verifications(job_id)
+    except Exception:
+        verifications = []
+    if verifications:
+        latest = {}
+        for row in verifications:
+            try:
+                criterion = json.loads(
+                    row.get("criterion_json") or "{}")
+            except Exception:
+                continue
+            key = json.dumps(criterion, sort_keys=True)
+            latest[key] = (criterion, bool(row.get("passed")))
+        non_text = [(c, p) for c, p in latest.values()
+                    if c.get("type") != "text_contains"]
+        if non_text and all(p for _c, p in non_text):
+            entries.append(("verification",
+                            "verification passed", {}))
     return entries
+
+
+def _criterion_line(criterion):
+    ctype = criterion.get("type") or "criterion"
+    bits = [ctype]
+    for key in ("path", "text", "command"):
+        value = criterion.get(key)
+        if value:
+            bits.append("%s=%s" % (key, str(value)[:80]))
+    return " ".join(bits)
+
+
+def reset_digest(objective, criteria, pending, evidence):
+    """Compact state summary for a context reset.
+
+    Built only from the objective, the operator/planner criteria,
+    and journaled tool evidence — nothing task-keyed. Pending
+    criteria are named so the fresh context starts aimed at what
+    is actually unmet; the last evidence lines carry the facts
+    the model had already gathered before its turns degenerated.
+    """
+    lines = ["Objective: %s" % str(objective or "")[:300]]
+    pending = list(pending or [])
+    if pending:
+        lines.append("Unmet criteria:")
+        for criterion in pending[:8]:
+            lines.append("- %s" % _criterion_line(criterion))
+    else:
+        lines.append("Unmet criteria: none cheap-checkable; "
+                     "verification decides.")
+    tail = list(evidence or [])[-4:]
+    if tail:
+        lines.append("Evidence gathered so far:")
+        for tool, text, _row in tail:
+            lines.append("- %s: %s" % (tool or "tool",
+                                       str(text or "")[:300]))
+    return "\n".join(lines)
 
 
 def _numbers_in(text):
@@ -699,7 +799,23 @@ def evidence_line_for(needle, evidence, max_chars=240):
             if needle_in_text(needle, line):
                 if not best or len(line) < len(best):
                     best = line
-    return best
+    if best:
+        return best
+    # Long single-line results (JSON blobs) carry the needle
+    # without a short line: quote a bounded verbatim window
+    # around the occurrence instead of giving up.
+    needle_text = str(needle or "")
+    if not needle_text:
+        return ""
+    for _tool, text, _row in evidence or []:
+        haystack = str(text or "")
+        idx = haystack.lower().find(needle_text.lower())
+        if idx < 0:
+            continue
+        start = max(0, idx - 100)
+        end = min(len(haystack), idx + len(needle_text) + 100)
+        return haystack[start:end].replace("\n", " ").strip()
+    return ""
 
 
 def compose_grounded_finish(criteria, evidence, verifier_results):
@@ -812,6 +928,41 @@ def _command_evidence_ok(journal):
                       "git_commit"):
             last_test_ok = False
     return last_test_ok
+
+
+def unmet_criteria_hints(store, job_id, workspace, criteria,
+                         evidence, journal):
+    """Concrete next-action hints for unmet criteria.
+
+    Used by the progress guard: a generic "take a different
+    action" directive does not break a read/list loop; naming
+    the missing file or evidence does.
+    """
+    _maybe, pending = cheap_criteria_state(
+        store, job_id, workspace, criteria, evidence, journal)
+    hints = []
+    for criterion in pending:
+        ctype = criterion.get("type") or ""
+        path = criterion.get("path") or ""
+        text = criterion.get("text") or ""
+        if ctype in ("file_exists", "artifact_exists"):
+            hints.append("file %r does not exist yet; create "
+                         "it (write_file)" % path)
+        elif ctype == "file_contains":
+            hints.append("file %r must contain %r; write or "
+                         "edit it" % (path, text))
+        elif ctype == "file_not_contains":
+            hints.append("file %r must not contain %r; edit it"
+                         % (path, text))
+        elif ctype == "text_contains":
+            hints.append("no evidence yet for %r; gather it "
+                         "with a tool" % text)
+        elif ctype == "command_exit_zero":
+            hints.append("run the tests/command so it exits "
+                         "zero")
+        else:
+            hints.append("criterion %s is unmet" % ctype)
+    return hints
 
 
 def workspace_signature(workspace, max_files=200):
@@ -943,6 +1094,52 @@ def _arithmetic_span(text):
     return span
 
 
+def _extract_unified_diff(text, workspace, path):
+    """Extract the first unified-diff block from objective text.
+
+    The objective text concatenates goal/title/description, so
+    a supplied diff can be followed (even glued mid-line) by
+    repeated prose. Collect only hunk lines, then repair
+    context/removal lines polluted by glued prose by matching
+    them against the target file's actual lines (patch fuzz).
+    Returns the diff text or None.
+    """
+    lines = (text or "").splitlines()
+    start = None
+    for idx, line in enumerate(lines):
+        if re.match(r"@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", line):
+            start = idx
+            break
+    if start is None:
+        return None
+    block = []
+    for line in lines[start:]:
+        if re.match(r"@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", line) \
+                or line[:1] in (" ", "+", "-", "\\"):
+            block.append(line)
+        else:
+            break
+    try:
+        with open(os.path.join(workspace, path), encoding="utf-8",
+                  errors="replace") as f:
+            file_lines = f.read().splitlines()
+    except OSError:
+        file_lines = []
+    cleaned = []
+    for line in block:
+        if line[:1] in (" ", "-") and file_lines:
+            content = line[1:]
+            if content not in file_lines:
+                prefix = max(
+                    (fl for fl in file_lines
+                     if fl and content.startswith(fl)),
+                    key=len, default=None)
+                if prefix is not None:
+                    line = line[:1] + prefix
+        cleaned.append(line)
+    return "\n".join(cleaned) + "\n"
+
+
 def _csv_aggregate_step(text, path, workspace):
     """Templated Python aggregate over a CSV column, or None."""
     lowered = (text or "").lower()
@@ -1045,14 +1242,15 @@ def classify_objective(text, workspace, criteria=None):
 
     # Apply a supplied unified diff.
     if "@@ " in text and files:
-        diff_start = text.find("@@")
-        diff = text[diff_start:].strip()
-        return {"kind": "apply_diff",
-                "steps": [_mk_call("patch_file",
-                                   {"path": files[0], "diff": diff})],
-                "rationale": "objective supplies a unified diff "
-                             "for %s" % files[0],
-                "search_term": None}
+        diff = _extract_unified_diff(text, workspace, files[0])
+        if diff:
+            return {"kind": "apply_diff",
+                    "steps": [_mk_call("patch_file",
+                                       {"path": files[0],
+                                        "diff": diff})],
+                    "rationale": "objective supplies a unified diff "
+                                 "for %s" % files[0],
+                    "search_term": None}
 
     # Fetch a named URL.
     url_match = _URL_RE.search(text)
@@ -1082,10 +1280,23 @@ def classify_objective(text, workspace, criteria=None):
                  r"\btests?\b", lowered) or re.search(
             r"\btests?\s+(are\s+)?failing\b", lowered) or re.search(
             r"\btest suite\b", lowered):
+        steps = []
+        rationale = "running the test suite is mechanical diagnosis"
+        if files and re.search(
+                r"\b(fix|edit|change|update|modify|repair)\b",
+                lowered):
+            # Reading the named files before editing them is
+            # mechanical preparation; the edit itself stays
+            # judgment. Read first: it needs no sandbox and
+            # grounds the model's fix in the actual code.
+            steps.extend(_mk_call("read_file", {"path": path})
+                         for path in files[:2])
+            rationale = ("reading the named files is mechanical "
+                         "preparation; " + rationale)
+        steps.append(_mk_call("run_tests", {}))
         return {"kind": "run_tests",
-                "steps": [_mk_call("run_tests", {})],
-                "rationale": "running the test suite is mechanical "
-                             "diagnosis",
+                "steps": steps,
+                "rationale": rationale,
                 "search_term": None}
 
     # Host diagnostic by keyword.
@@ -1250,6 +1461,26 @@ def followup_steps(classification, step_results, text="",
             if os.path.isfile(os.path.join(workspace, candidate)):
                 return [_mk_call("read_file", {"path": candidate})]
         return []
+    if kind == "run_tests" and workspace:
+        # After a test run (pass, fail, or sandbox error), read
+        # named existing files the objective points at that
+        # have not been read yet: the fix judgment needs the
+        # code in context.
+        read_paths = set()
+        for tool, result_text, _row in step_results or []:
+            if tool in ("read_file", "read_document"):
+                for match in re.finditer(
+                        r'"path":\s*"([^"]+)"', result_text or ""):
+                    read_paths.add(match.group(1))
+        steps = []
+        for path in named_paths(text or "", workspace):
+            if path in read_paths:
+                continue
+            if os.path.isfile(os.path.join(workspace, path)):
+                steps.append(_mk_call("read_file", {"path": path}))
+            if len(steps) >= 2:
+                break
+        return steps
     if kind != "find_file":
         return []
     hit_files = []

@@ -1757,7 +1757,7 @@ failures).
 |---|---|---|---|
 | test20, base 3B | 1/20 | _pending_ | _pending_ |
 | test20, patched base (control) | 0 passed / 18 validly scored / 20 attempted (T15+T19 invalid runner_error rows) | — | — |
-| test20, patched base+LoRA | **9/20** (9 passed / 20 scored; tool-only 13/20 at 1.0, mean 0.684; 0 malformed; parse fails 0/20) | _pending_ | _pending_ |
+| test20, patched base+LoRA | **9/20** (9 passed / 20 scored; tool-only 13/20 at 1.0, mean 0.684; 0 malformed; parse fails 0/20) | **0/20** system completions (7 rows externally correct but unverified) | **13/20** system completions |
 
 **Rescore failure classes → mechanisms.** The patched-LoRA
 bare rescore (9/20, up from 2/20 unpatched) eliminated the
@@ -1769,13 +1769,92 @@ error re-prompt), final_state_fail + answer_fail
 (verification feedback + claim grounding). One runner_error
 (infra) is excluded from mechanism claims.
 
-_Measurement in flight: patched base+LoRA is the headline
-condition (off,on), queued behind the LoRA track's
-patched-base control leg under the runner's gate; the base
-condition follows. This section will be updated with
-per-task outcomes, per-mechanism saves against the classes
-above, tokens/time, and the honest list of remaining
-failures (choice vs judgment errors)._
+**Final measurement (2026-12-19/20).** Patched base+LoRA,
+system-level verified completion: **assist OFF 0/20,
+assist ON 13/20** (bare skill baseline unchanged: 9/20
+full, 13/19 tool-only). OFF is stricter than the bare
+harness — the runtime requires independent verification,
+and 7 OFF rows (T04, T12, T13, T14, T15, T18, T19) stated
+externally-correct answers but failed verification or
+finish discipline. ON passes: T01, T02, T03, T04, T07,
+T09, T12, T13, T15, T17, T18, T19, T20. Per-mechanism
+saves (passed ON, failed OFF, mechanism fired): router
+12, early exit 13, grammar 12, repair 5 (marker-strip
+decisive on T02), claim check 5, evidence finish 2 (T02,
+T20 — evidence-composed answers, disclosed separately
+from model-finished passes). Iteration added, each from
+a measured failure class: directed finish/tool turns,
+degenerate-turn grammar relaxation (latched), transport
+backoff, evidence finish at any budget exhaustion,
+capability degradation, self-contained git workspaces,
+progress-guard criterion hints, syntax feedback on
+Python writes, edit-ambiguity suggestions, call-group
+truncation, verification feedback naming the failing
+command, approval-gated tools as feedback, verification
+outcomes as evidence, network category grant, evidence
+windows for long results. Harness budgets were widened
+mid-measurement (max_calls 12→24, max_seconds
+5400→14400; disclosed in result files; earlier rows keep
+original budgets).
+
+**Honest ceiling: 13/20.** The 7 remaining failures
+(T05, T06, T08, T10, T11, T14, T16) reproduce across two
+independent full-code runs in three judgment/generation
+classes no general harness mechanism closes:
+state-changing action refusal (guard hints name the
+unmet file criterion; the model never writes/edits),
+feedback-application failure (the exact unique edit /
+failing argv is named; the model repeats the failing
+action), and generation corruption (marker-stripped
+content remains semantically garbage). Every
+format/routing/validation/bookkeeping class is closed.
+Full evidence:
+`benchmarks/tool-usage/results/CEILING_EVIDENCE_i11clean.md`.
+Raising the ceiling needs a stronger worker (run-3
+retrain with trainable embeddings, or the 3060 7B path).
+
+### 12. Embedding-assist measurement + predictive calibration (2026-12-16/18)
+
+The §6/§7 flags got their measurement. **Predictive calibration**
+(`benchmarks/tool-usage/results/predictive-calibration.md`): 61 terminal
+outcomes (47 base-3B, 12 unknown-model, 2 Gemma; 12 task groups),
+leave-one-out and leave-one-task-out against the shipped estimator
+(K=12, MIN_SIM 0.20, MIN_NEIGHBORS 6, MIN_MODEL_EVIDENCE 3).
+Leave-one-task-out: coverage 51/61, hit rate 0.843, Brier 0.089;
+confident route-away (p<0.4) was 10/10 actual failures; the top bucket
+[0.75–1] succeeded 0.909 (n=33) while mid buckets were small-n and
+miscalibrated downward. Strong route-away signal, weak precise
+probability; meaningful calibration needs ≥30 outcomes/model across
+≥15 task shapes.
+
+**Assist A/B** (base Qwen2.5-Coder-3B, 12-task suite, seed-bank
+Jaccard 0.167; full table in
+`benchmarks/tool-usage/results/assist-ab-verdict.md`): OFF **2/12**,
+ON **0/10 valid** (t01/t04 transport-invalid-exhausted, recorded
+unpaired). On paired valid rows ON lost both OFF passes (t06, t11)
+and gained none. Assist was verifiably active (3 examples/task,
+10–12 of 31 tools presented, key tools present in the presented sets,
+zero gated-out attempts); the failure mode was inaction — the base 3B
+mostly stopped after one call with no tool use. ON's lower
+failed-call rate (0.20 vs 0.466), zero off-path rate, and −89%
+tokens-in are denominator artifacts of doing less, not evidence of
+better tool use. Wall times include gate waits/restarts across 11
+reboots and are not latency-comparable.
+
+**Defaults: both flags stay OFF.** `embedding_assist` flips only after
+a re-measure with a stronger WORKER or a presentation retune shows a
+completion gain. `predictive_routing` flips only after the
+predictive-vs-reactive A/B (fixture staged; no box window opened
+after the assisted-mode measurement — sys_measure held priority
+throughout) shows saved budget without lost completions. Screenshots:
+`22-assist-telemetry.png` (assist surfacing: 12/31 tools presented,
+examples/code chunks retrieved, calibration line) and
+`23-backup-proposal.png` (backup-pick proposal card). (Two files
+numbered 22 exist — a parallel-worker collision, left as is.)
+Measurement-infra fix along the way: server restarts now retry
+through the window gate (fb55fd1) after a 320 s model load beat the
+suite runner's 300 s ready deadline and killed a run mid-ON;
+conditions, budgets, and scoring unchanged.
 
 ## Standing rules
 

@@ -35,3 +35,39 @@ closed). Box gate used obtainable memory
 balloon makes a literal MemAvailable > 3.5 GB
 unreachable on this VM (verified by controlled
 allocation probe, 2026-12-13).
+
+## qwen25-coder-3b-lora-r1 — 2026-12-15T11:20:56Z
+
+- Model: `Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf` (Q4_K_M, sha256 `724fb256bec1…`), ctx 8192, LoRA: `tool-lora-3b.gguf`
+- Tool-call probe: structured=0 content_parsed=0 parse_failures=0 (12.0s)
+- Passed **0/4**; first-tool correct 0%; key tools 0%; parse failures 0 (0.00/call); failed tool calls 0%; loops in 0 task(s); cliff: t11 (git-status, level 2)
+
+| Task | Lvl | Pass | Tools | Failed | Parse fail | Loops | Calls | Tok in/out | Wall s |
+|---|---|---|---|---|---|---|---|---|---|
+| t11 git-status | 2 | FAIL | 0 | 0 | 0 | 0 | 4 | 13855/1172 | 1293 |
+| t08 fix-one-defect | 2 | FAIL | 0 | 0 | 0 | 0 | 5 | 7572/1054 | 1276 |
+| t09 find-and-fix | 2 | FAIL | 0 | 0 | 0 | 0 | 3 | None/None | 4 |
+| t10 script-from-spec | 2 | FAIL | 0 | 0 | 0 | 0 | 3 | None/None | 3 |
+
+## qwen25-coder-3b-lora-r1 — 2026-12-15T12:59:43Z
+
+- Model: `Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf` (Q4_K_M, sha256 `724fb256bec1…`), ctx 8192, LoRA: `tool-lora-3b.gguf`
+- Tool-call probe: structured=0 content_parsed=0 parse_failures=0 (10.4s)
+- Passed **0/3**; first-tool correct 0%; key tools 0%; parse failures 0 (0.00/call); failed tool calls 0%; loops in 0 task(s); cliff: t08 (fix-one-defect, level 2)
+
+| Task | Lvl | Pass | Tools | Failed | Parse fail | Loops | Calls | Tok in/out | Wall s |
+|---|---|---|---|---|---|---|---|---|---|
+| t08 fix-one-defect | 2 | FAIL | 0 | 0 | 0 | 0 | 4 | 15281/1107 | 2234 |
+| t09 find-and-fix | 2 | FAIL | 0 | 0 | 0 | 0 | 3 | 370/1024 | 648 |
+| t10 script-from-spec | 2 | FAIL | 0 | 0 | 0 | 0 | 3 | None/None | 4 |
+
+## qwen25-coder-3b-lora-r1 — 2026-12-15T15:56:44Z
+
+- Model: `Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf` (Q4_K_M, sha256 `724fb256bec1…`), ctx 8192, LoRA: `tool-lora-3b.gguf`
+- Tool-call probe: structured=0 content_parsed=0 parse_failures=0 (9.3s)
+- Passed **0/2**; first-tool correct 0%; key tools 0%; parse failures 0 (0.00/call); failed tool calls 0%; loops in 0 task(s); cliff: t09 (find-and-fix, level 2)
+
+| Task | Lvl | Pass | Tools | Failed | Parse fail | Loops | Calls | Tok in/out | Wall s |
+|---|---|---|---|---|---|---|---|---|---|
+| t09 find-and-fix | 2 | FAIL | 0 | 0 | 0 | 0 | 5 | 7854/1050 | 1827 |
+| t10 script-from-spec | 2 | FAIL | 0 | 0 | 0 | 0 | 3 | None/None | 4 |

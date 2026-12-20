@@ -73,3 +73,23 @@ LoRA has priority (ports 11462-64). Gate: obtainable RAM (MemAvailable+Balloon) 
 - At 15:52Z sys_measure was on label lora-patched-i5 (on=2/5). A/B runner gate-waiting (mem ~1.7-2.0 GB) regardless.
 - Retry fix proven live: "server restart attempt 1 failed: llama-server did not become ready" -> gate-wait, no run death.
 - Check-in routine now: aggregates + watcher log tail + sys-measure active? CONT only when sys_measure inactive; relaunch runner+embed after reboots (watcher re-pauses if sys_measure active — fine).
+
+## Check-in 2026-12-17 ~20:25Z
+- ON rows 5: t01 unpaired, t02 FAIL, t03 FAIL (1 call, 5974s), t04 unpaired, t05 FAIL. Runner held at t06 by finisher watcher while sys_measure runs lora-patched-i5 (on=3/8 since ~18:58Z; its tasks are also slow). Reboots today: 03:30, 05:14, 08:01, 10:15, 12:04, 13:55, 16:02, 17:42Z.
+- Remaining ON tasks: t06, t07, t12, t11, t08, t09, t10. t06+t11 are the OFF-passing pair — the discriminating rows for the verdict.
+
+## Check-in 2026-12-17 ~21:30Z
+- ON t06 FAIL recorded (1 call, 11621s) — t06 was an OFF PASS. Paired valid rows so far: t02 F/F, t03 F/F, t05 F/F, t06 P->F. t01/t04 unpaired. Remaining: t07, t12, t11 (OFF pass), t08, t09, t10.
+- Reboot 21:27Z; runner+embed relaunched (runner 1926). sys_measure i5 still on=3/8.
+
+## Check-in 2026-12-18 ~04:05Z
+- ON t11 FAIL (2 calls, 8086s) — both OFF-passing tasks (t06, t11) lost under ON. Paired valid: t02/t03/t05/t07/t12 F/F, t06/t11 P->F. t01/t04 unpaired. Remaining: t08, t09, t10.
+- Reboot 03:59Z; runner+embed relaunched (1914). Verdict shaping: ON shows no pass gain and loses both OFF passes on paired rows; check tokens/off-path deltas at aggregation before final default call.
+
+## FINAL 2026-12-18 ~10:55Z — A/B complete, verdict written
+- ON complete: 12 rows, 0 passed (t01/t04 invalid-exhausted unpaired; 10 valid). OFF 2/12. Paired valid: OFF 2/10, ON 0/10; both OFF passes (t06, t11) lost under ON, no gains.
+- Mechanism check (ON store events): presented sets contained key tools (git_status t11; run_python/run_tests t06); gated_out_calls=0; guidance_examples=3/task. Failure mode = inaction (1-call, tools=[] fails), not gating hiding tools.
+- Verdict: benchmarks/tool-usage/results/assist-ab-verdict.md; PROGRESS §12. Defaults: embedding_assist OFF, predictive_routing OFF (flip only on re-measure/A-B evidence).
+- Predictive A/B: NOT run — no window opened (sys_measure lora-patched-i5 still running, on=3/10). Fixture staged above; report as pending.
+- Suite: 859 ran, FAILED (errors=1, skipped=1). The error is QemuGuestIntegrationTests setUpClass: guest not ready in 420s — the suite process itself was SIGSTOPped mid-run by the finisher watcher under sys_measure contention, freezing the guest boot window; environmental, unrelated to this finisher's changes (benchmark runner retry + docs). Embedding/predictive tests green (34 OK).
+- Screenshots already present: 22-assist-telemetry.png, 23-backup-proposal.png.

@@ -1174,6 +1174,11 @@ class Runtime:
             "claim_attempts": 0,
             "finish_directives": 0,
             "finish_only_pending": False,
+            "degenerate_streak": 0,
+            "context_resets": 0,
+            "grammar_relaxed": False,
+            "tool_only_pending": False,
+            "verify_fail_streak": 0,
             "stagnation": 0,
             "seen_hashes": set(),
             "prev_signature": None,
@@ -1484,19 +1489,31 @@ class Runtime:
             a_state["stagnation"] = 0
             return None
         a_state["stagnation"] += 1
-        if a_state["stagnation"] == _assisted.STAGNATION_DIRECTIVE_AT:
+        if a_state["stagnation"] in (
+                _assisted.STAGNATION_DIRECTIVE_AT,
+                _assisted.STAGNATION_PAUSE_AT - 1):
+            evidence = _assisted.evidence_entries(
+                self.store, job_id, task["id"])
+            hints = _assisted.unmet_criteria_hints(
+                self.store, job_id, job.get("workspace") or "",
+                task["criteria"], evidence,
+                self.store.journal_list(job_id))
+            hint_text = (" Unmet criteria: %s." % "; ".join(hints)
+                         if hints else "")
             messages.append({"role": "user", "content":
                              "[no progress] The last steps changed "
                              "nothing in the workspace and added no "
-                             "new evidence. Take a different action "
-                             "that changes state or gathers the "
-                             "missing evidence for the unmet "
-                             "criteria, or finish if they are met."})
+                             "new evidence.%s Take a state-changing "
+                             "action toward an unmet criterion "
+                             "(write, edit, or run something), not "
+                             "another read or list; or finish if "
+                             "the criteria are met." % hint_text})
             self.store.add_event(
                 job_id, "assisted_progress_guard",
                 "stagnation directive at step %d" % step,
                 task_id=task["id"],
-                data={"stagnation": a_state["stagnation"]})
+                data={"stagnation": a_state["stagnation"],
+                      "hints": hints})
             self.store.update_job(job_id, messages=messages)
             a_state["stagnation_escalated"] = True
             return None
@@ -1573,6 +1590,7 @@ class Runtime:
                               "tool": "finish"})
                 message["content"] = cleaned
                 message.pop("tool_calls", None)
+                a_state["degenerate_streak"] = 0
                 result["message"] = message
                 return "finish"
             else:
@@ -1588,6 +1606,30 @@ class Runtime:
                         data={"kind": "extraction", "notes": notes})
         if not calls:
             if _assisted.is_degenerate_turn(content):
+                a_state["degenerate_streak"] = \
+                    a_state.get("degenerate_streak", 0) + 1
+                if a_state["degenerate_streak"] >= 2 \
+                        and not a_state.get("grammar_relaxed") \
+                        and not a_state.get("finish_only_pending"):
+                    # Grammar turns collapsed to empty output
+                    # repeatedly: relax the grammar for the
+                    # next turn and let the repair layer
+                    # validate native tool calls instead.
+                    a_state["grammar_relaxed"] = True
+                    self.store.add_event(
+                        job_id, "assisted_repair",
+                        "grammar relaxed after %d degenerate "
+                        "turns; next turn unconstrained"
+                        % a_state["degenerate_streak"],
+                        task_id=task["id"],
+                        data={"kind": "grammar_relaxed"})
+                    return self._assisted_reprompt(
+                        job_id, task, messages, a_state,
+                        "Your last response was empty. Reply "
+                        "with tool calls for offered tools, or "
+                        "a short summary if the task is "
+                        "complete.",
+                        "degenerate_turn")
                 return self._assisted_reprompt(
                     job_id, task, messages, a_state,
                     "Your last response was empty. Reply with "
@@ -1694,11 +1736,32 @@ class Runtime:
                 "type": "function",
                 "function": {"name": name,
                              "arguments": json.dumps(fixed)}})
+        if len(repaired_calls) > MAX_TOOL_CALLS_PER_TURN:
+            # Over-cap call groups are a format excess, not a
+            # terminal failure: keep the first calls, journal
+            # the truncation; the model can re-issue the rest.
+            dropped = len(repaired_calls) - MAX_TOOL_CALLS_PER_TURN
+            repaired_calls = repaired_calls[:MAX_TOOL_CALLS_PER_TURN]
+            self.store.add_event(
+                job_id, "assisted_repair",
+                "truncated %d excess tool call(s) beyond the "
+                "per-turn cap" % dropped, task_id=task["id"],
+                data={"kind": "calls_truncated",
+                      "dropped": dropped})
         message["tool_calls"] = repaired_calls
         if from_content:
             # The calls were recovered from content; the raw
             # envelope/narration would only pollute history.
             message["content"] = None
+        # A productive turn ends the degenerate streak. The
+        # grammar relaxation latches for the rest of the task:
+        # a model that collapsed under grammar on this task
+        # shape will collapse again, and each collapse costs
+        # two degenerate generations. Directed finish turns
+        # still use the finish grammar.
+        a_state["degenerate_streak"] = 0
+        a_state["tool_only_pending"] = False
+        a_state["verify_fail_streak"] = 0
         result["message"] = message
         return "calls"
 
@@ -1713,9 +1776,67 @@ class Runtime:
             data={"kind": "reprompt", "reason": kind,
                   "attempt": a_state["repair_attempts"]})
         if a_state["repair_attempts"] > _assisted.MAX_REPAIRS_PER_STEP:
+            # Repair burn is invisible to the progress guard (it
+            # only sees executed tool groups), and a job retry
+            # replays the same polluted context shape. One
+            # compact-context reset per task: discard the
+            # degenerate turns, keep the objective, the unmet
+            # criteria, and the gathered evidence, and let the
+            # model start aimed. A second exhaustion fails
+            # honestly as before.
+            if a_state.get("context_resets", 0) < \
+                    _assisted.MAX_CONTEXT_RESETS_PER_TASK:
+                return self._assisted_context_reset(
+                    job_id, task, messages, a_state, kind)
             return "exhausted"
         messages.append({"role": "user",
                          "content": "[assisted repair] %s" % feedback})
+        self.store.update_job(job_id, messages=messages)
+        return "reprompt"
+
+    def _assisted_context_reset(self, job_id, task, messages,
+                                a_state, kind):
+        job = self.store.get_job(job_id)
+        workspace = job.get("workspace") or ""
+        evidence = _assisted.evidence_entries(
+            self.store, job_id, task["id"])
+        journal = self.store.journal_list(job_id)
+        _maybe, pending = _assisted.cheap_criteria_state(
+            self.store, job_id, workspace, task.get("criteria"),
+            evidence, journal)
+        digest = _assisted.reset_digest(
+            a_state.get("objective") or job.get("goal") or "",
+            task.get("criteria"), pending, evidence)
+        fresh = []
+        if messages and (messages[0] or {}).get("role") == "system":
+            fresh.append(messages[0])
+        fresh.append({"role": "user", "content":
+                      "[context reset] Your previous turns made "
+                      "no progress and were discarded. Start "
+                      "from this verified state:\n%s\nTake one "
+                      "action now that changes state toward the "
+                      "unmet criteria, or finish if they are "
+                      "met. Reply with exactly one JSON object: "
+                      "{\"calls\": [{\"tool\": \"<name>\", "
+                      "\"arguments\": {...}}]} for an offered "
+                      "tool, or {\"finish\": \"<summary>\"}."
+                      % digest})
+        messages[:] = fresh
+        a_state["context_resets"] = \
+            a_state.get("context_resets", 0) + 1
+        a_state["repair_attempts"] = 0
+        a_state["degenerate_streak"] = 0
+        self.store.add_event(
+            job_id, "assisted_recovery",
+            "context reset %d after repair exhaustion (%s); "
+            "%d unmet criteria, %d evidence lines carried"
+            % (a_state["context_resets"], kind,
+               len(pending), len(evidence)),
+            task_id=task["id"],
+            data={"kind": "context_reset",
+                  "reason": kind,
+                  "resets": a_state["context_resets"],
+                  "pending": len(pending)})
         self.store.update_job(job_id, messages=messages)
         return "reprompt"
 
@@ -2357,6 +2478,18 @@ class Runtime:
         """Checkpoint, then pause as budget_exhausted with the
         dimension recorded. Counters persist; authorize_more +
         resume continues from exactly here."""
+        if task_id and _assisted.enabled_for(
+                self.store.get_job(job_id)):
+            # The work may already be done: a verified
+            # completion must not be discarded because the
+            # budget ran out before the finish prose landed.
+            task = self.store.get_task(task_id)
+            if task is not None:
+                finished = self._assisted_evidence_finish(
+                    job_id, task, messages, step,
+                    reason="%s budget exhausted" % dimension)
+                if finished is not None:
+                    return finished
         self._checkpoint(job_id, task_id, step, messages)
         message = _BUDGET_MESSAGES.get(
             dimension, "%s budget exhausted" % dimension)
@@ -3114,9 +3247,29 @@ class Runtime:
                     request["response_format"] = \
                         _assisted.build_finish_response_format()
                     request["max_tokens"] = _assisted.FINISH_MAX_TOKENS
+                elif a_state.get("tool_only_pending"):
+                    # Directed tool turn: finish attempts keep
+                    # failing for missing evidence/work, so
+                    # constrain the turn to tool calls only.
+                    request["assisted_calls_only"] = True
+                    request["response_format"] = \
+                        _assisted.build_calls_response_format(
+                            tool_schemas)
+                    request["max_tokens"] = 768
+                elif a_state.get("grammar_relaxed"):
+                    # Degenerate-turn escalation: grammar turns
+                    # collapsed to empty output repeatedly, so
+                    # this turn runs unconstrained with native
+                    # tool calls; the repair layer still
+                    # validates everything it produces.
+                    request["assisted_grammar_relaxed"] = True
+                    request["max_tokens"] = 1024
                 else:
                     request["response_format"] = \
                         _assisted.build_response_format(tool_schemas)
+                    # Bound degenerate whitespace generation:
+                    # tool-call JSON fits well under this cap.
+                    request["max_tokens"] = 768
             try:
                 result = self._call_provider(request, job_id, profile,
                                              disclosure,
@@ -3405,14 +3558,30 @@ class Runtime:
                                     "no evidence yet for %r; gather "
                                     "it with a tool, then state it"
                                     % problem["needle"])
-                        a_state["finish_only_pending"] = True
+                        if all(p["in_evidence"] for p in problems):
+                            # Prose-only fix: evidence exists,
+                            # restate the summary (directed
+                            # finish turn).
+                            a_state["finish_only_pending"] = True
+                            reply_hint = (
+                                "Reply with exactly one JSON "
+                                "object: {\"finish\": "
+                                "\"<summary>\"}.")
+                        else:
+                            # Evidence is missing: finishing
+                            # again cannot help. Direct the
+                            # next turn to tool calls only.
+                            a_state["tool_only_pending"] = True
+                            reply_hint = (
+                                "Use tools to gather the "
+                                "missing evidence first; do "
+                                "not finish yet.")
                         messages.append({"role": "user", "content":
                                          "[claim check] The task "
                                          "cannot finish yet: %s. "
-                                         "Reply with exactly one "
-                                         "JSON object: {\"finish\": "
-                                         "\"<summary>\"}."
-                                         % "; ".join(lines)})
+                                         "%s"
+                                         % ("; ".join(lines),
+                                            reply_hint)})
                         self.store.add_event(
                             job_id, "assisted_claim_check",
                             "; ".join(lines)[:300], task_id=task_id,
@@ -3438,6 +3607,27 @@ class Runtime:
                         reason="claim attempts exhausted")
                     if finished is not None:
                         return finished
+                    if not a_state.get("claim_reset_done"):
+                        # Evidence finish could not compose:
+                        # give the model one fresh round of
+                        # directed-finish attempts rather than
+                        # verifying a deficient claim.
+                        a_state["claim_reset_done"] = True
+                        a_state["claim_attempts"] = 0
+                        a_state["finish_only_pending"] = True
+                        messages.append({
+                            "role": "user", "content":
+                            "[claim check] Your summary still "
+                            "omits grounded values. Restate it "
+                            "including every value the evidence "
+                            "shows. Reply with exactly one JSON "
+                            "object: {\"finish\": \"<summary>\"}."})
+                        self.store.update_job(job_id,
+                                              messages=messages)
+                        failures += 1
+                        self._checkpoint(job_id, task_id, step,
+                                         messages)
+                        continue
                 self.store.add_claim(job_id, claim_text, task_id=task_id)
                 self.store.update_job(job_id, report=claim_text,
                                       messages=messages)
@@ -3464,11 +3654,32 @@ class Runtime:
                 # report at the wrong path) ends unverified
                 # while the model never learns what failed.
                 verify_attempts += 1
+                if assisted:
+                    a_state["verify_fail_streak"] += 1
+                    if a_state["verify_fail_streak"] >= 2:
+                        # Repeated finishes against unmet
+                        # criteria: direct the next turn to
+                        # tool calls only.
+                        a_state["tool_only_pending"] = True
                 if verify_attempts <= 3 and outcome.get("results"):
+                    def _failing_line(r):
+                        criterion = r.get("criterion") or {}
+                        ctype = criterion.get("type") or "?"
+                        detail = r.get("detail") or "failed"
+                        argv = criterion.get("argv")
+                        if argv:
+                            # Name the exact command that must
+                            # pass; "exit=1" alone does not say
+                            # what the command checks.
+                            return "%s [%s]: %s" % (
+                                ctype, " ".join(argv), detail)
+                        if criterion.get("path"):
+                            return "%s %s: %s" % (
+                                ctype, criterion["path"], detail)
+                        return "%s: %s" % (ctype, detail)
+
                     failing = [
-                        "%s: %s" % (
-                            (r.get("criterion") or {}).get("type") or "?",
-                            r.get("detail") or "failed")
+                        _failing_line(r)
                         for r in outcome.get("results") or []
                         if not r.get("passed")]
                     messages.append({"role": "user", "content":
@@ -3714,6 +3925,33 @@ class Runtime:
             decision = _policy.authorize(
                 name, args, job_id, profile, store=self.store,
                 isolation=_executor.isolation_label())
+            if decision.needs_approval and \
+                    (job.get("config") or {}).get("assisted_mode"):
+                # Assisted jobs run autonomously: no operator is
+                # in the loop to approve, so parking in
+                # waiting_approval would end the job. Treat the
+                # gated tool as unavailable feedback; the model
+                # adapts with a different tool.
+                result = {"ok": False,
+                          "error": "tool %s requires operator "
+                                   "approval, which is unavailable "
+                                   "in this autonomous job; use a "
+                                   "different tool" % name,
+                          "category": decision.category}
+                self.store.add_event(
+                    job_id, "assisted_recovery",
+                    "approval-gated tool unavailable: %s" % name,
+                    task_id=task["id"],
+                    data={"kind": "approval_unavailable",
+                          "tool": name})
+                negative = True
+                error_text = result["error"]
+                messages.append({"role": "tool",
+                                 "tool_call_id": call.get("id"),
+                                 "content": _tool_content(name, result)})
+                signatures.append("%s:%s" % (name, _result_hash(args)))
+                result_hashes.append(_result_hash(result))
+                continue
             if decision.needs_approval:
                 approval = self.store.find_approval(job_id, decision.digest)
                 if approval is None or approval["status"] not in ("pending", "approved"):
@@ -3907,6 +4145,26 @@ class Runtime:
                 return outcome
 
             result = _run_once(idem_key)
+            if _assisted.enabled_for(job) and decision.idempotent \
+                    and "isolation unavailable" in str(
+                        result.get("error") or ""):
+                # The sandbox backend failed to start (guest
+                # boot under memory pressure): transient
+                # infrastructure, not a tool verdict. One
+                # delayed retry of the idempotent call.
+                self.store.add_event(
+                    job_id, "assisted_recovery",
+                    "isolation unavailable for %s; retrying "
+                    "once after 30s" % name, task_id=task["id"],
+                    data={"kind": "isolation_retry",
+                          "tool": name})
+                time.sleep(30)
+                retry_key = idem_key + ":isolation-retry"
+                self.store.journal_start(
+                    job_id, name, _policy.redact_value(args),
+                    retry_key, idempotent=True,
+                    task_id=task["id"])
+                result = _run_once(retry_key)
             if result.get("interrupted") or \
                     self.store.interrupt_requested(job_id):
                 # The interrupted (or just-finished) call stays
