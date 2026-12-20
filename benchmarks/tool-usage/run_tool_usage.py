@@ -105,6 +105,7 @@ class LocalServer:
         self.proc = None
         self.model_id = None
         self.binary = None
+        self.lora_adapters = None
 
     def _listener_pid(self):
         try:
@@ -191,6 +192,20 @@ class LocalServer:
             raise SystemExit(
                 "listener cmdline does not name the model: %r"
                 % cmdline[:200])
+        if self.lora and os.path.basename(self.lora) not in cmdline:
+            raise SystemExit(
+                "listener cmdline does not name the LoRA adapter: %r"
+                % cmdline[:200])
+        self.lora_adapters = None
+        if self.lora:
+            try:
+                self.lora_adapters = http_json(
+                    "http://127.0.0.1:%d/lora-adapters" % self.port)
+            except Exception as exc:
+                raise SystemExit(
+                    "LoRA adapters not verifiable: %s" % exc)
+            if not self.lora_adapters:
+                raise SystemExit("server reports no LoRA adapters")
         models = http_json("http://127.0.0.1:%d/v1/models" % self.port)
         data = models.get("data") or []
         self.model_id = data[0]["id"] if data else os.path.basename(
@@ -413,11 +428,14 @@ def run_task(task, profiles, run_root):
         detail += " | protected/heldout files changed"
 
     first_tool = sequence[0] if sequence else None
-    return {
+    row = {
         "id": task["id"], "name": task["name"], "level": task["level"],
         "pass": bool(passed),
         "job_id": job_id,
         "job_status": job.get("status"),
+        "exhausted_dimension": job.get("exhausted_dimension") or None,
+        "provider_errors": sum(
+            1 for e in events if e.get("kind") == "provider_error"),
         "error": error,
         "tool_sequence": sequence,
         "tool_calls": len(journal),
@@ -438,9 +456,42 @@ def run_task(task, profiles, run_root):
         "heldout": heldout,
         "verify_detail": detail,
     }
+    row["valid"] = task_valid(row)
+    return row
+
+
+def task_valid(row):
+    """True when the row measures the model, False when the
+    infrastructure died. budget_exhausted on calls/tokens/
+    seconds/tool_executions is a legitimate model failure and
+    counts. Transport death = retries-dimension exhaustion
+    corroborated by provider_error events (the final provider
+    calls all failed; the model never got to act). Runner
+    crashes, interrupted/cancelled jobs, and provider-config
+    fail-fasts are invalid attempts, never model failures."""
+    err = str(row.get("error") or "")
+    if err.startswith("runner:"):
+        return False
+    status = row.get("job_status")
+    if status in ("interrupted", "cancelled"):
+        return False
+    if status == "failed" and "provider configuration error" in err:
+        return False
+    if status == "budget_exhausted":
+        if row.get("exhausted_dimension") == "retries" \
+                and (row.get("provider_errors") or 0) > 0:
+            return False
+        return True
+    if row.get("tokens_in") is None \
+            and (row.get("provider_errors") or 0) > 0:
+        return False
+    return True
 
 
 def summarize(results):
+    attempted = len(results)
+    invalid = [r for r in results if r.get("valid") is False]
+    results = [r for r in results if r.get("valid") is not False]
     total = len(results)
     passed = sum(1 for r in results if r["pass"])
     by_level = {}
@@ -459,6 +510,9 @@ def summarize(results):
             break
     return {
         "tasks_total": total,
+        "tasks_attempted": attempted,
+        "tasks_invalid": len(invalid),
+        "invalid_ids": [r["id"] for r in invalid],
         "tasks_passed": passed,
         "pass_rate": round(passed / total, 3) if total else None,
         "by_level": {str(k): v for k, v in sorted(by_level.items())},
@@ -612,6 +666,7 @@ def main():
         server.start()
         result["server"]["binary"] = server.binary
         result["server"]["model_id"] = server.model_id
+        result["server"]["lora_adapters"] = server.lora_adapters
         result["server"]["probe"] = server.probe_tool_call()
         print("probe:", json.dumps(result["server"]["probe"]),
               flush=True)
@@ -635,6 +690,8 @@ def main():
             except Exception as exc:
                 r = {"id": task["id"], "name": task["name"],
                      "level": task["level"], "pass": False,
+                     "valid": False, "provider_errors": 0,
+                     "job_status": None, "exhausted_dimension": None,
                      "error": "runner: %s: %s"
                               % (type(exc).__name__, exc),
                      "tool_sequence": [], "tool_calls": 0,
