@@ -380,11 +380,14 @@ CETI is built by **darknet.ca labs** — the lab behind darknet.ca, running sinc
 
 One substrate runs through the whole family: **regula_core** — a secp256k1 node identity (`identity.dat`) and a signed, hash-chained ledger with 64-block checkpoints. The same identity and ledger format carries across every chamber below, so a story sealed in one verifies in another.
 
+One `identity.dat` data cassette loads in every chamber — JSON, raw or hex — and every chamber derives both names for the key (`node-…`/`NODE-…` and `jn1…`/`CETI-…`) plus the same Bitcoin address. Proven 2026-12-17: 30 cross-chamber checks, signatures cross-verify between Python and JS.
+
 - **[ceti-node](https://github.com/virtuehearts/ceti-node)** (this repo) — the sovereign local-first agent node: Hub, Mya agent, Community chain, discovery network, and the CETI code engineering console.
 - **[Jero Terminal](https://github.com/virtuehearts/jero-terminal)** · [play it](https://ceti.darknet.ca/jero-terminal/) — a 14-day-locked terminal story where Mya guides Jero through five endings; every run seals on regula_core.
 - **[StoryBlocks](https://github.com/virtuehearts/StoryBlocks)** · [open it](https://ceti.darknet.ca/storyblocks/) — a self-hosted story engine that seals every story block on the same signed ledger, with a branch map of your choices.
 - **[ceti-homelab / plantlab](https://github.com/virtuehearts/ceti-homelab)** · [visit the greenhouse](https://ceti.darknet.ca/plantlab/) — Mission CETI: Keeping Jero's Plants Alive — a living greenhouse simulation with a visual-novel custodian and a proof-of-work page.
 - **[Mya04](https://github.com/virtuehearts/Mya04)** · [try the demo](https://ceti.darknet.ca/mya04/) — the SICHI browser agent: a 1,364-pattern AIML archive with local Qwen + LoRAs, running entirely in your browser.
+- **[HiveMind // SEAR](https://github.com/virtuehearts/HiveMind)** · [Labs](https://labs.darknet.ca/) — portable EMU memory and signed build receipts, Chamber EMU.
 - **[Labs](https://labs.darknet.ca)** — the CETI family showcase: the four chambers, the artwork, and a live regula_core terminal demo.
 - **[Reiki](https://reiki.darknet.ca)** — a healing-room visual novel where Mya receives a five-chapter session, sealed on regula_core; the real Toronto practice is linked from its footer.
 - **[ceti.darknet.ca](https://ceti.darknet.ca)** · [ceti-node page](https://ceti.darknet.ca/ceti-node/) · [donate](https://ceti.darknet.ca/donate.html) — the hub for the whole family, and how to support it (money, hardware, compute, time).
@@ -397,3 +400,4 @@ One substrate runs through the whole family: **regula_core** — a secp256k1 nod
 ![CETI: Uncensored Node logo](docs/images/logo.svg)
 
 Own the machine, own the data, own the mind. Sovereign AI, from Canada, on your own iron. Welcome to the network.
+
