@@ -1,12 +1,15 @@
 <p align="center">
-  <img src="docs/artwork/beta16_mya_banner.webp" alt="Mya at the JERO-NODE CORE terminal wall, Toronto skyline beyond the window — CETI beta16 banner" width="960">
+  <img src="docs/artwork/ceti-node-chamber-banner.webp" alt="CETI-NODE // THE BRAIN — Mya before the glowing neural core, Toronto beyond the window; the ceti-node chamber banner from labs.darknet.ca" width="960">
 </p>
+
+<p align="center"><strong>CHAMBER: CETI-NODE // THE BRAIN</strong> — one of six linked chambers at <a href="https://labs.darknet.ca">labs.darknet.ca</a>. One identity, one signed ledger, every chamber linked.</p>
 
 <p align="center">
   <a href="https://github.com/virtuehearts/ceti-node/blob/main/README.md"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://github.com/virtuehearts/ceti-node/releases"><img src="https://img.shields.io/badge/version-0.0.1--beta16-17cfff" alt="Version 0.0.1-beta16"></a>
   <a href="https://github.com/virtuehearts/ceti-node/stargazers"><img src="https://img.shields.io/github/stars/virtuehearts/ceti-node.svg?style=social&label=Star" alt="GitHub stars"></a>
   <a href="https://ceti.darknet.ca"><img src="https://img.shields.io/badge/Visit-ceti.darknet.ca-17cfff" alt="Visit ceti.darknet.ca"></a>
+  <a href="https://labs.darknet.ca"><img src="https://img.shields.io/badge/Tour%20the%20chambers-labs.darknet.ca-17cfff" alt="Tour the chambers at labs.darknet.ca"></a>
 </p>
 
 <p align="center">
@@ -26,6 +29,10 @@ This is not a chatbot you rent by the token. It is a BIOS for AI: a small layer 
 And the brain is not alone. Every node is a peer: it holds its own sovereign knowledge, answers its own questions, and shares signed facts with the nodes it trusts. Knowledge travels node to node, verified by signature, never by a platform. The network is the sum of its nodes, not a server in someone else's building. It feels like Gopher — retro but super useful: every peer is a public key.
 
 [![Download CETI Uncensored Node beta16](docs/images/download-beta16.svg)](https://github.com/virtuehearts/ceti-node/releases)
+
+| **13/20** | **0/20** | **9/20** | **22/22** |
+|:---:|:---:|:---:|:---:|
+| verified completions, assisted mode ON | same tasks, assistance OFF (paired control) | bare-model tool score (LoRA, held-out) | sandbox escape suite (QEMU guest) |
 
 **Version:** 0.0.1-beta16 — now with **CETI code**, the autonomous engineering console: a local-first coding agent that plans, executes inside a VM sandbox, and finishes only when an independent verifier confirms the work — every action signed as a regula_core receipt. Beta16 also carries the tool-calling LoRA (9/20 bare on the held-out tool test after the marker patch), assisted mode (grammar-constrained tool calls, repair layer, deterministic first steps), predictive routing, the QEMU guest C toolchain, and the conversational console with jobs queue, cited job chat, and a workspace file browser. Mya the agent is built in, the Community chain runs on Bitcoin and regula_core, and self-discovery runs over Tor onion routing. No account, no install to babysit, no credentials in the download: every API key ships unset, and you add your own in the agent's routing rack.
 
@@ -269,6 +276,10 @@ The full CETI BIOS for general intelligence is still ahead. This release does no
 
 ## CETI code — the autonomous engineering console (new in beta16)
 
+<p align="center">
+  <img src="docs/artwork/beta16_mya_banner.webp" alt="Mya at the JERO-NODE CORE terminal wall, Toronto skyline beyond the window — CETI beta16 banner" width="960">
+</p>
+
 CETI code evolves CETI-node from sovereign AI terminal to sovereign
 autonomous workstation: CETI's own autonomous runtime (no Hermes or
 OpenClaw dependency), SQLite-durable jobs with a jobs queue, a
@@ -290,6 +301,14 @@ measured as tokens per *verified* completion.
 **Measured results (two numbers, never conflated).** The bare-model
 score measures the model's raw tool-calling skill; the system score
 measures verified task completions through the CETI runtime.
+
+| Proof of work | Result | Evidence |
+|---|---|---|
+| System verified completions, assist ON | **13/20** | `benchmarks/tool-usage/results/assisted-lora-patched-i11-combined.json` |
+| System verified completions, assist OFF (paired control) | **0/20** | same file |
+| Bare-model tool score (patched LoRA, held-out test20) | **9/20** full · 13/20 tool-only | `benchmarks/tool-usage/results/CEILING_EVIDENCE_i11clean.md` |
+| Sandbox escape suite (QEMU toolchain guest) | **22/22 PASS** | `docs/engineering/evidence/escape-tests-qemu-toolchain.json` |
+| Embedding retrieval assist A/B | kept **OFF** (2/12 vs 0/10 valid) | `benchmarks/tool-usage/results/assist-ab-verdict.md` |
 
 - **Bare model:** the tool-calling LoRA on Qwen2.5-Coder-3B scores
   **9 passed / 20 scored** on the held-out 20-task tool test after a
@@ -336,17 +355,26 @@ measures verified task completions through the CETI runtime.
   rather than pretending to be an oracle.
 - **Tests:** full suite **847 tests, exit 0** (2026-12-16).
 
-![CETI code console](docs/engineering/screenshots/28-release-code-tab.png)
+### The console, in frame
 
-![Assisted mission mid-run](docs/engineering/screenshots/30-release-assisted-midrun.png)
-
-![Verified completion with regula_core receipts](docs/engineering/screenshots/31-release-verified-complete.png)
-
-![Job chat with cited evidence](docs/engineering/screenshots/33-release-job-chat.png)
-
-![Workspace file browser](docs/engineering/screenshots/34-release-file-browser.png)
-
-![QEMU guest compiling C](docs/engineering/screenshots/35-release-qemu-compile.png)
+<table>
+<tr>
+<td width="50%"><img src="docs/engineering/screenshots/28-release-code-tab.png" alt="CETI code console — the code tab"><br><em>The code tab: jobs, criteria, and the verifier — model prose is a claim, never evidence.</em></td>
+<td width="50%"><img src="docs/engineering/screenshots/29-release-provider-manager.png" alt="Provider manager after a live connection test"><br><em>Provider manager: local-first routing, cloud only through your own keys and approval.</em></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/engineering/screenshots/30-release-assisted-midrun.png" alt="Assisted mission mid-run with tool events and assisted telemetry"><br><em>Assisted mode mid-run: tool events and assisted telemetry on the headline measured task.</em></td>
+<td width="50%"><img src="docs/engineering/screenshots/31-release-verified-complete.png" alt="Verified completion with regula_core receipts"><br><em>Verified complete: criteria green, every action sealed as a regula_core receipt.</em></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/engineering/screenshots/32-release-jobs-queue.png" alt="Jobs queue — running, waiting on you, queued, completed"><br><em>The jobs queue: running, waiting on you, queued, completed — crash-safe, never replayed.</em></td>
+<td width="50%"><img src="docs/engineering/screenshots/33-release-job-chat.png" alt="Job chat answer with citation chips"><br><em>Job chat: ask a running job what it did — answers cite the signed evidence.</em></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/engineering/screenshots/34-release-file-browser.png" alt="Workspace file browser with rendered markdown"><br><em>Workspace file browser: GitHub-style markdown, sandboxed previews, workspace-confined.</em></td>
+<td width="50%"><img src="docs/engineering/screenshots/35-release-qemu-compile.png" alt="QEMU guest compiling C"><br><em>Inside the sandbox: a QEMU guest compiling C with the full toolchain, network restricted.</em></td>
+</tr>
+</table>
 
 - [Autonomy architecture](docs/AUTONOMY.md) — execution cycle, SQLite
   schema, job/task states, provider profiles, approvals, receipts,
@@ -369,6 +397,8 @@ measures verified task completions through the CETI runtime.
   preserved; nothing writes to the device.
 
 ## The CETI family
+
+Six chambers, one substrate. Export an identity or a chain from any chamber and it verifies in the others — the same `identity.dat` data cassette, the same signed blocks, the same rules. **[Tour the chambers at labs.darknet.ca](https://labs.darknet.ca)** — this repo is the brain they prove.
 
 <p align="center">
   <img src="docs/artwork/ceti-family.webp" alt="Mya before the infinite mirrors at the JERO-NODE CORE — the CETI family" width="720">
