@@ -40,6 +40,7 @@ verified task completions through the CETI runtime.
 | Per-mechanism saves (of 13 passes) | early exit 13, grammar 12, deterministic step 12, repair 5, claim check 5, recovery 1 | combined results `saves` field |
 | Embedding retrieval assist A/B | kept **OFF** — OFF 2/12 vs ON 0/10 valid (base 3B went inactive under guidance; cleaner ON rates are denominator artifacts) | `benchmarks/tool-usage/results/assist-ab-verdict.md` |
 | Cloud fallback tier, same suite, assisted | **19/20** verified completions (local 13/20 remains the headline; cloud is the opt-in fallback tier, never silent) | `benchmarks/tool-usage/results/assisted-cloud.json` |
+| Tool-usage suite (12 tasks), assisted, local 3B | **2/12** (level 1: 2/8, level 2: 0/4; 0 parse failures; assembled across reboot-interrupted segments, binary provenance in file) | `benchmarks/tool-usage/results/lora-patched-assisted-merged.json` |
 | Sandbox escape suite (QEMU toolchain guest) | **22/22 PASS** | `docs/engineering/evidence/escape-tests-qemu-toolchain.json` |
 | Predictive routing calibration | Route-away predictions right 100% (8–10 cases); mid-range probabilities weak | `benchmarks/tool-usage/results/predictive-calibration.md` |
 | Full test suite | **847 tests, exit 0** (2026-12-16) | PROGRESS §11 |

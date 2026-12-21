@@ -71,3 +71,13 @@ allocation probe, 2026-12-13).
 |---|---|---|---|---|---|---|---|---|---|
 | t09 find-and-fix | 2 | FAIL | 0 | 0 | 0 | 0 | 5 | 7854/1050 | 1827 |
 | t10 script-from-spec | 2 | FAIL | 0 | 0 | 0 | 0 | 3 | None/None | 4 |
+
+## lora-patched-assisted — 2026-12-21T18:21:05Z
+
+- Model: `sysm-lora-model.gguf` (?, sha256 `be966e3994ad…`), ctx 6144, LoRA: `sysm-lora-adapter.gguf`
+- Tool-call probe: structured=1 content_parsed=0 parse_failures=0 (68.0s)
+- Passed **1/1**; first-tool correct 100%; key tools 100%; parse failures 0 (0.00/call); failed tool calls 0%; loops in 0 task(s); cliff: None
+
+| Task | Lvl | Pass | Tools | Failed | Parse fail | Loops | Calls | Tok in/out | Wall s |
+|---|---|---|---|---|---|---|---|---|---|
+| t12 distractor | 1 | PASS | 2 | 0 | 0 | 0 | 1 | 3484/232 | 1345 |
