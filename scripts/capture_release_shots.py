@@ -255,8 +255,17 @@ def pick_headline():
 
 
 def build_store(headline_id):
-    src = os.path.join(RESULTS, "runs", "assisted-lora-patched",
-                       "on", headline_id)
+    # The headline row comes from latest_sys_json(); its run store
+    # lives under runs/<that file's stem>/on/<id> (e.g.
+    # assisted-lora-patched-i11-clean), not the original i5 run dir.
+    stem = os.path.splitext(os.path.basename(latest_sys_json()))[0]
+    candidates = [
+        os.path.join(RESULTS, "runs", stem, "on", headline_id),
+        os.path.join(RESULTS, "runs", "assisted-lora-patched",
+                     "on", headline_id),
+    ]
+    src = next((c for c in candidates if os.path.isdir(c)),
+               candidates[0])
     check("headline store exists", os.path.isdir(src), src)
     shutil.rmtree(DATA, ignore_errors=True)
     os.makedirs(DATA)

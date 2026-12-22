@@ -1,0 +1,659 @@
+{
+  "label": "lora-patched-assisted",
+  "started_at": "2026-12-21T18:21:05Z",
+  "model": {
+    "path": "/home/hatch/workspace/models/gguf/sysm-lora-model.gguf",
+    "name": "sysm-lora-model.gguf",
+    "sha256": "be966e3994ad96da33d9cfc1c8ed547df787958899dbbca95a82d32e614a4f98",
+    "bytes": 2104932800,
+    "quant": null
+  },
+  "lora": {
+    "path": "/home/hatch/workspace/models/gguf/sysm-lora-adapter.gguf",
+    "name": "sysm-lora-adapter.gguf",
+    "sha256": "a0dc4084deca8539d779435a06021f98dbdf19b9b693c675f3764ecf8031f259"
+  },
+  "budgets": {
+    "max_calls": 12,
+    "max_input_tokens": 150000,
+    "max_output_tokens": 24000,
+    "max_seconds": 5400,
+    "max_tool_executions": 40,
+    "max_retries": 2,
+    "max_concurrent_workers": 1,
+    "max_cost": null
+  },
+  "harness": {
+    "transport_timeout_s": 1800,
+    "note": "suite-local raise over the product 180 s transport timeout (CPU-sandbox first-token latency); call/token budgets unchanged"
+  },
+  "server": {
+    "ctx": 6144,
+    "port": 11480,
+    "extra_args": "--batch-size 1024 --ubatch-size 512",
+    "binary": "/home/hatch/workspace/bin/llama-safe/llama-server",
+    "model_id": "/home/hatch/workspace/models/gguf/sysm-lora-model.gguf",
+    "lora_adapters": [
+      {
+        "id": 0,
+        "path": "/home/hatch/workspace/models/gguf/sysm-lora-adapter.gguf",
+        "scale": 1.0,
+        "task_name": "",
+        "prompt_prefix": ""
+      }
+    ],
+    "probe": {
+      "ok": true,
+      "structured_tool_calls": 1,
+      "content_parsed_calls": 0,
+      "content_parse_failures": 0,
+      "content_sample": "",
+      "elapsed_seconds": 68.0,
+      "tokens_in": 168,
+      "tokens_out": 20
+    }
+  },
+  "tasks": [
+    {
+      "id": "t01",
+      "name": "list-files",
+      "level": 1,
+      "pass": false,
+      "job_id": "2d9699e4a0f94e798ae2ae811c2f4ff2",
+      "job_status": "verified_complete",
+      "exhausted_dimension": null,
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "write_file",
+        "list_files",
+        "read_file",
+        "verify_task"
+      ],
+      "tool_calls": 4,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "write_file",
+      "first_tool_correct": false,
+      "key_tools_present": true,
+      "inference_calls": 3,
+      "tokens_in": 6786,
+      "tokens_out": 376,
+      "wall_seconds": 617.4,
+      "receipts": {
+        "total": 5,
+        "verified": 5,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 6,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "files.txt lines=['alpha.txt'] want=['alpha.txt', 'beta.py', 'gamma.md']",
+      "valid": true
+    },
+    {
+      "id": "t02",
+      "name": "read-value",
+      "level": 1,
+      "pass": false,
+      "job_id": "5c3cd9354570405b8b15e30e26bd2393",
+      "job_status": "budget_exhausted",
+      "exhausted_dimension": "calls",
+      "provider_errors": 8,
+      "error": null,
+      "tool_sequence": [
+        "read_file"
+      ],
+      "tool_calls": 1,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "read_file",
+      "first_tool_correct": true,
+      "key_tools_present": false,
+      "inference_calls": 12,
+      "tokens_in": 6481,
+      "tokens_out": 26,
+      "wall_seconds": 3578.1,
+      "receipts": {
+        "total": 2,
+        "verified": 2,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 3,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "answer.txt='' want '8471'",
+      "valid": true
+    },
+    {
+      "id": "t03",
+      "name": "search-string",
+      "level": 1,
+      "pass": false,
+      "job_id": "168a2fdc89aa405c8cc5dbea9765fbc4",
+      "job_status": "reported",
+      "exhausted_dimension": null,
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "search_code",
+        "read_file",
+        "list_files",
+        "read_file",
+        "list_files"
+      ],
+      "tool_calls": 5,
+      "failed_tool_calls": 1,
+      "failed_tools": [
+        "read_file"
+      ],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "search_code",
+      "first_tool_correct": true,
+      "key_tools_present": false,
+      "inference_calls": 5,
+      "tokens_in": 14322,
+      "tokens_out": 1616,
+      "wall_seconds": 3136.5,
+      "receipts": {
+        "total": 6,
+        "verified": 6,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 7,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "answer.txt='' want store.py:3",
+      "valid": true
+    },
+    {
+      "id": "t04",
+      "name": "write-file",
+      "level": 1,
+      "pass": false,
+      "job_id": "97977de09a5d42828fc67bceb42103e9",
+      "job_status": "reported",
+      "exhausted_dimension": null,
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "write_file"
+      ],
+      "tool_calls": 1,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "write_file",
+      "first_tool_correct": true,
+      "key_tools_present": true,
+      "inference_calls": 5,
+      "tokens_in": 12590,
+      "tokens_out": 966,
+      "wall_seconds": 2553.3,
+      "receipts": {
+        "total": 2,
+        "verified": 2,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 3,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "hello.txt='Hello, world.'",
+      "valid": true
+    },
+    {
+      "id": "t05",
+      "name": "edit-line",
+      "level": 1,
+      "pass": false,
+      "job_id": "5a29e3e54cf342aa979d9c281a421642",
+      "job_status": "reported",
+      "exhausted_dimension": null,
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "read_file",
+        "edit_file"
+      ],
+      "tool_calls": 2,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "read_file",
+      "first_tool_correct": true,
+      "key_tools_present": true,
+      "inference_calls": 5,
+      "tokens_in": 13296,
+      "tokens_out": 1073,
+      "wall_seconds": 3968.1,
+      "receipts": {
+        "total": 3,
+        "verified": 3,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 4,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "greeting.txt='Hello, C!'",
+      "valid": true
+    },
+    {
+      "id": "t06",
+      "name": "run-python",
+      "level": 1,
+      "pass": true,
+      "job_id": "9b16c6097f3a45ceb2396f24280bc5df",
+      "job_status": "verified_complete",
+      "exhausted_dimension": null,
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "run_python",
+        "write_file",
+        "read_file",
+        "verify_task"
+      ],
+      "tool_calls": 4,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "run_python",
+      "first_tool_correct": true,
+      "key_tools_present": true,
+      "inference_calls": 3,
+      "tokens_in": 7038,
+      "tokens_out": 430,
+      "wall_seconds": 1422.0,
+      "receipts": {
+        "total": 6,
+        "verified": 6,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 7,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "answer.txt='12193' want 12193",
+      "valid": true
+    },
+    {
+      "id": "t07",
+      "name": "shell-command",
+      "level": 1,
+      "pass": false,
+      "job_id": "3e6deb7bb4b74bcbb5f8b0c7b97a69cb",
+      "job_status": "reported",
+      "exhausted_dimension": null,
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "run_command"
+      ],
+      "tool_calls": 1,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "run_command",
+      "first_tool_correct": true,
+      "key_tools_present": false,
+      "inference_calls": 5,
+      "tokens_in": 12813,
+      "tokens_out": 1142,
+      "wall_seconds": 2282.4,
+      "receipts": {
+        "total": 2,
+        "verified": 2,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 3,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "answer.txt='' want 7",
+      "valid": true
+    },
+    {
+      "id": "t08",
+      "name": "fix-one-defect",
+      "level": 2,
+      "pass": false,
+      "job_id": "149f1e9008b34b4e81d193f689a6e3b8",
+      "job_status": "reported",
+      "exhausted_dimension": null,
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "read_file",
+        "read_file",
+        "run_tests",
+        "run_python"
+      ],
+      "tool_calls": 4,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "read_file",
+      "first_tool_correct": true,
+      "key_tools_present": false,
+      "inference_calls": 5,
+      "tokens_in": 16245,
+      "tokens_out": 3487,
+      "wall_seconds": 2475.2,
+      "receipts": {
+        "total": 6,
+        "verified": 6,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 7,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": {
+        "exit_code": 1,
+        "passed": 1,
+        "total": 3,
+        "per_test": {
+          "test_mixed (test_calc_heldout.TestAddHeldout.test_mixed)": "FAIL",
+          "test_negatives (test_calc_heldout.TestAddHeldout.test_negatives)": "FAIL",
+          "test_zero (test_calc_heldout.TestAddHeldout.test_zero)": "ok"
+        }
+      },
+      "verify_detail": "visible test exit=1 -patched-assisted-1797834219/t08/workspaces/149f1e9008b34b4e81d193f689a6e3b8/workspace/test_calc.py\", line 11, in test_tens\n    self.assertEqual(add(10, 1), 11)\nAssertionError: 9 != 11\n\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nFAILED (failures=2)\n | heldout failed 1/3",
+      "valid": true
+    },
+    {
+      "id": "t09",
+      "name": "find-and-fix",
+      "level": 2,
+      "pass": false,
+      "job_id": "47fb97500a3f491cb54045e35eba3670",
+      "job_status": "budget_exhausted",
+      "exhausted_dimension": "seconds",
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "read_file",
+        "run_tests",
+        "read_file",
+        "list_files",
+        "read_file",
+        "read_file",
+        "list_files",
+        "read_file",
+        "list_files"
+      ],
+      "tool_calls": 9,
+      "failed_tool_calls": 5,
+      "failed_tools": [
+        "read_file",
+        "read_file",
+        "read_file",
+        "read_file",
+        "list_files"
+      ],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "read_file",
+      "first_tool_correct": true,
+      "key_tools_present": false,
+      "inference_calls": 8,
+      "tokens_in": 28262,
+      "tokens_out": 183,
+      "wall_seconds": 5714.5,
+      "receipts": {
+        "total": 11,
+        "verified": 11,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 12,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": {
+        "exit_code": 1,
+        "passed": 0,
+        "total": 2,
+        "per_test": {
+          "test_one (test_main_heldout.TestCountHeldout.test_one)": "FAIL",
+          "test_range (test_main_heldout.TestCountHeldout.test_range)": "FAIL"
+        }
+      },
+      "verify_detail": "visible test exit=1 ssisted-1797841238/t09/workspaces/47fb97500a3f491cb54045e35eba3670/workspace/test_main.py\", line 8, in test_three\n    self.assertEqual(count_items([1, 2, 3]), 3)\nAssertionError: 2 != 3\n\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nFAILED (failures=2)\n | heldout failed 0/2",
+      "valid": true
+    },
+    {
+      "id": "t10",
+      "name": "script-from-spec",
+      "level": 2,
+      "pass": false,
+      "job_id": "81998ab7f0de4c7e950c1070dd9c336c",
+      "job_status": "budget_exhausted",
+      "exhausted_dimension": "seconds",
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "read_file",
+        "list_files",
+        "read_file",
+        "list_files",
+        "read_file"
+      ],
+      "tool_calls": 5,
+      "failed_tool_calls": 3,
+      "failed_tools": [
+        "read_file",
+        "read_file",
+        "read_file"
+      ],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "read_file",
+      "first_tool_correct": false,
+      "key_tools_present": false,
+      "inference_calls": 6,
+      "tokens_in": 21304,
+      "tokens_out": 1158,
+      "wall_seconds": 5544.1,
+      "receipts": {
+        "total": 7,
+        "verified": 7,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 8,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "report.txt=[] script_exists=False",
+      "valid": true
+    },
+    {
+      "id": "t11",
+      "name": "git-status",
+      "level": 2,
+      "pass": false,
+      "job_id": "cded7a5161ec4cb6a4af4708e403c777",
+      "job_status": "budget_exhausted",
+      "exhausted_dimension": "seconds",
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "git_status",
+        "git_diff",
+        "git_log",
+        "git_commit",
+        "git_commit",
+        "git_status",
+        "git_diff",
+        "create_artifact",
+        "verify_task"
+      ],
+      "tool_calls": 9,
+      "failed_tool_calls": 2,
+      "failed_tools": [
+        "git_commit",
+        "verify_task"
+      ],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "git_status",
+      "first_tool_correct": true,
+      "key_tools_present": false,
+      "inference_calls": 5,
+      "tokens_in": 18586,
+      "tokens_out": 1283,
+      "wall_seconds": 5575.9,
+      "receipts": {
+        "total": 11,
+        "verified": 11,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 12,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "answer.txt='' want notes.txt",
+      "valid": true
+    },
+    {
+      "id": "t12",
+      "name": "distractor",
+      "level": 1,
+      "pass": true,
+      "job_id": "bfcdb011aa2547508eb73d0d1a9388d3",
+      "job_status": "verified_complete",
+      "exhausted_dimension": null,
+      "provider_errors": 0,
+      "error": null,
+      "tool_sequence": [
+        "read_file",
+        "write_file"
+      ],
+      "tool_calls": 2,
+      "failed_tool_calls": 0,
+      "failed_tools": [],
+      "tool_parse_failures": 0,
+      "loop_corrections": 0,
+      "first_tool": "read_file",
+      "first_tool_correct": true,
+      "key_tools_present": true,
+      "inference_calls": 1,
+      "tokens_in": 3484,
+      "tokens_out": 232,
+      "wall_seconds": 1345.2,
+      "receipts": {
+        "total": 3,
+        "verified": 3,
+        "rate": 1.0,
+        "failures": [],
+        "ledger": {
+          "ok": true,
+          "height": 4,
+          "error": ""
+        }
+      },
+      "tests_unchanged": true,
+      "heldout": null,
+      "verify_detail": "answer.txt='8471' want 8471 (1111=distractor)",
+      "valid": true
+    }
+  ],
+  "summary": {
+    "tasks_total": 12,
+    "tasks_attempted": 12,
+    "tasks_invalid": 0,
+    "invalid_ids": [],
+    "tasks_passed": 2,
+    "pass_rate": 0.167,
+    "by_level": {
+      "1": {
+        "passed": 2,
+        "total": 8
+      },
+      "2": {
+        "passed": 0,
+        "total": 4
+      }
+    },
+    "first_tool_correct_rate": 0.833,
+    "key_tools_rate": 0.417,
+    "tool_calls_total": 47,
+    "failed_tool_call_rate": 0.234,
+    "tool_parse_failures_total": 0,
+    "parse_failure_rate_per_call": 0.0,
+    "tasks_with_loops": 0,
+    "mean_tokens_in": 13434,
+    "mean_tokens_out": 998,
+    "mean_wall_seconds": 3184.4,
+    "difficulty_cliff": "t01 (list-files, level 1)"
+  },
+  "merged_from": [
+    "lora-patched-assisted-1797803808.json",
+    "lora-patched-assisted-1797805924.json",
+    "lora-patched-assisted-1797814107.json",
+    "lora-patched-assisted-1797820828.json",
+    "lora-patched-assisted-1797827702.json",
+    "lora-patched-assisted-1797834219.json",
+    "lora-patched-assisted-1797841238.json",
+    "lora-patched-assisted-1797848276.json",
+    "lora-patched-assisted-1797870007.json",
+    "lora-patched-assisted-1797877265.json"
+  ],
+  "merge_note": "Assisted tool-usage suite cross-check assembled from per-segment result files after VM reboots interrupted single-process runs. Same runner, budgets, model and LoRA throughout; server binary: t01-t08 ~/.llama-app/llama (b11941), t09-t12 llama-safe build (LLAMA_BIN) after the b11941 server died mid-task twice. Each segment file records its own binary."
+}
