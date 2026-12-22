@@ -434,13 +434,9 @@ def authorize(tool, args, job_id, profile, store=None, approval_id=None,
                 "no genuine OS sandbox available on this platform "
                 "(isolation=%s); %s action fails closed — %s"
                 % (isolation, category, guidance))
-    if category == "network" and profile.allow_network:
-        # Operator-level grant: allow_network pre-authorizes the
-        # network category (like the workspace-install grant),
-        # so autonomous jobs do not park per fetch. Without the
-        # flag, network actions keep fresh per-action approval.
-        return _decision(True, False,
-                         "network pre-authorized by operator profile")
+    # Network actions always keep fresh per-action approval;
+    # allow_network enables the category but does not
+    # pre-authorize individual fetches.
     if category in APPROVAL_CATEGORIES or tool == "ssh_run" \
             or unsandboxed_execution:
         # Fresh approval per action: consumption is one-use and

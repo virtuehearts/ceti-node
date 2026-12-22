@@ -664,13 +664,13 @@ class VerificationEvidenceTests(unittest.TestCase):
 
 
 class NetworkGrantTests(unittest.TestCase):
-    def test_allow_network_preauthorizes_fetch(self):
+    def test_allow_network_still_needs_fresh_approval(self):
         from hub.engineering import policy
         granted = policy.authorize(
             "fetch_url", {"url": "http://127.0.0.1:9/status"}, "job1",
             policy.CapabilityProfile(allow_network=True))
-        self.assertTrue(granted.allowed)
-        self.assertFalse(granted.needs_approval)
+        self.assertFalse(granted.allowed)
+        self.assertTrue(granted.needs_approval)
         ungranted = policy.authorize(
             "fetch_url", {"url": "http://127.0.0.1:9/status"}, "job1",
             policy.CapabilityProfile())
