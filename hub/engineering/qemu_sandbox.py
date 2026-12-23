@@ -51,6 +51,17 @@ _ACCEL_CACHE = {}
 _UNREAPED = []
 
 
+class GuestCancelled(Exception):
+    """Operator cancellation while the guest was booting/running.
+
+    The guest is killed before this propagates; QemuGuest.run
+    converts it into an executor-shaped cancelled result. The
+    host executor has always honored cancel_check; the guest
+    path ignoring it meant an operator interrupt during a long
+    tool call waited for the tool to finish on its own.
+    """
+
+
 def _track_unreaped(proc):
     if proc is not None and proc not in _UNREAPED:
         _UNREAPED.append(proc)
@@ -342,7 +353,7 @@ class QemuGuest:
             argv += ["-nic", "none"]
         return argv
 
-    def start(self):
+    def start(self, cancel_check=None):
         reap_unreaped()
         probe = probe_qemu()
         if not probe["available"]:
@@ -373,6 +384,10 @@ class QemuGuest:
         ready_path = os.path.join(self.control_dir, "ready")
         deadline = started + self.boot_timeout
         while time.time() < deadline:
+            if cancel_check is not None and cancel_check():
+                self._kill()
+                self.proc = None
+                raise GuestCancelled("cancelled during guest boot")
             if self.proc.poll() is not None:
                 raise RuntimeError(
                     "qemu guest exited during boot (exit %s); "
@@ -449,7 +464,7 @@ class QemuGuest:
             self.control_dir = None
         reap_unreaped()
 
-    def _request(self, payload, wait_s):
+    def _request(self, payload, wait_s, cancel_check=None):
         request_id = uuid.uuid4().hex
         payload = dict(payload)
         payload["id"] = request_id
@@ -461,6 +476,14 @@ class QemuGuest:
         os.replace(tmp_path, request_path)
         deadline = time.time() + wait_s
         while time.time() < deadline:
+            if cancel_check is not None and cancel_check():
+                # Kill the whole VM: the guest agent has no
+                # interrupt channel, and a cancelled tool must
+                # not keep running (or writing to the share)
+                # after the operator interrupted it.
+                self._kill()
+                self.proc = None
+                raise GuestCancelled("cancelled during guest execution")
             if not self.alive():
                 raise RuntimeError("qemu guest died during execution")
             if os.path.exists(response_path):
@@ -480,15 +503,26 @@ class QemuGuest:
         return None
 
     def run(self, argv, cwd_rel=".", env=None, timeout=120,
-            max_output=20000):
+            max_output=20000, cancel_check=None):
         """Execute argv in the guest; executor-shaped result."""
-        if not self.alive():
-            self.start()
         started = time.time()
-        response = self._request(
-            {"argv": [str(a) for a in argv], "cwd": cwd_rel or ".",
-             "env": env or {}, "timeout": float(timeout)},
-            wait_s=float(timeout) + 30)
+        try:
+            if not self.alive():
+                self.start(cancel_check=cancel_check)
+            response = self._request(
+                {"argv": [str(a) for a in argv], "cwd": cwd_rel or ".",
+                 "env": env or {}, "timeout": float(timeout)},
+                wait_s=float(timeout) + 30,
+                cancel_check=cancel_check)
+        except GuestCancelled:
+            return {"ok": False, "exit_code": None, "stdout": "",
+                    "stderr": "cancelled by operator; qemu guest "
+                              "was killed",
+                    "timed_out": False, "cancelled": True,
+                    "isolation": self.label,
+                    "duration_s": round(time.time() - started, 3),
+                    "network": "user" if self.allow_network else "none",
+                    "guest_boot_s": self.boot_s}
         duration = round(time.time() - started, 3)
         if response is None:
             # Guest unresponsive past its own timeout: kill the

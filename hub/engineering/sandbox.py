@@ -610,7 +610,9 @@ def probe_isolation(force=False):
             "seccomp": {"available": False, "reason": reason},
             "bubblewrap": {"available": False, "reason": reason},
             "windows_job_object": _probe_job_object(),
-            "label": "restricted_subprocess", "genuine": False}
+            "label": "restricted_subprocess", "genuine": False,
+            "host_label": "restricted_subprocess",
+            "host_genuine": False}
         try:
             from . import qemu_sandbox as _qemu
             result["qemu"] = _qemu.probe_qemu()
@@ -688,11 +690,25 @@ def probe_isolation(force=False):
         label = "bubblewrap"
     else:
         label = "restricted_subprocess"
+    # host_label/host_genuine describe host mechanisms only.
+    # label/genuine are the EFFECTIVE isolation executions get:
+    # when host mechanisms are not genuine but the QEMU guest
+    # backend is available, auto execution runs in the guest, so
+    # the effective label is the guest's (mirrors the non-Linux
+    # branch above). Reporting restricted_subprocess while every
+    # execution actually ran in a VM was a false label in the
+    # other direction, and executor.isolation_label() disagreed
+    # with the probe.
     result = {"landlock": landlock, "netns": netns, "seccomp": seccomp,
-              "bubblewrap": bubblewrap, "label": label, "genuine": genuine}
+              "bubblewrap": bubblewrap, "label": label, "genuine": genuine,
+              "host_label": label, "host_genuine": genuine}
     try:
         from . import qemu_sandbox as _qemu
         result["qemu"] = _qemu.probe_qemu()
+        if not genuine and result["qemu"]["available"]:
+            result["label"] = _qemu.isolation_label(
+                result["qemu"]["accel"])
+            result["genuine"] = True
     except Exception as e:
         result["qemu"] = {"available": False, "binary": None,
                           "accel": None,

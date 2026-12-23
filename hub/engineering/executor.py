@@ -51,18 +51,23 @@ def bwrap_usable():
     return _BWRAP_USABLE
 
 
-def isolation_label():
+def isolation_label(backend=None):
     """Composed isolation label from real enforcement probes.
 
     Examples: ``landlock+netns+seccomp``, ``landlock+netns``,
     ``bubblewrap``, ``qemu+whpx``, ``qemu+tcg``,
     ``restricted_subprocess``. Never claims a mechanism whose
-    probe failed. Reflects the backend executions will use.
+    probe failed. Reflects the backend executions will use;
+    ``backend="host"`` reports the host-mechanism label even
+    when auto execution would use the QEMU guest.
     """
-    if selected_backend() == "qemu":
+    if selected_backend(backend) == "qemu":
         from . import qemu_sandbox as _qemu
         return _qemu.isolation_label(_qemu.probe_qemu()["accel"])
-    return _sandbox.probe_isolation()["label"]
+    probe = _sandbox.probe_isolation()
+    if backend is not None:
+        return probe.get("host_label") or probe["label"]
+    return probe["label"]
 
 
 def isolation_is_genuine():
@@ -451,11 +456,21 @@ def selected_backend(backend=None):
     """Resolve the sandbox backend for one execution.
 
     ``backend`` explicit wins; else CETI_SANDBOX env
-    (auto|landlock|qemu|restricted); auto prefers Landlock
+    (auto|landlock|qemu|restricted|host); auto prefers Landlock
     genuine isolation, then QEMU, then restricted subprocess.
+
+    ``host`` is the explicit host-execution backend for harness
+    operations on host-platform binaries (capability detection /
+    install / probe, fixed-argv diagnostics, git): those tools
+    live in the host job tools directory and talk to host
+    devices, so they cannot run inside the QEMU guest at all.
+    Host execution still applies Landlock/bubblewrap confinement
+    when the host provides it, else restricted subprocess; it
+    never routes to the guest. Untrusted model code never uses
+    it — code execution stays on the auto backend.
     """
     choice = str(backend or os.environ.get("CETI_SANDBOX") or "auto").lower()
-    if choice in ("landlock", "qemu", "restricted"):
+    if choice in ("landlock", "qemu", "restricted", "host"):
         return choice
     probe = _sandbox.probe_isolation()
     label = str(probe.get("label") or "")
@@ -554,7 +569,8 @@ def _guest_env(env, cwd, share):
 
 
 def _run_argv_qemu(argv, cwd, timeout, max_output, env_extra,
-                   allow_network, require_isolation):
+                   allow_network, require_isolation,
+                   cancel_check=None):
     from . import qemu_sandbox as _qemu
     probe = _qemu.probe_qemu()
     if not probe["available"]:
@@ -591,18 +607,43 @@ def _run_argv_qemu(argv, cwd, timeout, max_output, env_extra,
     for k, v in (env_extra or {}).items():
         env[str(k)] = str(v)
     env = _guest_env(env, cwd, share)
+    # Same temp/home semantics as the host path (scrub_env):
+    # temp files stay inside the workspace share, not the guest
+    # rootfs /tmp. The share is mounted at /workspace in the
+    # guest; cwd_rel locates this job's directory inside it.
+    guest_cwd = "/workspace" if cwd_rel == "." else \
+        "/workspace/" + cwd_rel.replace(os.sep, "/")
+    os.makedirs(os.path.join(cwd, ".tmp"), exist_ok=True)
+    for key in ("TMPDIR", "TMP", "TEMP"):
+        env.setdefault(key, guest_cwd + "/.tmp")
+    env.setdefault("HOME", guest_cwd)
     argv = _guest_argv(argv, cwd, share)
     try:
         result = guest.run(argv, cwd_rel=cwd_rel, env=env,
-                           timeout=timeout, max_output=max_output)
+                           timeout=timeout, max_output=max_output,
+                           cancel_check=cancel_check)
         if not result.get("ok") \
                 and result.get("exit_code") is None \
                 and "No such file or directory" in (
                     result.get("stderr") or ""):
-            # Exec failure in the guest: surface missing_binary
-            # so the runtime's capability recovery can engage,
-            # exactly like the host path.
-            result["missing_binary"] = os.path.basename(argv[0])
+            # Exec failure in the guest: surface the same
+            # missing-binary contract as the host path (stderr
+            # wording + missing_binary + alias hint) so the
+            # runtime's capability recovery engages identically
+            # on either backend.
+            missing = os.path.basename(argv[0])
+            hint = ""
+            alias = BINARY_ALIASES.get(missing.lower())
+            if alias:
+                hint = " (try %s)" % alias
+            result["missing_binary"] = missing
+            result["stderr"] = "%s not installed or not on PATH%s" % (
+                argv[0], hint)
+        if result.get("cancelled") or result.get("timed_out"):
+            # The guest was killed; drop it from the warm cache
+            # so the next call boots a fresh VM instead of
+            # reusing a dead control channel.
+            _QEMU_GUESTS.pop(key, None)
         return result
     except Exception as e:
         error = "isolation unavailable: qemu guest failed: %s" % e
@@ -666,7 +707,8 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
         # the guest and are ignored here.
         return _run_argv_qemu(argv, cwd, timeout, max_output,
                               env_extra, allow_network,
-                              require_isolation)
+                              require_isolation,
+                              cancel_check=cancel_check)
     exe = resolve_exe(argv[0], path_dirs)
     if not exe or not os.path.exists(exe):
         hint = ""
@@ -678,7 +720,8 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
                           % (argv[0], hint),
                 "missing_binary": os.path.basename(argv[0]),
                 "timed_out": False, "cancelled": False,
-                "isolation": isolation_label(), "duration_s": 0.0}
+                "isolation": isolation_label(backend),
+                "duration_s": 0.0}
     argv[0] = exe
     os.makedirs(os.path.join(cwd, ".tmp"), exist_ok=True)
     probe = _sandbox.probe_isolation()
@@ -687,7 +730,16 @@ def run_argv(argv, cwd, timeout=120, max_output=20000, env_extra=None,
     exe_name = os.path.basename(str(exe)).lower()
     host_package_manager = exe_name in _HOST_PACKAGE_MANAGERS
     fs_isolated = (landlock_ok or bwrap_ok) and not host_package_manager
-    genuine = bool(probe["genuine"]) and not host_package_manager
+    # Genuine for THIS host execution means host mechanisms only:
+    # probe["genuine"] may be True via the QEMU backend, which
+    # says nothing about a host subprocess. Counting it here
+    # would let require_isolation pass on an unsandboxed host
+    # run whenever a guest image happens to be available.
+    host_genuine = bool(
+        (landlock_ok and (probe["netns"]["available"]
+                          or probe["seccomp"]["available"]))
+        or bwrap_ok)
+    genuine = host_genuine and not host_package_manager
     if require_isolation:
         satisfied = fs_isolated if allow_network else genuine
         if not satisfied:
