@@ -33,9 +33,12 @@ def adb_audit(ctx, args):
         if check not in AUDIT_CHECKS:
             raise ValueError("ADB check not allowlisted: %r" % check)
         argv = ["adb", "-s", serial, "shell"] + AUDIT_CHECKS[check]
+        # adb talks to host-attached devices: host backend,
+        # fixed argv, policy-gated upstream.
         result = _executor.run_argv(argv, ctx.workspace, timeout=30,
                                     max_output=12000,
-                                    path_dirs=getattr(ctx, "path_dirs", None))
+                                    path_dirs=getattr(ctx, "path_dirs", None),
+                                    backend="host")
         if result.get("missing_binary"):
             missing = result["missing_binary"]
         results[check] = {

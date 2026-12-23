@@ -17,9 +17,14 @@ def _git(ctx, argv, timeout=60):
         return {"ok": False, "exit_code": None, "stdout": "",
                 "stderr": "workspace is not a git repository",
                 "not_a_repo": True}
+    # Fixed-argv git on the workspace repository: host backend.
+    # A linked worktree's gitdir lives outside the workspace
+    # share, so guest git cannot resolve it; host execution
+    # keeps Landlock confinement (gitdir granted) where present.
     result = _executor.run_argv(["git", "-C", ctx.workspace] + argv,
                                 ctx.workspace, timeout=timeout,
-                                path_dirs=getattr(ctx, "path_dirs", None))
+                                path_dirs=getattr(ctx, "path_dirs", None),
+                                backend="host")
     result["stdout"] = _policy.redact_text(result.get("stdout", ""))
     result["stderr"] = _policy.redact_text(result.get("stderr", ""))
     return result

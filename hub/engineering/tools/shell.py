@@ -26,7 +26,7 @@ SERIAL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 
 def _run(ctx, argv, timeout=120, allow_network=False,
-         code_execution=False):
+         code_execution=False, backend=None):
     # Defense in depth: policy already fail-closed at authorize()
     # time; the executor re-checks at execution time so isolation
     # vanishing between the two still fails closed. The operator's
@@ -39,7 +39,7 @@ def _run(ctx, argv, timeout=120, allow_network=False,
         argv, ctx.workspace, timeout=timeout,
         cancel_check=ctx.cancel_check, allow_network=allow_network,
         path_dirs=getattr(ctx, "path_dirs", None),
-        require_isolation=require)
+        require_isolation=require, backend=backend)
     result["stdout"] = _policy.redact_text(result.get("stdout", ""))
     result["stderr"] = _policy.redact_text(result.get("stderr", ""))
     return result
@@ -185,21 +185,30 @@ def install_dependencies(ctx, args):
                 "host dependency installation requires a consumed approval")
         argv = [_executor.python_exe(), "-m", "pip", "install",
                 "--no-input"] + list(packages)
-        result = _run(ctx, argv, timeout=timeout, allow_network=True)
+        # Host scope installs into the host interpreter: host
+        # backend by definition, never the QEMU guest.
+        result = _run(ctx, argv, timeout=timeout, allow_network=True,
+                      backend="host")
         result["scope"] = "host"
         return result
     if scope != "workspace":
         raise ValueError("scope must be workspace or host")
     from .. import capabilities as _capabilities
+    # The job venv lives in the host tools directory, outside
+    # the guest share: venv creation and pip installs are host
+    # operations (capabilities._host_run), like every other
+    # capability install.
     ok, python, detail = _capabilities.ensure_venv(
         ctx.store, ctx.job_id, ctx.workspace,
         run=lambda argv, cwd, **kw: _executor.run_argv(
-            argv, cwd, path_dirs=getattr(ctx, "path_dirs", None), **kw),
+            argv, cwd, path_dirs=getattr(ctx, "path_dirs", None),
+            backend="host", **kw),
         cancel_check=ctx.cancel_check)
     if not ok:
         return {"ok": False, "error": detail, "scope": "workspace"}
     argv = [python, "-m", "pip", "install", "--no-input"] + list(packages)
-    result = _run(ctx, argv, timeout=timeout, allow_network=True)
+    result = _run(ctx, argv, timeout=timeout, allow_network=True,
+                  backend="host")
     result["scope"] = "workspace"
     result["venv_python"] = python
     return result
@@ -223,9 +232,13 @@ def diagnose(ctx, args):
         argv = ["cat", "/proc/meminfo"] if os.name != "nt" else ["systeminfo"]
     else:
         raise ValueError("Diagnostic not allowlisted")
+    # Fixed-argv host diagnostics (adb devices, nvidia-smi, host
+    # /proc): host backend, policy-gated upstream. Inside the
+    # QEMU guest these would report the guest, not the host.
     result = _executor.run_argv(argv, ctx.workspace, timeout=30,
                                 max_output=12000,
-                                path_dirs=getattr(ctx, "path_dirs", None))
+                                path_dirs=getattr(ctx, "path_dirs", None),
+                                backend="host")
     out = {"ok": result["ok"], "exit_code": result["exit_code"],
            "stdout": _policy.redact_text(result["stdout"]),
            "stderr": _policy.redact_text(result["stderr"][:2000]),

@@ -49,6 +49,23 @@ from . import policy as _policy
 MAX_DOWNLOAD_BYTES = 400 * 1024 * 1024
 DOWNLOAD_TIMEOUT_S = 600
 
+
+def _host_run(argv, cwd, **kwargs):
+    """Default runner for capability operations: host backend.
+
+    Capabilities are host-platform binaries installed into the
+    host job tools directory (adb talks to host devices,
+    nvidia-smi to the host GPU, downloads are win/darwin/linux
+    builds). Routing detection/install/probe through the auto
+    backend sent them into the QEMU guest whenever Landlock was
+    unavailable, where the tools directory does not exist and
+    every install reported "installed but probe failed". Host
+    execution still gets Landlock/bubblewrap confinement when
+    available; untrusted model code never uses this runner.
+    """
+    kwargs.setdefault("backend", "host")
+    return _executor.run_argv(argv, cwd, **kwargs)
+
 _PLATFORM_TOOLS_VERSION = "37.0.4"
 _NODE_VERSION = "v22.24.0"
 _ARM_TOOLCHAIN_VERSION = "14.2.rel1"
@@ -404,7 +421,7 @@ def detect(name, workspace=None, path_dirs=(), run=None):
         return {"name": name, "present": False, "path": "",
                 "version": "", "source": "unknown",
                 "detail": "unknown capability"}
-    run = run or _executor.run_argv
+    run = run or _host_run
     cwd = workspace if workspace and os.path.isdir(str(workspace)) \
         else os.getcwd()
     found_path = ""
@@ -474,7 +491,7 @@ def host_report(workspace=None, path_dirs=(), include_gpu=False, run=None):
     report records that GPU probing was not enabled.
     """
     import sys
-    run = run or _executor.run_argv
+    run = run or _host_run
     report = {
         "platform": platform.system(),
         "machine": platform.machine(),
@@ -664,7 +681,7 @@ def install_capability(store, job_id, workspace, name, scope="workspace",
     cap = REGISTRY.get(name)
     if cap is None:
         return {"ok": False, "error": "unknown capability: %s" % name}
-    run = run or _executor.run_argv
+    run = run or _host_run
     path_dirs = job_path_dirs(store, job_id) if store is not None else []
     before = detect(name, workspace=workspace, path_dirs=path_dirs, run=run)
     if before["present"]:
@@ -795,7 +812,7 @@ def _venv_python(tools_dir):
 
 def ensure_venv(store, job_id, workspace, run=None, cancel_check=None):
     """Create the job venv if needed; return (ok, python_path, detail)."""
-    run = run or _executor.run_argv
+    run = run or _host_run
     tools_dir = job_tools_dir(store, job_id)
     os.makedirs(tools_dir, exist_ok=True)
     python = _venv_python(tools_dir)
@@ -813,7 +830,7 @@ def ensure_venv(store, job_id, workspace, run=None, cancel_check=None):
 def _install_venv(store, job_id, workspace, cap, tools_dir,
                   data_dir="", task_id="", step=0, run=None,
                   cancel_check=None):
-    run = run or _executor.run_argv
+    run = run or _host_run
     ok, python, detail = ensure_venv(store, job_id, workspace, run=run,
                                      cancel_check=cancel_check)
     if not ok:
@@ -869,7 +886,7 @@ def _install_host(store, job_id, workspace, cap, run=None,
                   data_dir="", task_id="", step=0):
     """System package install. Policy/approval is enforced by the
     runtime before this runs; the argv is fixed per platform."""
-    run = run or _executor.run_argv
+    run = run or _host_run
     system = platform.system().lower()
     if system.startswith("win"):
         packages = cap.install.get("winget") or []
@@ -924,7 +941,7 @@ def ensure_capability(store, job_id, workspace, name, profile=None,
     satisfy the capability, returns needs_host_install=True so the
     runtime can raise an approval instead of failing silently.
     """
-    run = run or _executor.run_argv
+    run = run or _host_run
     path_dirs = job_path_dirs(store, job_id) if store is not None else []
     state = detect(name, workspace=workspace, path_dirs=path_dirs, run=run)
     if state["present"]:
