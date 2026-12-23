@@ -56,19 +56,39 @@ class SandboxProbeTests(unittest.TestCase):
             self.assertIn("available", PROBE[name])
             self.assertTrue(PROBE[name]["reason"], name)
         self.assertIn("abi", PROBE["landlock"])
-        expected_genuine = bool(
+        # host_genuine/host_label: host mechanisms only.
+        # genuine/label: effective isolation of auto execution,
+        # which is the QEMU guest when host mechanisms are not
+        # genuine but a guest image is available. Both must be
+        # honest; executor.isolation_label() must agree with the
+        # effective label.
+        expected_host_genuine = bool(
             (LANDLOCK and (NETNS or SECCOMP))
             or PROBE["bubblewrap"]["available"])
-        self.assertEqual(PROBE["genuine"], expected_genuine)
+        self.assertEqual(PROBE["host_genuine"], expected_host_genuine)
+        qemu_available = bool(
+            (PROBE.get("qemu") or {}).get("available"))
+        self.assertEqual(
+            PROBE["genuine"],
+            expected_host_genuine or qemu_available)
         if LANDLOCK:
             parts = ["landlock"]
             if NETNS:
                 parts.append("netns")
             if SECCOMP:
                 parts.append("seccomp")
-            self.assertEqual(PROBE["label"], "+".join(parts))
+            self.assertEqual(PROBE["host_label"], "+".join(parts))
         elif PROBE["bubblewrap"]["available"]:
-            self.assertEqual(PROBE["label"], "bubblewrap")
+            self.assertEqual(PROBE["host_label"], "bubblewrap")
+        else:
+            self.assertEqual(PROBE["host_label"],
+                             "restricted_subprocess")
+            self.assertFalse(PROBE["host_genuine"])
+        if expected_host_genuine:
+            self.assertEqual(PROBE["label"], PROBE["host_label"])
+        elif qemu_available:
+            self.assertTrue(PROBE["label"].startswith("qemu"),
+                            PROBE["label"])
         else:
             self.assertEqual(PROBE["label"], "restricted_subprocess")
             self.assertFalse(PROBE["genuine"])
@@ -232,9 +252,21 @@ class EscapeAttemptTests(unittest.TestCase):
                                  require_isolation=True)
 
     def test_shadow_and_ssh_reads_blocked(self):
-        r = self._run(["/bin/cat", "/etc/shadow"])
+        # Host files outside the workspace must be unreadable on
+        # either genuine backend: Landlock denies the read, the
+        # QEMU guest simply has no such path in its share. (The
+        # guest's own /etc/shadow is not the host's, so the
+        # assertion targets host-specific files.)
+        secret = os.path.join(self._tmp.name, "host-secret.txt")
+        with open(secret, "w") as f:
+            f.write("host-secret-marker")
+        r = self._run(["/bin/cat", secret])
         self.assertFalse(r["ok"])
-        self.assertNotIn("root:", r["stdout"] or "")
+        self.assertNotIn("host-secret-marker", r["stdout"] or "")
+        if executor.selected_backend() != "qemu":
+            r = self._run(["/bin/cat", "/etc/shadow"])
+            self.assertFalse(r["ok"])
+            self.assertNotIn("root:", r["stdout"] or "")
         key = os.path.join(os.path.expanduser("~"), ".ssh",
                            "id_ed25519")
         r = self._run(["/bin/cat", key])
@@ -332,8 +364,17 @@ class SandboxEnforcementTests(unittest.TestCase):
         self.assertFalse(confined["ok"], confined)
         self.assertNotIn("outside secret", confined["stdout"])
 
-    @unittest.skipUnless(SECCOMP, "seccomp unavailable: %s"
-                         % PROBE["seccomp"]["reason"])
+    # The seccomp filter is applied by the Landlock preexec; when
+    # Landlock itself is unavailable in this process context the
+    # executor never installs the filter (auto execution goes to
+    # the QEMU guest, where socket creation is allowed but no NIC
+    # exists). Skip with that stated reason rather than assert
+    # host-filter semantics on the guest.
+    @unittest.skipUnless(
+        LANDLOCK and SECCOMP,
+        "seccomp filter requires Landlock preexec (landlock=%s "
+        "seccomp=%s)" % (PROBE["landlock"]["reason"],
+                         PROBE["seccomp"]["reason"]))
     def test_seccomp_blocks_socket_creation(self):
         result = self._python("import socket; socket.socket(); print('sock')")
         self.assertFalse(result["ok"], result)
@@ -399,7 +440,13 @@ class SandboxEnforcementTests(unittest.TestCase):
             "print(tempfile.gettempdir())")
         self.assertTrue(result["ok"], result)
         tmpdir = os.path.join(self.workspace, ".tmp")
-        self.assertIn(tmpdir, result["stdout"])
+        # Host backend: TMPDIR is the host workspace .tmp. QEMU
+        # backend: the same directory seen through the share at
+        # /workspace/.tmp. Either way temp stays in the workspace.
+        self.assertTrue(
+            tmpdir in result["stdout"]
+            or "/workspace/.tmp" in result["stdout"],
+            result["stdout"])
         self.assertTrue(os.path.isdir(tmpdir))
 
     def test_timeout_kills_sleeper(self):
@@ -407,7 +454,11 @@ class SandboxEnforcementTests(unittest.TestCase):
         result = self._python("import time; time.sleep(60)", timeout=2)
         self.assertTrue(result["timed_out"], result)
         self.assertFalse(result["ok"])
-        self.assertLess(time.time() - started, 20)
+        # Execution timeout excludes one-time QEMU guest boot,
+        # which the result reports separately as guest_boot_s.
+        self.assertLess(
+            time.time() - started,
+            20 + (result.get("guest_boot_s") or 0))
 
     def test_cancel_kills_whole_tree_and_frees_port(self):
         port = _free_port()
@@ -420,8 +471,12 @@ class SandboxEnforcementTests(unittest.TestCase):
             "open('pids.txt','w').write('%%d %%d' %% (os.getpid(), child.pid))\n"
             "time.sleep(60)\n" % port)
         flip = {"at": time.time() + 2}
+        # Host process-tree/port semantics: pinned to the host
+        # backend. Guest cancellation (kill the VM) is covered by
+        # test_executor_qemu_cancel_kills_guest and the
+        # conversation interrupt test.
         result = self._python(
-            code, timeout=60, allow_network=True,
+            code, timeout=60, allow_network=True, backend="host",
             cancel_check=lambda: time.time() > flip["at"])
         self.assertTrue(result["cancelled"], result)
         with open(os.path.join(self.workspace, "pids.txt")) as f:
@@ -447,15 +502,19 @@ class SandboxEnforcementTests(unittest.TestCase):
         os.makedirs(workspace)
         os.makedirs(tools)
         venv_dir = os.path.join(tools, "venv")
+        # Job venv creation is a host operation (tools dir is
+        # outside the guest share); product routing pins it to
+        # the host backend via capabilities._host_run.
         result = executor.run_argv(
             [sys.executable, "-m", "venv", "--without-pip", venv_dir],
-            workspace, timeout=120)
+            workspace, timeout=120, backend="host")
         self.assertTrue(result["ok"], result)
         venv_python = os.path.join(venv_dir, "bin", "python")
         self.assertTrue(os.path.isfile(venv_python))
         run = executor.run_argv(
             [venv_python, "-I", "-c", "print('venv-ok')"], workspace,
-            path_dirs=[os.path.join(venv_dir, "bin")])
+            path_dirs=[os.path.join(venv_dir, "bin")],
+            backend="host")
         self.assertTrue(run["ok"], run)
         self.assertIn("venv-ok", run["stdout"])
 
@@ -480,9 +539,12 @@ class SandboxEnforcementTests(unittest.TestCase):
         worktree = os.path.join(job_dir, "worktree")
         os.makedirs(job_dir)
         git("worktree", "add", "--detach", worktree, "HEAD")
+        # Git tools are fixed-argv host operations (tools/git.py
+        # pins backend="host"); a worktree gitdir lives outside
+        # the guest share and cannot resolve inside the VM.
         result = executor.run_argv(
             ["git", "-C", worktree, "status", "--porcelain=v1"],
-            worktree, timeout=60)
+            worktree, timeout=60, backend="host")
         self.assertTrue(result["ok"], result)
 
 

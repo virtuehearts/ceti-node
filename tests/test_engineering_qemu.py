@@ -12,6 +12,7 @@ import importlib.util
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -394,6 +395,23 @@ class QemuGuestIntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertIn("4", result["stdout"])
         self.assertTrue(result["isolation"].startswith("qemu"))
+
+    def test_executor_qemu_cancel_kills_guest(self):
+        # Operator cancel must interrupt guest execution, not wait
+        # for the tool to finish: the guest writes a marker, then
+        # sleeps; cancel flips when the marker lands in the share.
+        ws = tempfile.mkdtemp(prefix="ceti-qemu-cancel-")
+        marker = os.path.join(ws, "started.txt")
+        started = time.time()
+        result = executor.run_argv(
+            ["python3", "-c",
+             "open('started.txt','w').write('x');"
+             " import time; time.sleep(120)"],
+            cwd=ws, backend="qemu", timeout=180,
+            cancel_check=lambda: os.path.exists(marker))
+        self.assertTrue(result["cancelled"], result)
+        self.assertFalse(result["ok"], result)
+        self.assertLess(time.time() - started, 150)
 
     def test_guest_gcc_compiles_and_runs(self):
         with open(os.path.join(self.ws, "hello.c"), "w") as f:
