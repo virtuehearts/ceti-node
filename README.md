@@ -28,13 +28,54 @@ This is not a chatbot you rent by the token. It is a BIOS for AI: a small layer 
 
 And the brain is not alone. Every node is a peer: it holds its own sovereign knowledge, answers its own questions, and shares signed facts with the nodes it trusts. Knowledge travels node to node, verified by signature, never by a platform. The network is the sum of its nodes, not a server in someone else's building. It feels like Gopher — retro but super useful: every peer is a public key.
 
-[![Download CETI Uncensored Node beta16](docs/images/download-beta16.svg)](https://github.com/virtuehearts/ceti-node/releases)
+[![Download CETI Uncensored Node beta16](docs/images/download-beta16.svg)](https://github.com/virtuehearts/ceti-node/releases/tag/v0.0.1-beta16)
 
-| **13/20** | **0/20** | **9/20** | **22/22** |
+| **15/20** | **13/20** | **88/100** | **22/22** |
 |:---:|:---:|:---:|:---:|
-| verified completions, assisted mode ON | same tasks, assistance OFF (paired control) | bare-model tool score (LoRA, held-out) | sandbox escape suite (QEMU guest) |
+| bare 3B + run-3 LoRA, held-out test20 (2026-12-24) | beta16 assisted system, same test20 | cloud worker on test100 — the parity bar | sandbox escape suite (QEMU guest) |
 
-**Version:** 0.0.1-beta16 — now with **CETI code**, the autonomous engineering console: a local-first coding agent that plans, executes inside a VM sandbox, and finishes only when an independent verifier confirms the work — every action signed as a regula_core receipt. Beta16 also carries the tool-calling LoRA (9/20 bare on the held-out tool test after the marker patch), assisted mode (grammar-constrained tool calls, repair layer, deterministic first steps), predictive routing, the QEMU guest C toolchain, and the conversational console with jobs queue, cited job chat, and a workspace file browser. Mya the agent is built in, the Community chain runs on Bitcoin and regula_core, and self-discovery runs over Tor onion routing. No account, no install to babysit, no credentials in the download: every API key ships unset, and you add your own in the agent's routing rack.
+**Version:** 0.0.1-beta16 — now with **CETI code**, the autonomous engineering console: a local-first coding agent that plans, executes inside a VM sandbox, and finishes only when an independent verifier confirms the work — every action signed as a regula_core receipt. Beta16 also carries the tool-calling LoRA (9/20 bare on the held-out tool test after the marker patch; the run-3 LoRA measured 2026-12-24 scores 15/20 bare with native markers and zero parse failures — see below), assisted mode (grammar-constrained tool calls, repair layer, deterministic first steps), predictive routing, the QEMU guest C toolchain, and the conversational console with jobs queue, cited job chat, and a workspace file browser. Mya the agent is built in, the Community chain runs on Bitcoin and regula_core, and self-discovery runs over Tor onion routing. No account, no install to babysit, no credentials in the download: every API key ships unset, and you add your own in the agent's routing rack.
+
+## The 3B is closing on the cloud
+
+<p align="center">
+  <img src="docs/images/ceti-progress-3b-cloud.jpg" alt="CETI progress chart: test20 verified completions — run-2 LoRA 9, beta16 assisted 13, run-3 bare 15, cloud worker 19, target 20; test100 cloud reference interim" width="640">
+</p>
+
+*Chart captured mid-run on 2026-12-24; the test100 cloud reference has since finished at **88/100** (below).*
+
+The direction is a coding harness that gives you **cloud performance on a 6 GB RTX GPU** — the whole stack is developed and tested on an RTX 3060 laptop (6 GB VRAM). A small 3B model with capability LoRAs does the reasoning; a deterministic Python layer — classification, handlers, repair, verified completion — does everything that should never be left to sampling. The model proposes, Python disposes, and an independent verifier decides when work is actually done. That split is how a 3B on your own card closes on a cloud worker: the cloud's losses are mostly stopping and bookkeeping failures, and bookkeeping is exactly what deterministic code never forgets.
+
+**test20 — verified completions / 20** (held-out, honest numbers kept separate):
+
+| Worker | Score |
+|---|---|
+| run-2 LoRA (bare, marker patch) | 9/20 |
+| beta16 assisted system (shipped) | 13/20 |
+| **run-3 LoRA (bare, native markers, 2026-12-24)** | **15/20** |
+| cloud worker (Nvidia nemotron-3.5-lightning-30b) | 19/20 |
+| target | 20/20 |
+
+Run-3 bare now beats the shipped assisted system, with zero parse failures in 20 tasks. Its remaining failures are stopping discipline — finishing early, extra calls — which is handler work, not model work.
+
+**test100 — cloud reference, final 88/100** (100 valid, 0 invalid; a 100-task suite, 10 categories x 10, gold-proven 100/100 with zero training leakage). This is the parity bar the local 3B + classification layer runs against next:
+
+| Category | Cloud | | Demand | Cloud |
+|---|---|---|---|---|
+| code_edit | 10/10 | | judgment | 45/45 |
+| bug_fix | 10/10 | | bookkeeping | 14/14 |
+| algorithms_data | 10/10 | | generation | 22/24 |
+| test_writing | 10/10 | | multi-step | 7/17 |
+| debugging | 10/10 | | | |
+| feature_write | 9/10 | | | |
+| refactor_perf | 9/10 | | | |
+| docs_files_git | 9/10 | | | |
+| api_code | 8/10 | | | |
+| mission_delegation | 3/10 | | | |
+
+Of the cloud's 12 failures, 4 are capability misses and 8 are stopping/bookkeeping traps — substantive work done, then budget exhausted before the final commit, clean-tree, or answer step. A local harness with deterministic completion does not have that failure mode. Parity is the bar, and the bar is 88, not 100. No superiority is claimed until the local number is measured on the same suite — benchmarks decide.
+
+**Download:** [CETI 0.0.1-beta16](https://github.com/virtuehearts/ceti-node/releases/tag/v0.0.1-beta16) — the current release. The run-3 LoRA and the classification layer land in the next one.
 
 ## Quick start
 
@@ -42,8 +83,8 @@ Run it in 2 minutes. No installs to babysit, no accounts to create.
 
 ```bash
 # 1. Install the newest Python from https://www.python.org/downloads/
-# 2. Download the latest beta (~81 MB) from the releases page and unzip it:
-#    https://github.com/virtuehearts/ceti-node/releases
+# 2. Download beta16 (~66 MB zip) from the release page and unzip it:
+#    https://github.com/virtuehearts/ceti-node/releases/tag/v0.0.1-beta16
 # 3. Run the autorun — it checks the setup, downloads the models,
 #    starts the servers, and opens the web UI.
 autorun.bat    # Windows
